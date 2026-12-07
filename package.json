@@ -1,6 +1,6 @@
 {
   "name": "campus-open-suite",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "description": "Modular open-source 3D watercolor-pixel campus platform: Art Engine, World Kits, 128x128 Avatar Studio, Map & Activities Systems, Virtual Community & AI Club Architect, Mini-Games, and Workflow v3.3 Quality Toolchain.",
   "type": "module",
@@ -14,8 +14,10 @@
   },
   "scripts": {
     "dev": "node apps/demo-campus/server.mjs 8123",
+    "verify": "node packages/workflow-tools/src/verify_demo3d.mjs",
     "verify:all": "node packages/workflow-tools/src/verify_demo3d.mjs",
     "hygiene": "node packages/workflow-tools/src/hygiene_scan.mjs",
+    "validate:dropins": "node packages/workflow-tools/src/validate_dropins.mjs",
     "test:workflow": "node packages/workflow-tools/src/test_workflow_v33.mjs",
     "route": "node packages/workflow-tools/src/campus_cli.mjs route",
     "init-map": "node packages/workflow-tools/src/campus_cli.mjs init-map",

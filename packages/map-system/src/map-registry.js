@@ -24,6 +24,51 @@ export function listCampusMaps() {
   return [...REGISTRY.values()];
 }
 
+/**
+ * Auto-discover drop-in maps served by `/api/maps` (`packages/map-system/maps/<id>/manifest.json`).
+ * Contributors only drop a new folder with `manifest.json` + entry JS — zero edits to core files!
+ */
+export async function discoverCampusMaps(apiUrl = '/api/maps') {
+  try {
+    const res = await fetch(apiUrl, { cache: 'no-store' });
+    if (!res.ok) return listCampusMaps();
+    const data = await res.json();
+    const list = Array.isArray(data?.maps) ? data.maps : [];
+    for (const m of list) {
+      if (!m || !m.id || !m.moduleUrl) continue;
+      const key = String(m.id).toLowerCase();
+      if (REGISTRY.has(key)) {
+        // Refresh metadata for built-in starter-template without breaking its sync loader
+        const cur = REGISTRY.get(key);
+        cur.name = m.name || cur.name;
+        cur.description = m.description || cur.description || '';
+        cur.author = m.author || cur.author || 'Community';
+        cur.version = m.version || cur.version || '1.0.0';
+        continue;
+      }
+      registerCampusMap({
+        id: key,
+        name: m.name || m.id,
+        description: m.description || '',
+        author: m.author || 'Community',
+        version: m.version || '1.0.0',
+        source: 'dropin',
+        loadWorld: async () => {
+          const mod = await import(m.moduleUrl);
+          const fn = mod[m.exportName || 'buildWorld'] || mod.buildWorld || mod.default;
+          if (typeof fn !== 'function') {
+            throw new Error(`DROPIN_MAP_EXPORT_MISSING: "${m.id}" missing export "${m.exportName || 'buildWorld'}"`);
+          }
+          return await fn();
+        },
+      });
+    }
+  } catch {
+    // Graceful fallback when running offline / static-only without /api/maps
+  }
+  return listCampusMaps();
+}
+
 registerCampusMap({
   id: 'starter-template',
   name: 'Open Starter Campus',

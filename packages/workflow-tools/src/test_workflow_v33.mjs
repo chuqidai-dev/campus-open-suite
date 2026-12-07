@@ -132,6 +132,19 @@ try {
   rel();
   assertCase('T11 chrome_lock acquire & clean release', held && !fs.existsSync(LOCK_PATH));
 
+  // T12: Zero-conflict per-zone drop-in contract file specs/zones/<id>.contract.json
+  const perZoneDir = path.join(sDir, 'zones');
+  fs.mkdirSync(perZoneDir, { recursive: true });
+  fs.writeFileSync(path.join(perZoneDir, 'gym.contract.json'), JSON.stringify({
+    id: 'gym', groupName: 'Zone_Gym', tier: 'L1', ownerFile: 'zones/gym.js',
+    buildingsOwned: ['Campus Gym'], maxBuildingsAllowed: 2, maxSpanM: 180,
+    minX: -60, maxX: -10, minZ: -55, maxZ: -15, margin: 1.5, elevationBase: 0.24, compareRefs: [],
+  }, null, 2), 'utf8');
+  const t12Shot = runScript(VERIFY_SHOT, [`--campus=${TMP_ID}`, '--zone=gym', '--no-hud', '--print-spec-only']);
+  let t12Obj = null; try { t12Obj = JSON.parse(t12Shot.out.trim()); } catch {}
+  const t12Logic = runScript(LOGIC_GATE, [`--campus=${TMP_ID}`, '--static-only']);
+  assertCase('T12 per-zone drop-in contract specs/zones/gym.contract.json loaded without touching zone_contracts.json', t12Shot.code === 0 && t12Obj?.shots?.length === 5 && t12Logic.code === 0);
+
   console.log(`\nWORKFLOW_V33_SELFTEST_SUMMARY: PASSED=${passed}, FAILED=${failed}`);
   process.exitCode = failed === 0 ? 0 : 1;
 } finally {

@@ -54,13 +54,70 @@ function safeResolve(baseDir, reqRelPath) {
   return full;
 }
 
+function discoverDropInMaps() {
+  const mapsRoot = path.join(REPO_ROOT, 'packages', 'map-system', 'maps');
+  const out = [];
+  if (!fs.existsSync(mapsRoot)) return out;
+  for (const dirent of fs.readdirSync(mapsRoot, { withFileTypes: true })) {
+    if (!dirent.isDirectory() || dirent.name.startsWith('.') || dirent.name.startsWith('_')) continue;
+    const mapDir = path.join(mapsRoot, dirent.name);
+    const manifestPath = path.join(mapDir, 'manifest.json');
+    if (!fs.existsSync(manifestPath)) continue;
+    try {
+      const m = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+      const id = String(m.id || dirent.name).trim().toLowerCase();
+      const entryRel = String(m.entry || './index.js').trim();
+      const entryFull = path.resolve(mapDir, entryRel);
+      if (!entryFull.startsWith(mapDir + path.sep) || !fs.existsSync(entryFull)) continue;
+      const normRel = path.relative(REPO_ROOT, entryFull).replace(/\\/g, '/');
+      out.push({
+        id,
+        name: String(m.name || id),
+        description: String(m.description || ''),
+        author: String(m.author || 'Community'),
+        version: String(m.version || '1.0.0'),
+        exportName: String(m.exportName || 'buildWorld'),
+        moduleUrl: '/' + normRel,
+      });
+    } catch {}
+  }
+  out.sort((a, b) => (a.id === 'starter-template' ? -1 : b.id === 'starter-template' ? 1 : a.id.localeCompare(b.id)));
+  return out;
+}
+
+function discoverDropInOutfits() {
+  const outfitsRoot = path.join(REPO_ROOT, 'packages', 'avatar-studio', 'outfits');
+  const out = [];
+  if (!fs.existsSync(outfitsRoot)) return out;
+  for (const dirent of fs.readdirSync(outfitsRoot, { withFileTypes: true })) {
+    if (!dirent.isFile() || !dirent.name.endsWith('.json') || dirent.name.startsWith('_')) continue;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(path.join(outfitsRoot, dirent.name), 'utf8'));
+      if (!parsed || !parsed.id || !parsed.cfg || typeof parsed.cfg !== 'object') continue;
+      out.push(parsed);
+    } catch {}
+  }
+  out.sort((a, b) => String(a.id).localeCompare(String(b.id)));
+  return out;
+}
+
 const server = http.createServer((req, res) => {
   const url = new URL(req.url || '/', `http://${HOST}:${PORT}`);
   const p = decodeURIComponent(url.pathname);
 
   if (p === '/api/health') {
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-    res.end(JSON.stringify({ ok: true, suite: 'campus-open-suite', version: '1.0.0' }));
+    res.end(JSON.stringify({ ok: true, suite: 'campus-open-suite', version: '1.1.0' }));
+    return;
+  }
+  if (p === '/api/maps') {
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache' });
+    res.end(JSON.stringify({ ok: true, maps: discoverDropInMaps() }));
+    return;
+  }
+  if (p === '/api/outfits') {
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache' });
+    res.end(JSON.stringify({ ok: true, outfits: discoverDropInOutfits() }));
     return;
   }
   if (p === '/api/events') {

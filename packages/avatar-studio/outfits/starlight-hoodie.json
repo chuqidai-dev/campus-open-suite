@@ -1,0 +1,26 @@
+{
+  "id": "starlight-hoodie",
+  "name": "星空蓝连帽卫衣",
+  "author": "Campus Open Suite Example",
+  "description": "晴空蓝拼接运动卫衣配双肩书包（社区即插即用服饰示例）",
+  "cfg": {
+    "hairStyle": "ponytail",
+    "hairColor": "#1f1d20",
+    "shirtColor": "#5c8ab8",
+    "sleeveColor": "#e8e0d0",
+    "stripeColor": "#ecc434",
+    "pantsColor": "#263c68",
+    "shoeColor": "#f2f4f6",
+    "skirt": false,
+    "longCoat": false,
+    "glasses": false,
+    "plaid": false,
+    "shortSleeve": false,
+    "sleeveless": false,
+    "collarColor": "",
+    "scarfColor": "",
+    "headbandColor": "",
+    "backpack": true,
+    "packColor": "#3a3d46"
+  }
+}

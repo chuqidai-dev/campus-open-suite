@@ -1,0 +1,9 @@
+{
+  "id": "starter-template",
+  "name": "Open Starter Campus",
+  "description": "Default open-source 3D watercolor-pixel campus showcase map demonstrating architecture, water park, sports field, and CozyTrees.",
+  "entry": "./starter-world.js",
+  "exportName": "buildStarterWorld",
+  "author": "Campus Open Suite Contributors",
+  "version": "1.0.0"
+}

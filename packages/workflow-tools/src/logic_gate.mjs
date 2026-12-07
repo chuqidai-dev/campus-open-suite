@@ -16,6 +16,7 @@ import {
   DEV_ENTRY_URL_PATH,
   listAvailableMaps,
   resolveMapFiles,
+  loadZoneContracts,
   ensureDevServer,
   launchHeadlessChrome,
   sleep,
@@ -47,15 +48,10 @@ async function runGate2AStatic(mapId) {
   const warnings = [];
   let zoneContracts = [];
 
-  // Auto-load single-source-of-truth specs/zone_contracts.json
-  if (fs.existsSync(mf.contractsPath)) {
-    try {
-      const parsed = JSON.parse(fs.readFileSync(mf.contractsPath, 'utf8'));
-      if (Array.isArray(parsed?.zoneContracts)) zoneContracts = parsed.zoneContracts;
-    } catch (err) {
-      errors.push(`ZONE_CONTRACTS_JSON_ERR: ${err?.message || err}`);
-    }
-  }
+  // Auto-load single-source specs/zone_contracts.json + per-zone specs/zones/*.contract.json
+  const loaded = loadZoneContracts(mapId);
+  zoneContracts = loaded.zoneContracts;
+  for (const e of loaded.errors) errors.push(e);
 
   if (!mf.planPath) {
     warnings.push(`NO_PLAN_FILE: maps/${mapId}/ has no *-plan.js CAD source`);

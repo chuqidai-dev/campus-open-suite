@@ -1,0 +1,35 @@
+name: Campus Open Suite Auto-Gate CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  auto-review-gates:
+    name: Syntax, Hygiene, Drop-In Schema & Workflow v3.3 Gates
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Gate 1 · Syntax, relative imports & static flicker check
+        run: npm run verify
+
+      - name: Gate 2 · Security, secret, privacy & brand hygiene scan
+        run: npm run hygiene
+
+      - name: Gate 3 · Drop-in map manifest & outfit JSON validation
+        run: npm run validate:dropins
+
+      - name: Gate 4 · Static CAD & zone-contract check across all maps
+        run: node packages/workflow-tools/src/logic_gate.mjs --campus=all --static-only
+
+      - name: Gate 5 · Workflow v3.3 12-case self-test
+        run: npm run test:workflow

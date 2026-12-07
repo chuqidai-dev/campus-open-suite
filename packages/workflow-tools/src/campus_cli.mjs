@@ -18,7 +18,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { REPO_ROOT, TOOLS_DIR, MAPS_DIR, IS_MONOREPO, resolveMapFiles } from './_env.mjs';
+import { REPO_ROOT, TOOLS_DIR, MAPS_DIR, IS_MONOREPO, resolveMapFiles, loadZoneContracts } from './_env.mjs';
 
 const NODE_BIN = process.execPath;
 
@@ -151,6 +151,7 @@ function cmdInitMap(opts) {
     process.exit(1);
   }
   const files = [
+    ['manifest.json', 'manifest.json'],
     ['starter-config.js', `${rawId}-config.js`],
     ['starter-plan.js', `${rawId}-plan.js`],
     ['starter-buildings.js', `${rawId}-buildings.js`],
@@ -159,7 +160,9 @@ function cmdInitMap(opts) {
   ];
   console.log(`INIT_MAP [${rawId}] (${mapName}) dryRun=${dryRun}`);
   for (const [srcName, dstName] of files) {
-    const content = fs.readFileSync(path.join(tplDir, srcName), 'utf8')
+    const srcPath = path.join(tplDir, srcName);
+    if (!fs.existsSync(srcPath)) continue;
+    const content = fs.readFileSync(srcPath, 'utf8')
       .replace(/starter-template/g, rawId)
       .replace(/Open Starter Campus/g, mapName)
       .replace(/Starter/g, pascal)
@@ -218,11 +221,9 @@ function cmdShardZones(opts) {
   });
 
   const existingById = new Map();
-  if (isIncremental && fs.existsSync(contractsPath)) {
-    try {
-      const prev = JSON.parse(fs.readFileSync(contractsPath, 'utf8'));
-      for (const c of (prev.zoneContracts || [])) if (c?.id) existingById.set(c.id, c);
-    } catch {}
+  if (isIncremental) {
+    const loadedPrev = loadZoneContracts(mapId);
+    for (const c of loadedPrev.zoneContracts) if (c?.id) existingById.set(c.id, c);
   }
 
   for (const z of zoneSpecs) {
@@ -288,7 +289,13 @@ function cmdShardZones(opts) {
   }));
   const regSrc = `${regEntries.map((e) => `import { buildZone_${e.pascal} } from '${e.relImport}';`).join('\n')}\n\nexport const REGISTERED_ZONES = [\n${regEntries.map((e) => `  { id: '${e.id}', tier: '${e.tier}', groupName: '${e.groupName}', build: buildZone_${e.pascal} },`).join('\n')}\n];\n\nexport function mountRegisteredZones(root, ctx = {}) {\n  const zonesMap = {}; const mounted = [];\n  for (const item of REGISTERED_ZONES) {\n    const grp = item.build(ctx);\n    if (grp) { if (root) root.add(grp); zonesMap[item.groupName] = grp; mounted.push(item.id); }\n  }\n  return { mounted, zonesMap };\n}\n`;
   writeOrPreview(path.join(zonesDir, `${mapId}-zone-registry.js`), regSrc, true);
-  writeOrPreview(contractsPath, JSON.stringify({ mapId, workflowVersion: 'v3.3', mode: modeRaw, zoneContracts: contracts }, null, 2) + '\n', true);
+  if (opts['per-zone']) {
+    for (const c of contracts) {
+      writeOrPreview(path.join(mf.zoneContractsDir, `${c.id}.contract.json`), JSON.stringify(c, null, 2) + '\n', true);
+    }
+  } else {
+    writeOrPreview(contractsPath, JSON.stringify({ mapId, workflowVersion: 'v3.3', mode: modeRaw, zoneContracts: contracts }, null, 2) + '\n', true);
+  }
 }
 
 function cmdFastGate(opts) {
@@ -305,11 +312,9 @@ function cmdFastGate(opts) {
   if (campus && campus !== 'none') {
     const mf = resolveMapFiles(campus);
     const reqFns = ['buildFacade_South', 'buildFacade_North', 'buildFacade_East', 'buildFacade_West', 'buildRoof_And_Parapet', 'buildLocal_Landscape'];
-    let contracts = [];
-    if (fs.existsSync(mf.contractsPath)) {
-      try { contracts = JSON.parse(fs.readFileSync(mf.contractsPath, 'utf8')).zoneContracts || []; }
-      catch (e) { console.error('❌ [INVALID_ZONE_CONTRACT_JSON]', e.message); fail++; }
-    }
+    const loaded = loadZoneContracts(campus);
+    const contracts = loaded.zoneContracts;
+    for (const e of loaded.errors) { console.error('❌ [INVALID_ZONE_CONTRACT_JSON]', e); fail++; }
     const strictBody = stage === '3bc' || stage === 'review';
     if (fs.existsSync(mf.zonesDir)) {
       for (const zf of fs.readdirSync(mf.zonesDir).filter((f) => f.endsWith('.js') && !/-env\.js$|-zone-registry\.js$/i.test(f))) {
@@ -329,7 +334,7 @@ function cmdFastGate(opts) {
         }
       }
     }
-    if (fs.existsSync(mf.contractsPath) && (stage === '2' || stage === '3a' || strictBody)) {
+    if (loaded.sources.length > 0 && (stage === '2' || stage === '3a' || strictBody)) {
       for (const c of contracts) {
         if (!c || c.tier === 'ENV') continue;
         if (!Number.isFinite(c.minX) || !Number.isFinite(c.maxX) || !Number.isFinite(c.minZ) || !Number.isFinite(c.maxZ)) {
@@ -394,6 +399,9 @@ function cmdCheck(opts) {
   if ((all || opts['with-flicker']) && runNodeScript(path.join(TOOLS_DIR, 'flicker_gate.mjs'), [`--campus=${campus}`]) !== 0) fail++;
   if (all && fs.existsSync(path.join(TOOLS_DIR, 'hygiene_scan.mjs'))) {
     if (runNodeScript(path.join(TOOLS_DIR, 'hygiene_scan.mjs'), []) !== 0) fail++;
+  }
+  if (all && fs.existsSync(path.join(TOOLS_DIR, 'validate_dropins.mjs'))) {
+    if (runNodeScript(path.join(TOOLS_DIR, 'validate_dropins.mjs'), []) !== 0) fail++;
   }
   const mf = resolveMapFiles(campus);
   if ((all || opts['with-review']) && !opts['skip-review'] && fs.existsSync(mf.specsDir) && fs.readdirSync(mf.specsDir).some((f) => f.endsWith('_breakdown.md'))) {

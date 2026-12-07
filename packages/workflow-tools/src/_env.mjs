@@ -83,13 +83,59 @@ export function resolveMapFiles(mapId) {
     dir,
     zonesDir: path.join(dir, 'zones'),
     specsDir: path.join(dir, 'specs'),
+    zoneContractsDir: path.join(dir, 'specs', 'zones'),
     contractsPath: path.join(dir, 'specs', 'zone_contracts.json'),
+    manifestPath: path.join(dir, 'manifest.json'),
     planPath: pick('plan'),
     configPath: pick('config'),
     worldPath: pick('world'),
     buildingsPath: pick('buildings'),
     surroundingsPath: pick('surroundings'),
   };
+}
+
+/**
+ * Unified zone-contract loader supporting BOTH:
+ *   1. Aggregated `specs/zone_contracts.json`
+ *   2. Zero-conflict per-zone drop-in files `specs/zones/<zoneId>.contract.json`
+ * Per-zone files override aggregated entries on the same `id`.
+ */
+export function loadZoneContracts(mapId) {
+  const mf = resolveMapFiles(mapId);
+  const byId = new Map();
+  const errors = [];
+  const sources = [];
+
+  if (fs.existsSync(mf.contractsPath)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(mf.contractsPath, 'utf8'));
+      const list = Array.isArray(parsed?.zoneContracts) ? parsed.zoneContracts : [];
+      for (const c of list) {
+        if (c && c.id) byId.set(String(c.id), c);
+      }
+      sources.push(mf.contractsPath);
+    } catch (err) {
+      errors.push(`ZONE_CONTRACTS_JSON_ERR (${mf.contractsPath}): ${err?.message || err}`);
+    }
+  }
+
+  if (fs.existsSync(mf.zoneContractsDir)) {
+    for (const f of fs.readdirSync(mf.zoneContractsDir).filter((n) => n.endsWith('.contract.json')).sort()) {
+      const fp = path.join(mf.zoneContractsDir, f);
+      try {
+        const parsed = JSON.parse(fs.readFileSync(fp, 'utf8'));
+        const items = Array.isArray(parsed?.zoneContracts) ? parsed.zoneContracts : (parsed && parsed.id ? [parsed] : []);
+        for (const c of items) {
+          if (c && c.id) byId.set(String(c.id), { ...(byId.get(String(c.id)) || {}), ...c });
+        }
+        sources.push(fp);
+      } catch (err) {
+        errors.push(`PER_ZONE_CONTRACT_JSON_ERR (${f}): ${err?.message || err}`);
+      }
+    }
+  }
+
+  return { zoneContracts: [...byId.values()], errors, sources };
 }
 
 export async function ensureDevServer(preferredPort = 8123, isolated = false) {

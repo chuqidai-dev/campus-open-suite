@@ -1,0 +1,26 @@
+{
+  "id": "autumn-trench",
+  "name": "枫叶学院风衣",
+  "author": "Campus Open Suite Example",
+  "description": "深秋驼米色长风衣配酒红围巾与眼镜（社区即插即用服饰示例）",
+  "cfg": {
+    "hairStyle": "bob",
+    "hairColor": "#382318",
+    "shirtColor": "#c4b496",
+    "sleeveColor": "",
+    "stripeColor": "#e8e0d0",
+    "pantsColor": "#3a3d46",
+    "shoeColor": "#5a3822",
+    "skirt": false,
+    "longCoat": true,
+    "glasses": true,
+    "plaid": false,
+    "shortSleeve": false,
+    "sleeveless": false,
+    "collarColor": "",
+    "scarfColor": "#7a2838",
+    "headbandColor": "",
+    "backpack": true,
+    "packColor": "#5a3822"
+  }
+}

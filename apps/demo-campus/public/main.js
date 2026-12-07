@@ -24,13 +24,17 @@ import { batchAndFreezeStaticCampus, dedupeCampusMaterials } from '/packages/art
 import { initCampusBuildingOcclusion } from '/packages/art-engine/src/campus-occlusion.js';
 import { syncCampus3to2Uniforms } from '/packages/world-kits/src/campus-foliage-3to2.js';
 import {
-  CAMPUS_13_OUTFITS,
   CAMPUS_COLOR_PALETTE,
-  buildCampusOutfit,
   createPixelHuman3D,
   applyPixelHumanOutfit,
   resetNeutralPose,
 } from '/packages/avatar-studio/src/character.js';
+import {
+  discoverCommunityOutfits,
+  listAllOutfits,
+  buildAnyOutfit,
+} from '/packages/avatar-studio/src/outfit-registry.js';
+import { discoverCampusMaps } from '/packages/map-system/src/map-registry.js';
 import { createCampusSwitcher } from '/packages/map-system/src/campus-switcher.js';
 import { OVERVIEW_LANDMARKS, REAL_CAMPUS_EVENTS_FALLBACK } from '/packages/map-system/src/map-schema.js';
 import { createActivityPinLayer } from '/packages/activities-system/src/activity-pin-layer.js';
@@ -123,6 +127,12 @@ async function boot() {
     };
   };
 
+  // Auto-discover drop-in maps & community outfits with zero core edits
+  await Promise.all([
+    discoverCampusMaps('/api/maps'),
+    discoverCommunityOutfits('/api/outfits'),
+  ]);
+
   // Mount campus map via pluggable @campus-suite/map-system switcher
   const switcher = createCampusSwitcher({
     scene,
@@ -143,11 +153,11 @@ async function boot() {
   });
   await switcher.switchTo(initialMap);
 
-  // Mount 128x128 Q-version voxel avatar via @campus-suite/avatar-studio
+  // Mount 128x128 Q-version voxel avatar via @campus-suite/avatar-studio (builtin + drop-in community outfits)
   let outfitIdx = 0;
-  let colorIdx = 0;
+  let colorIdx = -1;
   const sp = activeWorld?.defaultSpawn || { x: 0, y: 0.16, z: 44.5, yaw: Math.PI };
-  const player = createPixelHuman3D({ ...buildCampusOutfit(outfitIdx), isPlayer: true, mutableOutfit: true });
+  const player = createPixelHuman3D({ ...buildAnyOutfit(outfitIdx), isPlayer: true, mutableOutfit: true });
   player.name = 'ShowcaseAvatarCast';
   const gy0 = typeof activeWorld?.getGroundY === 'function' ? activeWorld.getGroundY(sp.x, sp.z) : (sp.y || 0.16);
   player.position.set(sp.x, gy0, sp.z);
@@ -227,6 +237,27 @@ async function boot() {
 
   bridge.teleportTo({ x: 0, y: 0.2, z: 12, camOff: [-62, 46, 74] });
 
+  // Wire auto-discovered map switcher buttons
+  const renderMapButtons = () => {
+    const box = document.getElementById('map-btns');
+    if (!box) return;
+    const maps = switcher.listMaps();
+    box.innerHTML = maps.map((m) => `
+      <button data-map="${m.id}" class="${m.id === activeCampusId ? 'active' : ''}" title="${m.description || m.name}">
+        ${m.name}${m.source === 'dropin' ? ' ★' : ''}
+      </button>`).join('');
+    box.querySelectorAll('button[data-map]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        if (btn.dataset.map === activeCampusId) return;
+        await bridge.switchCampus(btn.dataset.map);
+        const s = activeWorld?.defaultSpawn || { x: 0, y: 0.2, z: 12 };
+        bridge.teleportTo({ x: s.x, y: s.y || 0.2, z: s.z, camOff: [-62, 46, 74] });
+        renderMapButtons();
+      });
+    });
+  };
+  renderMapButtons();
+
   // Wire HUD controls
   document.querySelectorAll('#time-btns button[data-time]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -243,16 +274,28 @@ async function boot() {
     e.currentTarget.classList.toggle('active', pinLayer.group.visible);
   });
   const refreshOutfit = () => {
-    const baseCfg = buildCampusOutfit(outfitIdx);
-    const col = CAMPUS_COLOR_PALETTE[colorIdx];
-    applyPixelHumanOutfit(player, { ...baseCfg, topColor: col?.hex ?? baseCfg.topColor });
+    const all = listAllOutfits();
+    const cur = all[outfitIdx] || all[0];
+    const customShirt = colorIdx >= 0 ? (CAMPUS_COLOR_PALETTE[colorIdx] || '') : '';
+    const cfg = buildAnyOutfit(outfitIdx, customShirt ? { customShirtColor: customShirt } : {});
+    applyPixelHumanOutfit(player, cfg);
+    const lbl = document.getElementById('outfit-label');
+    if (lbl && cur) {
+      const tag = cur.source === 'community' ? `共创 · ${cur.author}` : '内置';
+      lbl.textContent = `[${outfitIdx + 1}/${all.length}] ${cur.name}（${tag}）`;
+    }
   };
+  refreshOutfit();
   document.getElementById('btn-outfit-prev')?.addEventListener('click', () => {
-    outfitIdx = (outfitIdx - 1 + CAMPUS_13_OUTFITS.length) % CAMPUS_13_OUTFITS.length;
+    const n = listAllOutfits().length;
+    outfitIdx = (outfitIdx - 1 + n) % n;
+    colorIdx = -1;
     refreshOutfit();
   });
   document.getElementById('btn-outfit-next')?.addEventListener('click', () => {
-    outfitIdx = (outfitIdx + 1) % CAMPUS_13_OUTFITS.length;
+    const n = listAllOutfits().length;
+    outfitIdx = (outfitIdx + 1) % n;
+    colorIdx = -1;
     refreshOutfit();
   });
   document.getElementById('btn-color')?.addEventListener('click', () => {

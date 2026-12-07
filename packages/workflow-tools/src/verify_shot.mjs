@@ -16,6 +16,7 @@ import { pathToFileURL } from 'node:url';
 import {
   DEV_ENTRY_URL_PATH,
   resolveMapFiles,
+  loadZoneContracts,
   ensureDevServer,
   launchHeadlessChrome,
   sleep,
@@ -58,14 +59,14 @@ function guessMime(fp) {
 
 function buildZoneFacadeShots(cid, zid, rawCompareMap = '', estH = 14) {
   const mf = resolveMapFiles(cid);
-  if (!fs.existsSync(mf.contractsPath)) {
-    console.error(`ZONE_CONTRACTS_NOT_FOUND: ${mf.contractsPath}`);
+  const loaded = loadZoneContracts(cid);
+  if (!loaded.sources.length) {
+    console.error(`ZONE_CONTRACTS_NOT_FOUND: ${mf.contractsPath} (or specs/zones/*.contract.json)`);
     return [];
   }
-  const parsed = JSON.parse(fs.readFileSync(mf.contractsPath, 'utf8'));
-  const contract = (parsed.zoneContracts || []).find((c) => String(c.id || '').toLowerCase() === zid.toLowerCase());
+  const contract = loaded.zoneContracts.find((c) => String(c.id || '').toLowerCase() === zid.toLowerCase());
   if (!contract) {
-    console.error(`ZONE_ID_NOT_FOUND: "${zid}" in ${mf.contractsPath}`);
+    console.error(`ZONE_ID_NOT_FOUND: "${zid}" in ${loaded.sources.join(', ')}`);
     return [];
   }
   if (!Number.isFinite(contract.minX) || !Number.isFinite(contract.maxX) || !Number.isFinite(contract.minZ) || !Number.isFinite(contract.maxZ)) {
