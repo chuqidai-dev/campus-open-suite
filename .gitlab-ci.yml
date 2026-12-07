@@ -1,0 +1,21 @@
+image: node:20-alpine
+
+stages:
+  - verify
+
+auto-review-gates:
+  stage: verify
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH == "main"'
+  script:
+    - echo "=== Gate 1: Syntax, relative imports & static flicker check ==="
+    - npm run verify
+    - echo "=== Gate 2: Security, secret, privacy & brand hygiene scan ==="
+    - npm run hygiene
+    - echo "=== Gate 3: Drop-in map manifest & outfit JSON validation ==="
+    - npm run validate:dropins
+    - echo "=== Gate 4: Static CAD & per-zone contract check across all maps ==="
+    - node packages/workflow-tools/src/logic_gate.mjs --campus=all --static-only
+    - echo "=== Gate 5: Workflow v3.3 12-case self-test ==="
+    - npm run test:workflow

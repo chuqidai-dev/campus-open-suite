@@ -1,16 +1,16 @@
 # 共创与贡献指南 · Contributing to Campus Open Suite
 
 欢迎同学、开发者、像素画师与 3D 校园爱好者参与共创！
-本仓库采用 **「插卡式（Drop-In）零冲突架构」**：无论你是直接提交 GitHub PR，还是把做好的文件夹打包发给维护者合并，**绝大多数共创都无需修改任何核心代码**，放进对应目录即可自动生效。
+本仓库采用 **「插卡式（Drop-In）零冲突架构」**：无论你是通过 **GitHub PR / GitLab MR** 在线提交，还是把做好的文件夹打包发给仓库维护者代为合并，**绝大多数共创都无需修改任何核心代码**，放进对应目录即可自动生效。
 
 ---
 
-## 一、先读协议（License · CLA · 共创激励）
+## 一、先读协议（非商用 · 强共享 · 反垄断 · 共创权益）
 
-提交 PR 或发来共创包前，请先阅读仓库根目录下的三份文件：
-1. **[LICENSE](./LICENSE)** —— 非商 · 共享 · 反垄断开源协议 v1.0（禁止未经授权的商业化与任何机构/厂商的垄断独占声明）。
-2. **[CLA.md](./CLA.md)** —— 贡献者许可协议（你永久保留署名与版权，同时授权项目统一维护、开源分发与反侵权维权）。
-3. **[REWARDS.md](./REWARDS.md)** —— 透明的贡献者积分与未来净收益分成机制。
+提交 PR/MR 或发来共创包前，请先阅读仓库根目录下的三份文件：
+1. **[LICENSE](./LICENSE)** —— 非商用 · 强共享 · 反垄断开源协议 v1.1（严禁一切直接或变相商业使用、禁止机构/校方独占垄断、衍生修改与网络部署须同协议开源并署名）。
+2. **[CLA.md](./CLA.md)** —— 共创者许可与权益保护协议（你永久保留版权与署名权——包括由维护者代合时的 `Co-authored-by` 署名，同时授权社区统一开源维护与反侵权维权）。
+3. **[REWARDS.md](./REWARDS.md)** —— 透明的共创积分记录、署名荣誉与未来合法净收益回馈机制。
 
 ---
 
@@ -23,13 +23,13 @@
 | **3. 给同一张地图新增/精修 1 栋楼** | `zones/<zone>.js` + `specs/zones/<zone>.contract.json` + `specs/<zone>_breakdown.md`<br>（1 栋楼 = 1 个文件，支持多人并发） | `npm run shard-zones -- --map=<id> --zones="<zone>:L1" --mode=incremental --per-zone --apply` |
 | **4. 独立小游戏 / 社区插件 / 活动适配器** | `packages/minigames-system/<game>/` 或 `packages/activities-system/server/adapters/<name>.js` | `npm run verify` |
 
-> **给直接打包投稿给维护者的朋友**：你甚至不需要懂 Git 合并！把你新建的那 1 个文件夹（或 1 个 `.json` 文件）发给维护者，维护者直接放进对应目录就能自动识别、零风险合并。
+> **给直接打包投稿给维护者的朋友**：你甚至不需要懂 Git 合并！把你新建的那 1 个文件夹（或 1 个 `.json` 文件）发给维护者，并在消息里说明“我已阅读并同意 `LICENSE` 与 `CLA.md`”，维护者直接放进对应目录就能自动识别、零风险合并，并在提交记录（`Co-authored-by`）与界面 `author` 中永久保留你的署名。
 
 ---
 
-## 三、开发与提交前一键体检（GitHub PR 也会自动跑）
+## 三、开发与提交前一键体检（GitHub / GitLab CI 也会自动跑）
 
-本仓库已配置 **GitHub Actions 自动初审门禁**（[.github/workflows/ci.yml](./.github/workflows/ci.yml)）。每次提交 PR 都会自动运行以下 5 项检查，建议提交前在本地先跑一遍确保全绿：
+本仓库已同时配置 **GitHub Actions**（[.github/workflows/ci.yml](./.github/workflows/ci.yml)）与 **GitLab CI**（[.gitlab-ci.yml](./.gitlab-ci.yml)）自动初审门禁。每次提交 PR / MR 都会自动运行以下 5 项检查，建议提交前在本地先跑一遍确保全绿：
 
 ```bash
 # 1. 语法、相对导入与静态闪烁检查

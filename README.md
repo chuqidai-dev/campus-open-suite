@@ -1,54 +1,109 @@
-# Campus Open Suite — 全栈开源 3D 水彩像素校园平台
+# Campus Open Suite · 全栈开源 3D 水彩像素校园共创平台
 
-> **一套零外部 CDN 依赖、模块高度解耦、全栈脱敏的 3D 水彩像素风校园平台开源套件**：涵盖 **3D 美术渲染引擎（`#768` 真实物理建筑玻璃 + 1px 描边 + 零闪烁水彩树）**、**三层建模原语库**、**`128×128` 像素角色与换装工坊**、**多校区导览地图系统**、**校园实体活动通知与 3D 光柱系统**、**虚拟社区（社团大礼堂/社员小屋四面体编辑/AI 社团建筑师/论坛/实时联机）**、**互动小游戏合集** 以及 **Workflow v3.3 工业化 AI 建图与自动化质量门禁工具链**。
+> **一套零外部 CDN 依赖、模块洁净解耦、原生支持“插卡式零冲突共创”的 3D 水彩像素风校园开源全栈平台。**
+> 覆盖 **3D 水彩像素渲染与 `#768` 真实物理建筑玻璃引擎** · **17 套程序化校园建模原语库** · **`128×128` 像素角色与插卡服饰工坊** · **即插即用多校区导览地图** · **实体活动 3D 光柱通知** · **虚拟社团社区 / AI 社团建筑师 / 实时联机** · **4 大校园互动小游戏** · **Workflow v3.3 工业化 AI 建图与自动化质量门禁**。
 
-![Large-Scale Watercolor-Pixel Campus Showcase](docs/images/case_scale_aerial.png)
+![Campus Open Suite — 3D Watercolor-Pixel Campus Aerial Showcase](docs/images/case_scale_aerial.png)
 
 ---
 
-## 一、9 大洁净模块一览（Monorepo 边界清晰、可独立复用）
+## 一、开源底线与共创公约（使用与共创前请先阅读）
 
-| 模块路径 | 包名 | 核心职责 | 独立说明 |
+本项目面向个人学习、学术研究与非营利校园/公益社区共创**免费开放全部源码、规范与工具链**，采用定制化 **[非商用 · 强共享 · 反垄断开源协议（v1.1）](./LICENSE)**，严格执行以下三大底线：
+
+1. **严禁任何商业使用（Strict Non-Commercial）**
+   未经维护方书面授权，禁止一切直接或变相商用——包括收费产品/SaaS/内购/广告变现、企业/高校/政府有偿外包交付（3D 校园定制、数字孪生、元宇宙宣传、招投标）、付费课程/模板商店售卖，以及“免费外壳 + 收费地图/皮肤/后端”或打包为闭源商业资产库。
+2. **严禁垄断、独占与排他指定（Anti-Monopoly & Anti-Exclusivity）**
+   任何个人、社团、商业机构或校方均**不得**将基于本项目搭建的校园作品声明为“唯一官方独占/排他合法版本”，严禁排斥、封锁或打压其他师生与开源创作者构建同校/同区域的平行版本。
+3. **强共享、永久署名与网络部署透明（ShareAlike + Attribution + Network Copyleft）**
+   所有衍生修改（**包含公网部署的社区/活动后端**）必须在显著位置保留版权声明与本仓库链接，并以同等严格的本协议公开源码，杜绝云端套壳闭源。
+
+> **共创者权益保障**：无论你通过 **GitHub PR / GitLab MR** 提交，还是把做好的文件夹打包发给维护方代为合并，你均**永久保留原创著作权与署名权**（Git `Co-authored-by` + 界面 `author` 展示）。详情必读：
+> **[LICENSE（许可正文）](./LICENSE)** · **[CLA.md（共创者许可与权益协议）](./CLA.md)** · **[REWARDS.md（共创积分与透明收益回馈机制）](./REWARDS.md)** · **[CONTRIBUTING.md（共创操作指南）](./CONTRIBUTING.md)**
+
+---
+
+## 二、视觉效果与全栈能力速览
+
+| 夜景物理玻璃与水彩光照 | 零闪烁 CozyTrees 园林与水景 |
+|---|---|
+| ![Night Architecture](docs/images/case_architecture_night.png) | ![CozyTrees Park](docs/images/case_cozy_trees_park.png) |
+
+| `128×128` 像素角色换装工坊 | 标准化运动场与四维质检拼图 |
+|---|---|
+| ![Avatar Studio](docs/images/avatar_studio.png) | ![Sports Complex](docs/images/case_sports_complex.png) |
+
+---
+
+## 三、9 大洁净模块与演示应用（Monorepo 架构）
+
+所有系统按职责严格隔离到独立包中，自带独立 `package.json`、`README.md` 与明确入口，可整体运行，也可按需单独抽取复用：
+
+| 模块路径 | 包名 | 核心职责 | 文档 |
 |---|---|---|---|
-| `packages/contracts/` | `@campus-suite/contracts` | 4 份跨模块零耦合契约（`CampusWorldBridge` / `AuthAdapter` / `ActivityFeedProvider` / `CommunityPlugin`） | [README](packages/contracts/README.md) |
-| `packages/art-engine/` | `@campus-suite/art-engine` | 3D 水彩像素着色、`#768` 物理建筑玻璃（上方映天×下方映建筑/分帧烘焙/夜景零倒影纯发光）、1px 描边+MSAA/FXAA、天空、合批、防 X-Ray 遮挡、雪景 | [README](packages/art-engine/README.md) |
-| `packages/world-kits/` | `@campus-suite/world-kits` | 建筑/水体/园林/球场/预制微场景/零闪雕塑树（CozyTrees）/单车汽车 17 套通用程序化建模原语库 | [README](packages/world-kits/README.md) |
-| `packages/avatar-studio/` | `@campus-suite/avatar-studio` | `128×128` Q 版体素角色、13 套服饰×30 配色实时换装、3D 像素表情、巡游行人、NPC 对话与云端服装工坊 | [README](packages/avatar-studio/README.md) |
-| `packages/map-system/` | `@campus-suite/map-system` | 多校区热切换（含完整 GPU `dispose()`）、2D/3D POI 交互导览大地图、标准 Geo Schema 与开箱即用 `starter-template` 示范园 | [README](packages/map-system/README.md) |
-| `packages/activities-system/` | `@campus-suite/activities-system` | 校园实体活动 CRUD 与审核 API、3D 建筑悬浮活动光柱插件（`ActivityPinLayer`）、飞书/Webhook/ICS 零密钥通知适配器 | [README](packages/activities-system/README.md) |
-| `packages/community-system/` | `@campus-suite/community-system` | `client/`（社团大礼堂与社员小屋 4 面 1m 网格编辑器、AI 社团建筑师、论坛/学生卡/好友/AI 导览/三语）+ `server/`（社区/认证/WebSocket 多人联机/敏感词与云审适配器） | [README](packages/community-system/README.md) |
-| `packages/minigames-system/` | `@campus-suite/minigames-system` | 4 大独立校园小游戏：`brawler/`（HD-2D 像素对战）、`shooter/`（3D 射击+联机）、`flight/`（低空航模）、`patrol-qte/`（巡逻与走廊 QTE） | [README](packages/minigames-system/README.md) |
-| `packages/workflow-tools/` | `@campus-suite/workflow-tools` | Workflow **v3.3** 跨平台零硬编码 CLI、渐进拆楼脚手架、6 立面防空壳与评审签字门禁、自动四立面拍图、`chrome_lock`、`hygiene_scan` 与 11 项正反自测 | [README](packages/workflow-tools/README.md) |
-| `apps/demo-campus/` | `@campus-suite/demo-campus` | 零配置可运行演示应用，通过 `CampusWorldBridge` 拼装 3D 示范园 + 角色换装 + 活动光柱与 POI 传送 | [README](apps/demo-campus/README.md) |
+| `packages/contracts/` | `@campus-suite/contracts` | 跨模块零耦合契约：`CampusWorldBridge` / `AuthAdapter` / `ActivityFeedProvider` / `CommunityPlugin` | [README](packages/contracts/README.md) |
+| `packages/art-engine/` | `@campus-suite/art-engine` | 3D 水彩像素着色、`#768` 物理建筑玻璃（上方映天×下方映景、分帧烘焙、夜景零倒影纯发光）、1px 描边、吉卜力天空、合批、抗遮挡透视、雪景 | [README](packages/art-engine/README.md) |
+| `packages/world-kits/` | `@campus-suite/world-kits` | 建筑、水体、园林、运动场、预制微场景、零闪雕塑树（CozyTrees）、单车/车辆/闸机/帐篷等 17 套通用程序化组件库 | [README](packages/world-kits/README.md) |
+| `packages/avatar-studio/` | `@campus-suite/avatar-studio` | `128×128` Q 版体素角色、14 套内置服饰 + **社区插卡 JSON 服饰自动发现**（`outfits/*.json`）、30 色和谐色盘、3D 表情、行人/NPC 与云端工坊 | [README](packages/avatar-studio/README.md) |
+| `packages/map-system/` | `@campus-suite/map-system` | **插卡地图自动发现**（`maps/*/manifest.json`）、热切换与完整 GPU `dispose()` 回收、2D/3D 导览大地图与开箱即用 `starter-template` 示范园 | [README](packages/map-system/README.md) |
+| `packages/activities-system/` | `@campus-suite/activities-system` | 实体活动 CRUD 与审核 API、3D 建筑悬浮活动信标（`ActivityPinLayer`）、飞书/Webhook/ICS 无密钥通知适配器 | [README](packages/activities-system/README.md) |
+| `packages/community-system/` | `@campus-suite/community-system` | 清晰分离 `client/`（社团大礼堂/社员小屋四面编辑器、AI 社团建筑师、论坛、好友、AI 导览、三语）与 `server/`（认证、WebSocket 实时联机、云审/敏感词适配器） | [README](packages/community-system/README.md) |
+| `packages/minigames-system/` | `@campus-suite/minigames-system` | 4 个独立子目录校园小游戏：`brawler/`（HD-2D 格斗）、`shooter/`（3D 双端射击）、`flight/`（校园低空飞行）、`patrol-qte/`（巡逻与走廊 QTE） | [README](packages/minigames-system/README.md) |
+| `packages/workflow-tools/` | `@campus-suite/workflow-tools` | 跨平台零硬编码 **Workflow v3.3** CLI：渐进拆楼、一区一契约防冲突、6 立面防空壳与评审签字门禁、插卡格式校验、`hygiene_scan` 与 12 项自测 | [README](packages/workflow-tools/README.md) |
+| `apps/demo-campus/` | `@campus-suite/demo-campus` | 零外部 CDN 演示应用：自动扫描 `/api/maps` 与 `/api/outfits`，实时拼装 3D 校园 + 换装 + 活动光柱 | [README](apps/demo-campus/README.md) |
 
 ---
 
-## 二、极速上手（仅需 Node.js 20+，零 `npm install` 即可运行）
+## 四、30 秒本地启动与一键全检（仅需 Node.js 20+，零 `npm install`）
 
 ```bash
-# 1. 一键启动全栈演示应用（3D 水彩像素示范园 + 换装 + 活动光柱 + POI 传送）
+# 1. 启动全栈演示应用（自动加载所有插卡地图包与社区像素服饰）
 npm run dev
 # 浏览器打开 http://127.0.0.1:8123/
 
-# 2. 全仓语法、相对导入完整性与防闪静态校验（Gate 1）
-npm run verify:all
+# 2. 语法、相对导入完整性与静态防闪校验（Gate 1）
+npm run verify
 
-# 3. 开源安全、零密钥与零硬编码合规体检
+# 3. 开源安全、零密钥、零私图、零硬编码体检
 npm run hygiene
 
-# 4. 运行 Workflow v3.3 11 项正反例自动化自测
+# 4. 插卡地图 manifest.json 与社区服饰 JSON 格式校验
+npm run validate:dropins
+
+# 5. Workflow v3.3 12 项正反回归自测（含一区一契约防冲突）
 npm run test:workflow
 
-# 5. 对示范园运行全套 Gate 1 + Gate 2(CAD+Live 3D) + Gate 3(防闪) + Hygiene 终检
+# 6. 实机 Chrome 3D 全套终检（静态 + CAD + Live 3D + 治闪 + 脱敏 + 插卡校验）
 npm run check:starter
 ```
 
-> 如需启用社区/活动/邮件/飞书/AI 社团建筑师等外部服务，请复制 `config/*.example.json` 并填入你自己的本地配置（真实密钥文件已被 `.gitignore` 与 `hygiene_scan.mjs` 双重拦截，严禁入库）。
+> 如需启用邮箱验证、飞书机器人、内容审核或 AI 社团建筑师，请复制 [config/](config/) 下的 `*.example.json` 并在本地填入你自己的密钥；真实配置文件已被 `.gitignore` 与 `hygiene_scan.mjs` 双重拦截，严禁入库。
 
 ---
 
-## 三、配套权威规范与治理文件
-- 架构与跨包零耦合契约：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
-- Workflow v3.3 工业化建图与四禁铁律：[WORKFLOW.md](WORKFLOW.md) · [AGENTS.md](AGENTS.md)
-- 全栈水彩像素风与 `#768` 物理玻璃美术规范：[docs/ART_STYLE_GUIDE.md](docs/ART_STYLE_GUIDE.md)
-- 开源协议（非商用 · 强共享 · 反垄断 v1.0）：[LICENSE](LICENSE) · [CLA.md](CLA.md) · [REWARDS.md](REWARDS.md) · [CONTRIBUTING.md](CONTRIBUTING.md)
+## 五、5 分钟“插卡式零冲突”共创入口
+
+为了做到 **“不管多人并发提 PR/MR，还是把文件夹直接发给仓库主人代合，都完全不会改炸老代码”**，本仓库所有高频共创均采用即插即用设计：
+
+- **贡献一座新学校 / 园区地图（零改核心代码）**：
+  ```bash
+  npm run init-map -- --id=my-campus --name="我的校园"
+  ```
+  自动生成 `packages/map-system/maps/my-campus/`（含 `manifest.json`），刷新 `http://127.0.0.1:8123/` 自动出现在地图切换栏！详见 [maps/README.md](packages/map-system/maps/README.md)。
+- **贡献一套 `128×128` 像素校服（只需新增 1 个 JSON）**：
+  在 `packages/avatar-studio/outfits/` 新建 `<id>.json`（参考 [autumn-trench.json](packages/avatar-studio/outfits/autumn-trench.json) 与 [outfits/README.md](packages/avatar-studio/outfits/README.md)），无需触碰核心 `character.js`。
+- **同校多人并发新建/精修不同楼宇（一区一文件零冲突）**：
+  ```bash
+  npm run shard-zones -- --map=my-campus --zones="library:L1" --mode=incremental --per-zone --apply
+  ```
+  每人独立维护自己的 `zones/<id>.js` + `specs/zones/<id>.contract.json` + `specs/<id>_breakdown.md`。
+- **自动初审双平台支持**：仓库已同时预置 **GitHub Actions**（[.github/workflows/ci.yml](.github/workflows/ci.yml)）与 **GitLab CI**（[.gitlab-ci.yml](.gitlab-ci.yml)），以及对应的 PR/MR 协议确认模板。
+
+---
+
+## 六、配套权威文档索引
+- 跨包零耦合架构说明：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+- 全栈美术与 `#768` 物理玻璃 / 像素角色规范：[docs/ART_STYLE_GUIDE.md](docs/ART_STYLE_GUIDE.md)
+- Workflow v3.3 工业化建图方法与四禁铁律：[WORKFLOW.md](WORKFLOW.md) · [AGENTS.md](AGENTS.md)
+- 共创操作与门禁指引：[CONTRIBUTING.md](CONTRIBUTING.md)
+- 开源许可与共创治理：[LICENSE](LICENSE) · [CLA.md](CLA.md) · [REWARDS.md](REWARDS.md)
