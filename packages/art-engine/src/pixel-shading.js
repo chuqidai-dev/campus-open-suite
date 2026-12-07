@@ -72,6 +72,9 @@ const PX_VERT_SNOW_PARS = /* glsl */ `
 #define PX_HAS_WORLD_SNOW
 varying vec3 vPxWPos;
 varying vec3 vPxWNorm;
+varying vec2 vPxPaneUv;
+varying vec3 vPxPaneCell;
+varying float vPxUseLocalPane;
 `;
 
 const PX_VERT_SNOW_PASS = /* glsl */ `
@@ -79,13 +82,22 @@ const PX_VERT_SNOW_PASS = /* glsl */ `
 {
   vec4 pxWp = vec4( transformed, 1.0 );
   vec3 pxWn = objectNormal;
+  vec3 pxObjCenter = ( modelMatrix * vec4( 0.0, 0.0, 0.0, 1.0 ) ).xyz;
+  vec3 pxLocalScaled = mat3( modelMatrix ) * transformed;
   #ifdef USE_INSTANCING
     pxWp = instanceMatrix * pxWp;
     pxWn = mat3( instanceMatrix ) * pxWn;
+    pxObjCenter = ( modelMatrix * vec4( instanceMatrix[ 3 ].xyz, 1.0 ) ).xyz;
+    pxLocalScaled = mat3( modelMatrix ) * ( mat3( instanceMatrix ) * transformed );
   #endif
   pxWp = modelMatrix * pxWp;
   vPxWPos = pxWp.xyz;
   vPxWNorm = normalize( mat3( modelMatrix ) * pxWn );
+  float pxTrueW = 2.0 * max( abs( pxLocalScaled.x ), abs( pxLocalScaled.z ) );
+  float pxTrueH = 2.0 * abs( pxLocalScaled.y );
+  vPxPaneUv = uv;
+  vPxPaneCell = pxObjCenter;
+  vPxUseLocalPane = ( pxTrueW > 0.45 && pxTrueW < 5.8 && pxTrueH > 0.55 && pxTrueH < 5.5 ) ? 1.0 : 0.0;
 }
 `;
 
@@ -115,6 +127,9 @@ uniform vec3 uGlassEnvBoxHalf;
 #ifdef PX_HAS_WORLD_SNOW
 varying vec3 vPxWPos;
 varying vec3 vPxWNorm;
+varying vec2 vPxPaneUv;
+varying vec3 vPxPaneCell;
+varying float vPxUseLocalPane;
 #endif
 float pxSnowHash2( vec2 p ) {
   vec3 p3 = fract( vec3( p.xyx ) * 0.1031 );
@@ -283,11 +298,19 @@ vec3 pxToon( vec3 pbr, vec3 albedo, vec3 n, vec3 emissive, vec3 viewPos ) {
     float clearFactor = smoothstep( 0.26, 0.58, l );
     vec3 glassTrueAlbedo = mix( vec3( l ), albedo, 1.0 );
 
-    // 垂直窗格网格与单块幕墙微不平扭曲（实拍每块玻璃微倾 ±2.5°，让对面建筑横线在窗格间呈真实轻微错动！）
+    // 垂直窗格网格与单块幕墙微不平扭曲：
+    // 若为独立单窗 BoxGeometry/InstancedMesh（0.45..5.8m × 0.55..5.5m），1:1 严格锁定每扇物理 3D 窗框 UV 与实例中心，
+    // 彻底消除夜晚亮窗横跨窗棂或半格错位；连续长条幕墙则平滑回退世界网格。
     float hAxis = abs( wN.x ) > 0.5 ? vPxWPos.z : vPxWPos.x;
     vec2 wGrid = vec2( hAxis * 0.29, ( vPxWPos.y - 0.5 ) * 0.285 );
     vec2 wCell = floor( wGrid );
     vec2 wFrac = fract( wGrid );
+    bool isExactPane = ( vPxUseLocalPane > 0.98 );
+    if ( isExactPane ) {
+      float instH = abs( wN.x ) > 0.5 ? vPxPaneCell.z : vPxPaneCell.x;
+      wCell = vec2( floor( instH * 2.0 + 0.5 ), floor( vPxPaneCell.y * 2.0 + 0.5 ) );
+      wFrac = clamp( vPxPaneUv, 0.0, 1.0 );
+    }
     float intFade = smoothstep( 235.0, 36.0, camDist );
     float paneWarpX = ( pxSnowHash2( wCell + vec2( 11.3, 29.7 ) ) - 0.5 ) * 0.10 * intFade;
     float paneWarpY = ( pxSnowHash2( wCell + vec2( 47.9, 61.3 ) ) - 0.5 ) * 0.085 * intFade;
@@ -454,8 +477,11 @@ vec3 pxToon( vec3 pbr, vec3 albedo, vec3 n, vec3 emissive, vec3 viewPos ) {
       float isLit = 0.0;
       vec3 winCol = vec3( 1.05, 0.78, 0.38 );
       if ( nightGlowAmt > 0.02 && vPxWPos.y > 0.8 && vPxWPos.y < 110.0 ) {
-        paneMask = smoothstep( 0.05, 0.14, wFrac.x ) * smoothstep( 0.95, 0.86, wFrac.x )
-                 * smoothstep( 0.08, 0.18, wFrac.y ) * smoothstep( 0.94, 0.84, wFrac.y );
+        paneMask = isExactPane
+          ? ( smoothstep( 0.015, 0.065, wFrac.x ) * smoothstep( 0.985, 0.935, wFrac.x )
+            * smoothstep( 0.02, 0.075, wFrac.y ) * smoothstep( 0.98, 0.925, wFrac.y ) )
+          : ( smoothstep( 0.05, 0.14, wFrac.x ) * smoothstep( 0.95, 0.86, wFrac.x )
+            * smoothstep( 0.08, 0.18, wFrac.y ) * smoothstep( 0.94, 0.84, wFrac.y ) );
         float rOn = pxSnowHash2( wCell + vec2( 17.3, 41.9 ) );
         float rCol = pxSnowHash2( wCell + vec2( 83.1, 19.7 ) );
         float thresh = mix( 0.66, 0.36, clamp( 1.0 - uDayFactor, 0.0, 1.0 ) );
@@ -581,7 +607,7 @@ ${alphaStmt}`
     );
     shader.fragmentShader = fs;
   };
-  wrapCacheKey(mat, prev, transparent ? '|pxToonT7' : (isBike ? '|pxToonBike4' : '|pxToon6'));
+  wrapCacheKey(mat, prev, transparent ? '|pxToonT8' : (isBike ? '|pxToonBike5' : '|pxToon7'));
   mat.userData._pxShade = 'toon';
   mat.needsUpdate = true;
 }
