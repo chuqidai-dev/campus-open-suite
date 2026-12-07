@@ -1,13 +1,14 @@
 /**
- * Campus Open Suite — Clean Modular Showcase App (`apps/demo-campus/public/main.js`)
+ * Campus Open Suite — Full-UI Open-Source Showcase Host (`apps/demo-campus/public/main.js`)
  *
- * Demonstrates zero-coupling assembly across packages:
+ * Mounts the REAL FF-Flat full UI and connects all modular packages seamlessly:
  *   @campus-suite/contracts          (CampusWorldBridge + ActivityFeedClient)
  *   @campus-suite/art-engine         (PixelShading #768 Glass + PixelPass + GhibliSky + Perf + Occlusion)
  *   @campus-suite/world-kits         (Foliage uniforms + Starter Kits)
- *   @campus-suite/avatar-studio      (128x128 Q-version voxel avatar + 13 outfits x 30 colors)
- *   @campus-suite/map-system         (Pluggable CampusSwitcher + starter-template + POI schema)
- *   @campus-suite/activities-system  (3D ActivityPinLayer mounted via CampusWorldBridge)
+ *   @campus-suite/avatar-studio      (PlayerController + 128x128 Q-version avatar + community drop-in outfits)
+ *   @campus-suite/map-system         (Pluggable CampusSwitcher + Real Minimap & Full-Screen GTA Map UI)
+ *   @campus-suite/activities-system  (3D ActivityPinLayer + Real DAY/WEEK/MONTH Event Drawer)
+ *   @campus-suite/community-system   (Real HUD Dock, Profile/3D Wardrobe, Friends, Virtual Community, Chat, Settings, i18n)
  */
 import * as THREE from '/vendor/three/build/three.module.js';
 import { OrbitControls } from '/vendor/three/examples/jsm/controls/OrbitControls.js';
@@ -23,21 +24,15 @@ import { CampusGhibliSky } from '/packages/art-engine/src/campus-ghibli-sky.js';
 import { batchAndFreezeStaticCampus, dedupeCampusMaterials } from '/packages/art-engine/src/campus-perf.js';
 import { initCampusBuildingOcclusion } from '/packages/art-engine/src/campus-occlusion.js';
 import { syncCampus3to2Uniforms } from '/packages/world-kits/src/campus-foliage-3to2.js';
-import {
-  CAMPUS_COLOR_PALETTE,
-  createPixelHuman3D,
-  applyPixelHumanOutfit,
-  resetNeutralPose,
-} from '/packages/avatar-studio/src/character.js';
-import {
-  discoverCommunityOutfits,
-  listAllOutfits,
-  buildAnyOutfit,
-} from '/packages/avatar-studio/src/outfit-registry.js';
+import { PlayerController } from '/packages/avatar-studio/src/character.js';
+import { discoverCommunityOutfits, listAllOutfits } from '/packages/avatar-studio/src/outfit-registry.js';
 import { discoverCampusMaps } from '/packages/map-system/src/map-registry.js';
 import { createCampusSwitcher } from '/packages/map-system/src/campus-switcher.js';
-import { OVERVIEW_LANDMARKS, REAL_CAMPUS_EVENTS_FALLBACK } from '/packages/map-system/src/map-schema.js';
+import { OVERVIEW_LANDMARKS, REAL_CAMPUS_EVENTS_FALLBACK, STARTER_TELEPORTS } from '/packages/map-system/src/map-schema.js';
+import { initCampusMapSystem } from '/packages/map-system/src/campus-map-ui.js';
 import { createActivityPinLayer } from '/packages/activities-system/src/activity-pin-layer.js';
+import { initCampusGameUI } from '/packages/community-system/client/campus-online-ui.js';
+import { installDomObserver, applyDomTranslations } from '/packages/community-system/client/i18n.js';
 
 const TIME_PRESETS = {
   day: {
@@ -57,10 +52,28 @@ const TIME_PRESETS = {
   },
 };
 
+const ART_STYLE_LIST = [
+  { id: 'watercolor', label: '水彩像素（推荐）' },
+  { id: 'pixel', label: '纯像素线条' },
+  { id: 'flat', label: '原色扁平' },
+];
+const PROJECTION_LIST = [
+  { id: 'persp', label: '普通透视' },
+  { id: 'ortho', label: '平行透视' },
+];
+const VIEW_MODE_LIST = [
+  { id: '3d', label: '3D 自由视角' },
+  { id: '25d', label: '2.5D 俯角' },
+];
+
 async function boot() {
+  installDomObserver();
+  applyDomTranslations();
+
   const params = new URLSearchParams(location.search);
   const initialMap = (params.get('campus') || params.get('map') || 'starter-template').toLowerCase();
 
+  const viewport = document.getElementById('viewport') || document.body;
   const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', logarithmicDepthBuffer: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setSize(window.innerWidth, window.innerHeight);
@@ -69,7 +82,7 @@ async function boot() {
   renderer.toneMappingExposure = 1.04;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-  document.body.appendChild(renderer.domElement);
+  viewport.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(TIME_PRESETS.day.bg);
@@ -80,8 +93,17 @@ async function boot() {
   const orthoHalfH = 42;
   const orthoCamera = new THREE.OrthographicCamera(-orthoHalfH * aspect, orthoHalfH * aspect, orthoHalfH, -orthoHalfH, 0.25, 1800);
   let activeCamera = perspCamera;
-  let projectionMode = 'persp';
+  let currentProjection = 'persp';
+  let currentViewMode = '3d';
+  let currentArtStyle = 'watercolor';
+  let currentQuality = 'high';
+  let powerSaveMode = false;
+  let clickMoveEnabled = false;
+  let snowEnabled = false;
   let orthoZoom = 0.85;
+  let activeTime = 'day';
+  let activeWorld = null;
+  let activeCampusId = initialMap;
 
   const controls = new OrbitControls(perspCamera, renderer.domElement);
   controls.enableDamping = true;
@@ -110,12 +132,8 @@ async function boot() {
   const ghibliSky = new CampusGhibliSky(scene);
   const pixelPass = new CampusPixelPass(1, scene, activeCamera);
   pixelPass.setSize(window.innerWidth, window.innerHeight, renderer.getPixelRatio());
-
   const glassEnvBaker = createCampusGlassEnvBaker(renderer, scene, { size: 128, near: 1.5, far: 900 });
   let buildingOcclusion = null;
-  let activeTime = 'day';
-  let activeWorld = null;
-  let activeCampusId = initialMap;
 
   const getGlassEnvBakeConfig = () => {
     const b = activeWorld?.bounds || { minX: -95, maxX: 95, minZ: -65, maxZ: 82 };
@@ -127,13 +145,14 @@ async function boot() {
     };
   };
 
-  // Auto-discover drop-in maps & community outfits with zero core edits
+  // Auto-discover drop-in maps & community outfits before mounting
   await Promise.all([
     discoverCampusMaps('/api/maps'),
     discoverCommunityOutfits('/api/outfits'),
   ]);
 
-  // Mount campus map via pluggable @campus-suite/map-system switcher
+  let player = null;
+  let campusMap = null;
   const switcher = createCampusSwitcher({
     scene,
     onAfterSwitch: ({ id, world }) => {
@@ -143,56 +162,63 @@ async function boot() {
         pixelPass.campusOutlineRect.set(world.bounds.minX - 25, world.bounds.maxX + 25, world.bounds.minZ - 25, world.bounds.maxZ + 25);
       }
       applyCampusPixelShading(world.root);
-      setPixelShadingMix(true, true);
+      setPixelShadingMix(currentArtStyle !== 'flat', currentArtStyle === 'watercolor');
       dedupeCampusMaterials([world.root]);
       batchAndFreezeStaticCampus({ campusRoot: world.root, extraStaticRoots: [] });
       if (buildingOcclusion?.dispose) buildingOcclusion.dispose();
       buildingOcclusion = initCampusBuildingOcclusion(scene, { campusRoot: world.root });
+      if (player) {
+        player.bounds = world.bounds || player.bounds;
+        player.rebuildColliderGrid?.(world.colliders || []);
+        const sp = world.defaultSpawn || { x: 0, y: 0.16, z: 36, yaw: Math.PI };
+        player.teleport(sp.x, sp.z, sp.yaw ?? Math.PI);
+        player.position.y = getUnifiedGroundY(sp.x, sp.z);
+      }
       glassEnvBaker.requestBake(180);
     },
   });
   await switcher.switchTo(initialMap);
 
-  // Mount 128x128 Q-version voxel avatar via @campus-suite/avatar-studio (builtin + drop-in community outfits)
-  let outfitIdx = 0;
-  let colorIdx = -1;
-  const sp = activeWorld?.defaultSpawn || { x: 0, y: 0.16, z: 44.5, yaw: Math.PI };
-  const player = createPixelHuman3D({ ...buildAnyOutfit(outfitIdx), isPlayer: true, mutableOutfit: true });
-  player.name = 'ShowcaseAvatarCast';
-  const gy0 = typeof activeWorld?.getGroundY === 'function' ? activeWorld.getGroundY(sp.x, sp.z) : (sp.y || 0.16);
-  player.position.set(sp.x, gy0, sp.z);
-  player.rotation.y = sp.yaw ?? Math.PI;
-  scene.add(player);
-  if (player.userData?.limbs) resetNeutralPose(player.userData.limbs);
+  const getUnifiedGroundY = (wx, wz) => (
+    typeof activeWorld?.getGroundY === 'function' ? activeWorld.getGroundY(wx, wz) : 0.16
+  );
 
-  // Create zero-coupling @campus-suite/contracts bridge
-  const bridge = createCampusWorldBridge({
-    getActiveCampus: () => ({ id: activeCampusId, name: activeCampusId, bounds: activeWorld?.bounds }),
-    switchCampus: (id) => switcher.switchTo(id),
-    teleportTo: ({ x = 0, y = 0.2, z = 0, camOff = [-26, 22, 34] } = {}) => {
-      const gy = typeof activeWorld?.getGroundY === 'function' ? activeWorld.getGroundY(x, z) : y;
-      player.position.set(x, gy, z);
-      controls.target.set(x, gy + 1.2, z);
-      activeCamera.position.set(x + camOff[0], gy + camOff[1], z + camOff[2]);
-      controls.update();
-    },
-    listPOIs: () => OVERVIEW_LANDMARKS,
-    getPlayerState: () => ({
-      x: player.position.x,
-      y: player.position.y,
-      z: player.position.z,
-      yaw: player.rotation.y,
-    }),
+  // Full playable 128x128 Q-version avatar controller (WASD, Shift sprint, actions, outfit studio)
+  const sp0 = activeWorld?.defaultSpawn || { x: 0, y: 0.16, z: 36, yaw: Math.PI };
+  player = new PlayerController(scene, activeWorld?.bounds || { minX: -95, maxX: 95, minZ: -65, maxZ: 82 }, activeWorld?.colliders || [], {
+    getGroundY: getUnifiedGroundY,
   });
-  window.__campusBridge = bridge;
+  player.teleport(sp0.x, sp0.z, sp0.yaw ?? Math.PI);
+  player.position.y = getUnifiedGroundY(sp0.x, sp0.z);
 
-  // Mount @campus-suite/activities-system 3D ActivityPinLayer through bridge
-  const pinLayer = createActivityPinLayer({ scene, bridge, elevationY: 16 });
-  const feedClient = createActivityFeedClient({ baseUrl: '/api/events', fallbackEvents: REAL_CAMPUS_EVENTS_FALLBACK });
-  const events = await feedClient.listEvents({ campusId: activeCampusId });
-  pinLayer.syncEvents(events);
+  const keys = Object.create(null);
+  const clearMovementKeys = () => { for (const k of Object.keys(keys)) keys[k] = false; };
+  window.addEventListener('keydown', (e) => {
+    const tag = document.activeElement?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+    keys[e.code] = true;
+    if (e.code === 'KeyM' && campusMap) {
+      e.preventDefault();
+      if (campusMap.isMapOpen()) campusMap.closeBigMap(false);
+      else campusMap.openBigMap();
+    }
+    if (e.code === 'KeyV') {
+      setViewMode(currentViewMode === '3d' ? '25d' : '3d');
+    }
+  });
+  window.addEventListener('keyup', (e) => { keys[e.code] = false; });
+  window.addEventListener('blur', clearMovementKeys);
 
-  const sunDir = new THREE.Vector3();
+  const getCurrentZoneName = (wx, wz) => {
+    let best = '中心主广场';
+    let bestD = Infinity;
+    for (const lm of OVERVIEW_LANDMARKS) {
+      const d = Math.hypot(wx - lm.x, wz - lm.z);
+      if (d < bestD) { bestD = d; best = lm.name; }
+    }
+    return best;
+  };
+
   function setTime(presetKey) {
     const k = TIME_PRESETS[presetKey] ? presetKey : 'day';
     activeTime = k;
@@ -218,13 +244,12 @@ async function boot() {
     syncCampus3to2Uniforms?.(k);
     if (k !== 'night') glassEnvBaker.requestBake(60);
   }
-  setTime('day');
 
   function setProjection(mode, zoom = orthoZoom) {
-    projectionMode = mode === 'ortho' ? 'ortho' : 'persp';
+    currentProjection = mode === 'ortho' ? 'ortho' : 'persp';
     orthoZoom = zoom;
     const prevPos = activeCamera.position.clone();
-    activeCamera = projectionMode === 'ortho' ? orthoCamera : perspCamera;
+    activeCamera = currentProjection === 'ortho' ? orthoCamera : perspCamera;
     activeCamera.position.copy(prevPos);
     if (activeCamera.isOrthographicCamera) {
       activeCamera.zoom = orthoZoom;
@@ -235,88 +260,151 @@ async function boot() {
     controls.update();
   }
 
-  bridge.teleportTo({ x: 0, y: 0.2, z: 12, camOff: [-62, 46, 74] });
+  function setViewMode(mode) {
+    currentViewMode = mode === '25d' ? '25d' : '3d';
+    const p = player.position;
+    if (currentViewMode === '25d') {
+      activeCamera.position.set(p.x - 36, p.y + 38, p.z + 42);
+    } else {
+      activeCamera.position.set(p.x - 32, p.y + 24, p.z + 40);
+    }
+    controls.target.set(p.x, p.y + 1.2, p.z);
+    controls.update();
+  }
 
-  // Wire auto-discovered map switcher buttons
-  const renderMapButtons = () => {
-    const box = document.getElementById('map-btns');
-    if (!box) return;
+  function setArtStyle(style) {
+    currentArtStyle = style || 'watercolor';
+    setPixelShadingMix(currentArtStyle !== 'flat', currentArtStyle === 'watercolor');
+  }
+
+  // Zero-coupling @campus-suite/contracts bridge
+  const bridge = createCampusWorldBridge({
+    getActiveCampus: () => ({ id: activeCampusId, name: activeCampusId, bounds: activeWorld?.bounds }),
+    switchCampus: async (id) => {
+      const res = await switcher.switchTo(id);
+      syncMapSegButtons();
+      return res;
+    },
+    teleportTo: ({ x = 0, y = 0.2, z = 0, camOff = [-34, 26, 44] } = {}) => {
+      const gy = getUnifiedGroundY(x, z);
+      player.teleport(x, z, player.facingYaw);
+      player.position.y = gy;
+      controls.target.set(x, gy + 1.2, z);
+      activeCamera.position.set(x + camOff[0], gy + camOff[1], z + camOff[2]);
+      controls.update();
+    },
+    listPOIs: () => OVERVIEW_LANDMARKS,
+    getPlayerState: () => ({
+      x: player.position.x, y: player.position.y, z: player.position.z, yaw: player.facingYaw,
+    }),
+  });
+  window.__campusBridge = bridge;
+
+  // Populate dynamic drop-in map selector inside real #map topbar
+  function syncMapSegButtons() {
+    const seg = document.getElementById('map-campus-seg');
+    if (!seg) return;
     const maps = switcher.listMaps();
-    box.innerHTML = maps.map((m) => `
-      <button data-map="${m.id}" class="${m.id === activeCampusId ? 'active' : ''}" title="${m.description || m.name}">
+    seg.innerHTML = maps.map((m) => `
+      <button type="button" class="map-campus-btn ${m.id === activeCampusId ? 'active' : ''}" data-campus="${m.id}" role="tab" aria-selected="${m.id === activeCampusId}">
         ${m.name}${m.source === 'dropin' ? ' ★' : ''}
       </button>`).join('');
-    box.querySelectorAll('button[data-map]').forEach((btn) => {
+    seg.querySelectorAll('button[data-campus]').forEach((btn) => {
       btn.addEventListener('click', async () => {
-        if (btn.dataset.map === activeCampusId) return;
-        await bridge.switchCampus(btn.dataset.map);
-        const s = activeWorld?.defaultSpawn || { x: 0, y: 0.2, z: 12 };
-        bridge.teleportTo({ x: s.x, y: s.y || 0.2, z: s.z, camOff: [-62, 46, 74] });
-        renderMapButtons();
-      });
-    });
-  };
-  renderMapButtons();
-
-  // Wire HUD controls
-  document.querySelectorAll('#time-btns button[data-time]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      document.querySelectorAll('#time-btns button[data-time]').forEach((b) => b.classList.remove('active'));
-      btn.classList.add('active');
-      setTime(btn.dataset.time);
-    });
-  });
-  document.getElementById('btn-proj')?.addEventListener('click', () => {
-    setProjection(projectionMode === 'persp' ? 'ortho' : 'persp');
-  });
-  document.getElementById('btn-pins')?.addEventListener('click', (e) => {
-    pinLayer.group.visible = !pinLayer.group.visible;
-    e.currentTarget.classList.toggle('active', pinLayer.group.visible);
-  });
-  const refreshOutfit = () => {
-    const all = listAllOutfits();
-    const cur = all[outfitIdx] || all[0];
-    const customShirt = colorIdx >= 0 ? (CAMPUS_COLOR_PALETTE[colorIdx] || '') : '';
-    const cfg = buildAnyOutfit(outfitIdx, customShirt ? { customShirtColor: customShirt } : {});
-    applyPixelHumanOutfit(player, cfg);
-    const lbl = document.getElementById('outfit-label');
-    if (lbl && cur) {
-      const tag = cur.source === 'community' ? `共创 · ${cur.author}` : '内置';
-      lbl.textContent = `[${outfitIdx + 1}/${all.length}] ${cur.name}（${tag}）`;
-    }
-  };
-  refreshOutfit();
-  document.getElementById('btn-outfit-prev')?.addEventListener('click', () => {
-    const n = listAllOutfits().length;
-    outfitIdx = (outfitIdx - 1 + n) % n;
-    colorIdx = -1;
-    refreshOutfit();
-  });
-  document.getElementById('btn-outfit-next')?.addEventListener('click', () => {
-    const n = listAllOutfits().length;
-    outfitIdx = (outfitIdx + 1) % n;
-    colorIdx = -1;
-    refreshOutfit();
-  });
-  document.getElementById('btn-color')?.addEventListener('click', () => {
-    colorIdx = (colorIdx + 1) % CAMPUS_COLOR_PALETTE.length;
-    refreshOutfit();
-  });
-
-  const evList = document.getElementById('event-list');
-  if (evList) {
-    evList.innerHTML = events.map((ev) => `
-      <div class="ev-item" data-x="${ev.x}" data-z="${ev.z}">
-        <div><b>${ev.title}</b></div>
-        <div class="ev-sub">${ev.locationText} · ${ev.organizer}</div>
-      </div>`).join('');
-    evList.querySelectorAll('.ev-item').forEach((el) => {
-      el.addEventListener('click', () => {
-        bridge.teleportTo({ x: parseFloat(el.dataset.x), y: 0.2, z: parseFloat(el.dataset.z), camOff: [-24, 18, 28] });
+        const targetId = btn.dataset.campus;
+        if (!targetId || targetId === activeCampusId) return;
+        await bridge.switchCampus(targetId);
       });
     });
   }
+  syncMapSegButtons();
 
+  // Mount REAL FF-Flat Full UI (HUD dock, Profile/3D Wardrobe, Friends, Virtual Community, Settings, Chat, Actions)
+  const gameUI = initCampusGameUI({
+    scene,
+    player,
+    getCamera: () => activeCamera,
+    getGroundY: getUnifiedGroundY,
+    getArtStyle: () => currentArtStyle,
+    setArtStyle,
+    getProjection: () => currentProjection,
+    setProjection,
+    projectionList: PROJECTION_LIST,
+    getViewMode: () => currentViewMode,
+    setViewMode,
+    viewModeList: VIEW_MODE_LIST,
+    getTimePreset: () => activeTime,
+    setTimePreset: setTime,
+    getQuality: () => currentQuality,
+    setQuality: (q) => { currentQuality = q || 'high'; },
+    getPowerSave: () => powerSaveMode,
+    setPowerSave: (v) => { powerSaveMode = !!v; },
+    getClickMove: () => clickMoveEnabled,
+    setClickMove: (v) => { clickMoveEnabled = !!v; },
+    getSnowEnabled: () => snowEnabled,
+    setSnowEnabled: (v) => { snowEnabled = !!v; },
+    getFollowPlayer: () => true,
+    setFollowPlayer: () => {},
+    artStyleList: ART_STYLE_LIST,
+    clearMovementKeys,
+    capturePlayerState: () => ({
+      x: player.position.x, y: player.position.y, z: player.position.z, yaw: player.facingYaw,
+      projection: currentProjection, viewMode: currentViewMode,
+    }),
+    restorePlayerState: (st) => {
+      if (!st) return;
+      if (st.projection) setProjection(st.projection, st.orthoZoom || orthoZoom);
+      if (Number.isFinite(st.x) && Number.isFinite(st.z)) {
+        player.teleport(st.x, st.z, Number.isFinite(st.yaw) ? st.yaw : player.facingYaw);
+        player.position.y = getUnifiedGroundY(st.x, st.z);
+      }
+    },
+    isTeleporting: () => false,
+    getZoneName: getCurrentZoneName,
+    getActiveCampus: () => activeCampusId,
+    switchCampus: (cid) => bridge.switchCampus(cid),
+    teleportToCoords: (wx, wz) => {
+      if (!Number.isFinite(wx) || !Number.isFinite(wz)) return false;
+      if (campusMap?.isMapOpen?.()) campusMap.closeBigMap(false);
+      bridge.teleportTo({ x: wx, y: 0.2, z: wz });
+      return true;
+    },
+  });
+
+  // Mount REAL Minimap & Full-Screen GTA Campus Map + DAY/WEEK/MONTH Events UI
+  campusMap = initCampusMapSystem({
+    campus: activeWorld,
+    getCampus: () => activeWorld,
+    player,
+    gameUI,
+    CAMPUS_TELEPORTS: STARTER_TELEPORTS,
+    getUnifiedGroundY,
+    getCurrentZoneName,
+    clearMovementKeys,
+    captureCameraViewSnapshot: () => ({ pos: activeCamera.position.clone(), target: controls.target.clone() }),
+    getControls: () => controls,
+    getTpBeamEffect: () => null,
+    getActiveCampus: () => activeCampusId,
+    onSwitchCampus: (cid) => bridge.switchCampus(cid),
+  });
+
+  document.getElementById('campus-pc-btn-map')?.addEventListener('click', () => {
+    if (campusMap?.isMapOpen?.()) campusMap.closeBigMap(false);
+    else campusMap?.openBigMap?.();
+  });
+
+  // Mount @campus-suite/activities-system 3D ActivityPinLayer through bridge
+  const pinLayer = createActivityPinLayer({ scene, bridge, elevationY: 16 });
+  const feedClient = createActivityFeedClient({ baseUrl: '/api/events', fallbackEvents: REAL_CAMPUS_EVENTS_FALLBACK });
+  const events = await feedClient.listEvents({ campusId: activeCampusId });
+  pinLayer.syncEvents(events);
+
+  setTime('day');
+  bridge.teleportTo({ x: 0, y: 0.2, z: 24, camOff: [-58, 42, 68] });
+
+  // Expose standard hooks for Workflow v3.3 gates & visual verification
+  window.__campusMap = campusMap;
+  window.__gameUI = gameUI;
   window.__campusPersist = {
     restore(st = {}) {
       if (st.projection) setProjection(st.projection, st.orthoZoom || 0.85);
@@ -324,7 +412,8 @@ async function boot() {
       const y = Number.isFinite(st.y) ? st.y : 0.2;
       const z = Number.isFinite(st.z) ? st.z : 0;
       const off = Array.isArray(st.camOff) && st.camOff.length === 3 ? st.camOff : [-45, 36, 55];
-      player.position.set(x, y, z);
+      player.teleport(x, z, Number.isFinite(st.yaw) ? st.yaw : player.facingYaw);
+      player.position.y = getUnifiedGroundY(x, z);
       controls.target.set(x, y + 1.0, z);
       activeCamera.position.set(x + off[0], y + off[1], z + off[2]);
       activeCamera.lookAt(controls.target);
@@ -336,11 +425,14 @@ async function boot() {
     renderer,
     camera: activeCamera,
     controls,
-    player: { root: player, position: player.position },
+    player,
     world: activeWorld,
     pixelPass,
     ghibliSky,
     bridge,
+    campusMap,
+    gameUI,
+    outfits: () => listAllOutfits(),
     setTime,
     setProjection,
     getCampus: () => activeCampusId,
@@ -357,21 +449,54 @@ async function boot() {
     pixelPass.setSize(window.innerWidth, window.innerHeight, renderer.getPixelRatio());
   });
 
-  document.getElementById('boot-loader')?.classList.add('done');
+  if (typeof window.__campusNotifyBootReady === 'function') window.__campusNotifyBootReady();
 
   let frameNo = 0;
   let lastT = performance.now();
+  const sunDir = new THREE.Vector3();
+  const camFwd = new THREE.Vector3();
+  const camRight = new THREE.Vector3();
+  const moveVec = new THREE.Vector3();
+
   function animate(now) {
     requestAnimationFrame(animate);
     frameNo++;
     const dt = Math.min(0.05, Math.max(0.001, (now - lastT) * 0.001));
     lastT = now;
+
+    // Simple smooth WASD player roaming synchronized with orbit camera
+    const fwd = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
+    const side = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
+    if ((fwd || side) && !campusMap?.isMapOpen?.() && !gameUI?.isUIOpen?.()) {
+      activeCamera.getWorldDirection(camFwd);
+      camFwd.y = 0;
+      if (camFwd.lengthSq() > 1e-4) camFwd.normalize();
+      camRight.set(-camFwd.z, 0, camFwd.x);
+      moveVec.set(0, 0, 0).addScaledVector(camFwd, fwd).addScaledVector(camRight, side);
+      if (moveVec.lengthSq() > 1e-4) {
+        moveVec.normalize();
+        const spd = (keys.ShiftLeft || keys.ShiftRight) ? 11.5 : 6.2;
+        const px0 = player.position.x, pz0 = player.position.z;
+        player.position.x = Math.max(-90, Math.min(90, player.position.x + moveVec.x * spd * dt));
+        player.position.z = Math.max(-60, Math.min(78, player.position.z + moveVec.z * spd * dt));
+        player.position.y = getUnifiedGroundY(player.position.x, player.position.z);
+        player.facingYaw = Math.atan2(moveVec.x, moveVec.z);
+        player.group.position.copy(player.position);
+        player.group.rotation.y = player.facingYaw;
+        const dx = player.position.x - px0, dz = player.position.z - pz0;
+        controls.target.x += dx; controls.target.z += dz;
+        activeCamera.position.x += dx; activeCamera.position.z += dz;
+      }
+    }
+
     controls.update();
     activeCamera.updateMatrixWorld();
     sunDir.copy(sunLight.position).normalize();
     ghibliSky.update(activeCamera, now * 0.001, { sunDir, fogColor: scene.fog.color });
     pinLayer.update(now * 0.001);
     activeWorld?.update?.(dt, now * 0.001);
+    if (frameNo % 4 === 1) campusMap?.drawMinimapRadar?.();
+    if (campusMap?.isMapOpen?.()) campusMap?.drawExpandedBigMap?.();
     if (frameNo >= 2) glassEnvBaker.consumePending(getGlassEnvBakeConfig);
     if (buildingOcclusion && !window.__disableBuildingOcclusion) {
       buildingOcclusion.update(player.position, activeCamera, false);
@@ -382,7 +507,5 @@ async function boot() {
 }
 
 boot().catch((err) => {
-  console.error('DEMO_CAMPUS_BOOT_ERR:', err);
-  const el = document.getElementById('status-bar');
-  if (el) el.textContent = `Boot Error: ${err?.message || err}`;
+  console.error('DEMO_CAMPUS_BOOT_ERR:', err?.stack || err);
 });

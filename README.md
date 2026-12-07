@@ -3,7 +3,7 @@
 > **一套零外部 CDN 依赖、模块洁净解耦、原生支持“插卡式零冲突共创”的 3D 水彩像素风校园开源全栈平台。**
 > 覆盖 **3D 水彩像素渲染与 `#768` 真实物理建筑玻璃引擎** · **17 套程序化校园建模原语库** · **`128×128` 像素角色与插卡服饰工坊** · **即插即用多校区导览地图** · **实体活动 3D 光柱通知** · **虚拟社团社区 / AI 社团建筑师 / 实时联机** · **4 大校园互动小游戏** · **Workflow v3.3 工业化 AI 建图与自动化质量门禁**。
 
-![Campus Open Suite — 3D Watercolor-Pixel Campus Aerial Showcase](docs/images/case_scale_aerial.png)
+![Campus Open Suite — 玩家第一人称平视视角：吉卜力蓝天白云、林荫大道、像素同学与完整 UI](docs/images/pov_02_green_gate_fp.png)
 
 ---
 
@@ -23,15 +23,29 @@
 
 ---
 
-## 二、视觉效果与全栈能力速览
+## 二、实机玩家视角、第一人称与完整 UI 视觉总览
 
-| 夜景物理玻璃与水彩光照 | 零闪烁 CozyTrees 园林与水景 |
-|---|---|
-| ![Night Architecture](docs/images/case_architecture_night.png) | ![CozyTrees Park](docs/images/case_cozy_trees_park.png) |
+> 以下截图均由本套全栈 3D 水彩像素引擎与完整 FF-Flat 青石深海 UI 实机实时拍摄（实景案例为学院路校园；本开源仓自带脱敏可运行的 `starter-template`、完整去品牌化真实 UI 与插卡式多校区扩展框架，放进 1 个文件夹即可接入任意学校/园区地图）。
 
-| `128×128` 像素角色换装工坊 | 标准化运动场与四维质检拼图 |
+| 玩家近身漫游 · `#768` 物理建筑玻璃（映天×映景） | 玩家第一人称平视 · 经典教学楼广场与像素同学 |
 |---|---|
-| ![Avatar Studio](docs/images/avatar_studio.png) | ![Sports Complex](docs/images/case_sports_complex.png) |
+| ![Player Roam New Main #768 Glass](docs/images/pov_01_newmain_player.png) | ![First-Person Old Main Plaza](docs/images/pov_06_oldmain_fp.png) |
+
+| 黄昏晚霞 · 玩家视角看标准体育场实时踢球 | 夜景街头漫步 · `#768` 零倒影暖光窗格与路灯 |
+|---|---|
+| ![Sunset Stadium Player POV](docs/images/pov_05_stadium_sunset_player.png) | ![Night Boulevard Player POV](docs/images/pov_07_night_street_player.png) |
+
+| 冬季限定雪景 · 玩家视角 + 系统设置与 16 项角色动作 | 全屏沉浸式多校区导览大地图 & DAY/WEEK/MONTH 活动栏 |
+|---|---|
+| ![Winter Snow Player POV & Settings](docs/images/pov_08_winter_snow_player.png) | ![Interactive Full-Screen Campus Map UI](docs/images/showcase_big_map_ui.png) |
+
+| 零闪烁 CozyTrees 园林水景与荷花池 | 大尺度全景鸟瞰 · 百栋建筑合批与远景渲染实力 |
+|---|---|
+| ![CozyTrees Park & Lotus Pond](docs/images/case_cozy_trees_park.png) | ![Large-Scale Campus Aerial Overview](docs/images/showcase_hero_full_ui.png) |
+
+| `128×128` 像素角色换装工坊（30 色盘 + 插卡社区服饰） | Workflow v3.3 自动化四维质检拼图（顶视/显微/人视/三时段） |
+|---|---|
+| ![128x128 Pixel Avatar Studio](docs/images/avatar_studio.png) | ![Workflow v3.3 4D Convergence Sheet](docs/images/contact_sheet_4d.png) |
 
 ---
 

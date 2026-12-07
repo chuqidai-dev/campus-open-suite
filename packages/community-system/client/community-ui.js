@@ -1819,9 +1819,9 @@ export function createVirtualCommunityUI(opts) {
     // 社区 3D 舞台返回/动作按钮下方无框滚动白字公告（透明无底框、零遮挡点击）
     const noticeBar = el('div', 'vc-official-notice');
     noticeBar.setAttribute('role', 'status');
-    noticeBar.setAttribute('aria-label', '官方公告');
+    noticeBar.setAttribute('aria-label', '社区公告');
     const noticeTrack = el('div', 'vc-official-notice-track');
-    const noticeMsg = '官方公告：当前为测试版，您的测试数据可能会在版本更迭或正式上线后删除。';
+    const noticeMsg = '社区公告：欢迎体验 Campus Open Suite 开源虚拟广场、社团大礼堂与插卡式共创空间！';
     noticeTrack.append(
       el('span', 'vc-official-notice-txt', noticeMsg),
       el('span', 'vc-official-notice-txt', noticeMsg),
@@ -2276,7 +2276,7 @@ export function createVirtualCommunityUI(opts) {
     const inCabin = activeSpace === 'club' && activeRoomId > 0 && Boolean(activeRoomData?.room);
     const inClubHall = activeSpace === 'club' && !inCabin;
     const backLbl = inCabin ? '‹ 返回大厅' : (inClubHall ? '‹ 返回广场' : '‹ 返回校园');
-    const backTip = inCabin ? '返回社团公共大厅' : (inClubHall ? '返回北航虚拟广场' : '返回校园大地图');
+    const backTip = inCabin ? '返回社团公共大厅' : (inClubHall ? '返回虚拟社区广场' : '返回校园大地图');
     const btnBack = el('button', 'map-back-btn vc-back-btn', backLbl);
     btnBack.type = 'button';
     btnBack.title = backTip;
@@ -2723,18 +2723,18 @@ export function createVirtualCommunityUI(opts) {
 
     domRail.appendChild(el('div', 'vc-rail-sep'));
 
-    // 默认常驻官方小游戏快捷入口：北京一号（无畏北航已按学校要求下线，源码保留待后续评估）
+    // 默认常驻开源小游戏快捷入口：校园航模飞行
     addRailBtn({
       contentEl: mkGameLogoEl(GAME_LOGO_BEIJING1_SVG),
-      label: '北京一号',
-      title: '北京一号（校园试飞模拟器）',
+      label: '校园飞行',
+      title: '校园低空航模试飞模拟器',
       active: false,
       accent: '#6cc8f5',
       cls: 'vc-rail-game vc-rail-game-bj1',
       onClick: () => {
         setMobileDrawer(false);
         if (openBeijing1Game) openBeijing1Game();
-        else showBanner('正在加载「北京一号」试飞模拟器…');
+        else showBanner('正在加载校园低空航模试飞模拟器…');
       },
     });
 
@@ -2888,15 +2888,15 @@ export function createVirtualCommunityUI(opts) {
       }
 
       const head = el('div', 'vc-sb-head');
-      head.appendChild(el('div', 'vc-sb-title', '北航虚拟广场'));
+      head.appendChild(el('div', 'vc-sb-title', '开源虚拟广场'));
       domSidebar.appendChild(head);
 
       const navSec = el('div', 'vc-sb-sec');
       navSec.append(
-        mkItem(mkGameLogoEl(GAME_LOGO_BEIJING1_SVG), '北京一号', false, '', () => {
+        mkItem(mkGameLogoEl(GAME_LOGO_BEIJING1_SVG), '校园飞行', false, '', () => {
           setMobileDrawer(false);
           if (openBeijing1Game) openBeijing1Game();
-          else showBanner('正在加载「北京一号」试飞模拟器…');
+          else showBanner('正在加载校园低空航模试飞模拟器…');
         }),
         mkItem('', '更多小游戏', !isMobilePortraitVc() && panelMode === 'full' && rightMode === 'plaza_more_games', '', () => {
           if (isMobilePortraitVc()) {
@@ -6427,7 +6427,7 @@ export function createVirtualCommunityUI(opts) {
       };
 
       addStationOpt('none', '暂不派驻（离线不托管）', '下线后不启用分身值守，成员列表中显示灰灯离线。');
-      addStationOpt('plaza', '虚拟广场自由漫步', '下线后由个人唯一分身在北航虚拟广场漫步交友（不绑定社团）。');
+      addStationOpt('plaza', '虚拟广场自由漫步', '下线后由个人唯一分身在开源虚拟广场漫步交友（不绑定社团）。');
 
       for (const d of deps) {
         const tWrap = el('span', 'vc-vh-station-club');

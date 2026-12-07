@@ -1,9 +1,11 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" translate="no" class="notranslate">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Campus Open Suite — 3D 水彩像素校园开源全栈演示</title>
+  <meta name="google" content="notranslate" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
+  <title>Campus Open Suite · 3D 水彩像素校园</title>
+  <link rel="stylesheet" href="/packages/community-system/client/theme.css" />
   <script type="importmap">
   {
     "imports": {
@@ -12,80 +14,574 @@
     }
   }
   </script>
-  <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    html, body { width: 100%; height: 100%; overflow: hidden; background: #0d1924; font-family: "Segoe UI", "Microsoft YaHei", sans-serif; color: #eef5fb; }
-    #boot-loader {
-      position: fixed; inset: 0; z-index: 999; display: flex; flex-direction: column;
-      align-items: center; justify-content: center; gap: 10px;
-      background: #0d1924; color: #e2edf7; transition: opacity .25s ease;
-    }
-    #boot-loader.done { opacity: 0; pointer-events: none; }
-    #demo-panel {
-      position: fixed; top: 14px; left: 14px; z-index: 20; width: 300px;
-      background: rgba(13, 25, 36, 0.90); border: 1px solid rgba(82, 200, 242, 0.35);
-      border-radius: 4px; padding: 12px; display: flex; flex-direction: column; gap: 10px;
-    }
-    .hdr { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid rgba(82,200,242,0.22); padding-bottom: 6px; }
-    .hdr h1 { font-size: 14px; color: #52c8f2; letter-spacing: .3px; }
-    .tag { font-size: 10px; padding: 2px 6px; background: #196e94; border-bottom: 2px solid #e6c268; border-radius: 2px; }
-    .sec-title { font-size: 11px; color: #e6c268; text-transform: uppercase; letter-spacing: .5px; margin-bottom: 4px; }
-    .row { display: flex; flex-wrap: wrap; gap: 5px; }
-    button {
-      background: #142838; color: #d8eaf8; border: 1px solid rgba(82,200,242,0.3);
-      border-radius: 3px; padding: 4px 8px; font-size: 11px; cursor: pointer;
-    }
-    button:hover { background: #1d3c52; border-color: #52c8f2; }
-    button.active { background: #196e94; border-color: #e6c268; color: #fff; }
-    .ev-list { display: flex; flex-direction: column; gap: 5px; max-height: 150px; overflow: auto; }
-    .ev-item {
-      padding: 6px 8px; background: rgba(20, 40, 56, 0.8); border-left: 3px solid #52c8f2;
-      border-radius: 2px; font-size: 11px; cursor: pointer;
-    }
-    .ev-item:hover { background: rgba(25, 110, 148, 0.55); border-left-color: #e6c268; }
-    .ev-sub { font-size: 10px; color: #94b3cc; margin-top: 2px; }
-    #status-bar { font-size: 10px; color: #94b3cc; border-top: 1px solid rgba(255,255,255,0.08); padding-top: 6px; }
-  </style>
 </head>
-<body>
-  <div id="boot-loader">
-    <div style="font-size:16px;font-weight:700;color:#52c8f2;">Campus Open Suite · v1.0</div>
-    <div style="font-size:12px;color:#94b3cc;">正在装载模块化 3D 水彩像素校园引擎…</div>
-  </div>
-  <div id="demo-panel" data-hud="1">
-    <div class="hdr">
-      <h1>Campus Open Suite</h1>
-      <span class="tag">v3.3 Monorepo</span>
-    </div>
-    <div>
-      <div class="sec-title">即插即用地图包（自动发现）</div>
-      <div class="row" id="map-btns"></div>
-    </div>
-    <div>
-      <div class="sec-title">光线时段 &amp; 物理玻璃 (#768)</div>
-      <div class="row" id="time-btns">
-        <button data-time="day" class="active">白昼</button>
-        <button data-time="sunset">黄昏</button>
-        <button data-time="night">夜景</button>
-        <button id="btn-proj">透视/正交</button>
-        <button id="btn-pins" class="active">活动光柱</button>
+<body class="playing has-pc-bar">
+  <!-- 首屏青石深海像素风加载层 -->
+  <div id="boot-loader" aria-live="polite">
+    <div class="boot-card">
+      <div class="boot-head">
+        <span class="boot-title-wrap">
+          <svg class="boot-ico" viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true">
+            <rect x="6" y="1" width="4" height="2" fill="#ffd458"/>
+            <rect x="5" y="3" width="6" height="2" fill="#2896be"/>
+            <rect x="2" y="5" width="12" height="9" fill="#091824"/>
+            <rect x="3" y="6" width="10" height="7" fill="#dff4fc"/>
+            <rect x="3" y="6" width="10" height="1" fill="#5ce1ff"/>
+            <rect x="4" y="8" width="2" height="2" fill="#1f6d96"/>
+            <rect x="7" y="8" width="2" height="2" fill="#1f6d96"/>
+            <rect x="10" y="8" width="2" height="2" fill="#1f6d96"/>
+            <rect x="7" y="11" width="2" height="2" fill="#2896be"/>
+            <rect x="1" y="14" width="14" height="1" fill="#5aa8c8"/>
+          </svg>
+          <span class="boot-title">Campus Open Suite</span>
+        </span>
+        <span class="boot-beta-tag">开源版</span>
+      </div>
+      <div class="boot-body">
+        <div class="boot-status-row">
+          <span class="boot-txt" id="boot-txt">正在连接校园引擎…</span>
+          <span class="boot-pct" id="boot-pct">35%</span>
+        </div>
+        <div class="boot-track"><div class="boot-bar" id="boot-bar" style="width:35%"></div></div>
+        <div class="boot-beta-note">全栈模块化 3D 水彩像素校园平台 · 支持插卡式共创</div>
+      </div>
+      <div class="boot-ver-row">
+        <div class="boot-ver-meta">
+          <span class="boot-ver-badge" id="boot-ver">v1.1.0</span>
+          <span class="boot-ver-time" id="boot-ver-time">Workflow v3.3 Monorepo</span>
+        </div>
       </div>
     </div>
-    <div>
-      <div class="sec-title">128×128 像素角色换装（含社区插卡服饰）</div>
-      <div class="row">
-        <button id="btn-outfit-prev">‹ 上一套</button>
-        <button id="btn-outfit-next">下一套 ›</button>
-        <button id="btn-color">换色</button>
-      </div>
-      <div id="outfit-label" class="ev-sub" style="margin-top:4px;">Loading outfits...</div>
-    </div>
-    <div>
-      <div class="sec-title">校园导览 POI &amp; 实体活动（点击直飞）</div>
-      <div class="ev-list" id="event-list"></div>
-    </div>
-    <div id="status-bar">Ready · 0 External CDN · 8 Modular Packages</div>
   </div>
+
+  <script>
+    window.__CAMPUS_VERSION__ = {
+      version: 'v1.1.0',
+      releasedAt: '2026-12-08',
+      entries: [
+        { version: 'v1.1.0', releasedAt: '2026-12-08', latest: true, items: ['全栈 9 大模块化开源架构', '插卡式地图包与社区像素服饰自动发现', '#768 真实物理建筑玻璃与 Workflow v3.3'] }
+      ]
+    };
+    window.__campusNotifyBootReady = function () {
+      var loader = document.getElementById('boot-loader');
+      if (loader && !loader.classList.contains('done')) {
+        loader.classList.add('done');
+        setTimeout(function () { try { loader.remove(); } catch (e) {} }, 320);
+      }
+    };
+  </script>
+
+  <div id="viewport"></div>
+  <div id="overhead-layer" aria-hidden="true"></div>
+
+  <!-- 左上角：方框小地图（点击弹全屏校园导览大地图，快捷键 M） -->
+  <div class="hud" id="hudl" data-hud="1">
+    <div id="mm" title="点击打开全校大地图传送（快捷键 M）">
+      <canvas id="mmc" width="248" height="248"></canvas>
+    </div>
+    <div id="hud-patrol-dots" class="hud-patrol-dots" hidden aria-label="巡逻金点"></div>
+  </div>
+
+  <div class="hud" id="banner" data-hud="1"></div>
+
+  <div id="shahe-wip-hud" class="shahe-wip-hud" hidden role="status" aria-live="polite">
+    <span class="shahe-wip-dot" aria-hidden="true"></span>
+    <span id="shahe-wip-tag" class="shahe-wip-tag">共创地图</span>
+    <span class="shahe-wip-txt">欢迎提交插卡地图与像素服饰</span>
+    <button type="button" id="shahe-wip-cocreate-btn" class="shahe-wip-btn">去共创 ›</button>
+  </div>
+
+  <!-- 右上角完整快捷功能栏：在线·好友 · 个人 · 社区 · 共创 · 语言 · 设置 -->
+  <nav id="hud-dock" data-hud="1" aria-label="快捷功能栏">
+    <button type="button" class="dock-online" id="hud-online" title="在线人数 · 好友人数（点击打开好友页面）" aria-label="当前在线人数与好友人数">
+      <span class="online-top">
+        <span class="online-dot" aria-hidden="true"></span>
+        <span class="online-num" id="hud-online-count">1</span>
+        <span class="online-sep" aria-hidden="true">·</span>
+        <span class="online-num online-fr-num" id="hud-friend-count">0</span>
+      </span>
+      <span class="dock-lbl online-lbl">在线·好友</span>
+      <span class="dock-tip" id="hud-online-tip">本地实时联机就绪</span>
+    </button>
+
+    <button type="button" class="dock-btn" id="btn-profile" title="个人主页抽页（学生证 / 3D换装 / 档案）" aria-label="个人界面">
+      <svg class="dock-ico" viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true">
+        <rect x="1" y="3" width="14" height="10" fill="#091824"/>
+        <rect x="2" y="4" width="12" height="8" fill="#dff4fc"/>
+        <rect x="2" y="4" width="12" height="2" fill="#2896be"/>
+        <rect x="3" y="4" width="2" height="1" fill="#ffffff"/>
+        <rect x="11" y="4" width="2" height="1" fill="#a8eeff"/>
+        <rect x="3" y="7" width="4" height="4" fill="#9bd6ec"/>
+        <rect x="4" y="7" width="2" height="1" fill="#1e2d3b"/>
+        <rect x="4" y="8" width="2" height="1" fill="#f2c8a2"/>
+        <rect x="3" y="9" width="4" height="2" fill="#1f6d96"/>
+        <rect x="8" y="7" width="5" height="1" fill="#16384c"/>
+        <rect x="8" y="9" width="4" height="1" fill="#4f86a0"/>
+        <rect x="8" y="11" width="1" height="1" fill="#16384c"/>
+        <rect x="10" y="11" width="1" height="1" fill="#16384c"/>
+        <rect x="12" y="11" width="1" height="1" fill="#16384c"/>
+      </svg>
+      <span class="dock-lbl">个人</span>
+    </button>
+
+    <div class="dock-forum-wrap">
+      <button type="button" class="dock-btn" id="btn-forum" title="虚拟社区（社团大礼堂 / 社员小屋 / 论坛 / 小游戏）" aria-label="虚拟社区">
+        <svg class="dock-ico" viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true">
+          <rect x="1" y="2" width="14" height="10" fill="#091824"/>
+          <rect x="2" y="3" width="12" height="8" fill="#286888"/>
+          <rect x="3" y="4" width="10" height="6" fill="#e4f5fc"/>
+          <rect x="4" y="12" width="2" height="3" fill="#5aa8c8"/>
+          <rect x="10" y="12" width="2" height="3" fill="#5aa8c8"/>
+          <rect x="4" y="5" width="4" height="4" fill="#ffe498"/>
+          <rect x="5" y="4" width="2" height="1" fill="#e85848"/>
+          <rect x="9" y="5" width="3" height="2" fill="#9be0f8"/>
+          <rect x="10" y="4" width="1" height="1" fill="#1b7ea6"/>
+          <rect x="9" y="8" width="3" height="1" fill="#4f86a0"/>
+        </svg>
+        <span class="dock-lbl">社区</span>
+      </button>
+    </div>
+
+    <div class="dock-bug-wrap">
+      <button type="button" class="dock-btn" id="btn-bug-report" title="校园共创（提交地图包、像素服饰、BUG 或建议）" aria-label="共创">
+        <svg class="dock-ico" viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true">
+          <rect x="11" y="1" width="1" height="5" fill="#f5cf6e"/>
+          <rect x="9" y="3" width="5" height="1" fill="#f5cf6e"/>
+          <rect x="11" y="3" width="1" height="1" fill="#fff7d6"/>
+          <rect x="2" y="8" width="6" height="6" fill="#091824"/>
+          <rect x="3" y="9" width="4" height="4" fill="#52c8f2"/>
+          <rect x="3" y="9" width="4" height="1" fill="#b7f0ff"/>
+          <rect x="7" y="6" width="6" height="6" fill="#091824"/>
+          <rect x="8" y="7" width="4" height="4" fill="#f2b84b"/>
+          <rect x="8" y="7" width="4" height="1" fill="#ffe6a3"/>
+          <rect x="2" y="13" width="11" height="2" fill="#091824"/>
+          <rect x="3" y="13" width="9" height="1" fill="#7be2ff"/>
+        </svg>
+        <span class="dock-lbl">共创</span>
+      </button>
+    </div>
+
+    <div class="dock-lang-wrap">
+      <button type="button" class="dock-btn dock-lang-btn" id="btn-lang" title="选择界面语言（中文 / English / Français）" aria-label="切换语言" aria-haspopup="menu" aria-expanded="false">
+        <span class="dock-lang-top">
+          <span class="dock-lang-code" id="dock-lang-code" data-i18n-skip="1">CN</span>
+          <span class="dock-lang-caret" aria-hidden="true">▾</span>
+        </span>
+        <span class="dock-lbl">语言</span>
+      </button>
+      <div id="lang-dropdown" class="lang-dropdown" role="menu" aria-label="界面语言">
+        <button type="button" class="lang-opt active" data-lang="zh" role="menuitemradio" aria-checked="true" data-i18n-skip="1">
+          <span class="lang-opt-code">CN</span><span class="lang-opt-name">中文</span><span class="lang-opt-check" aria-hidden="true">✓</span>
+        </button>
+        <button type="button" class="lang-opt" data-lang="en" role="menuitemradio" aria-checked="false" data-i18n-skip="1">
+          <span class="lang-opt-code">EN</span><span class="lang-opt-name">English</span><span class="lang-opt-check" aria-hidden="true">✓</span>
+        </button>
+        <button type="button" class="lang-opt" data-lang="fr" role="menuitemradio" aria-checked="false" data-i18n-skip="1">
+          <span class="lang-opt-code">FR</span><span class="lang-opt-name">Français</span><span class="lang-opt-check" aria-hidden="true">✓</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="dock-settings-wrap">
+      <button type="button" class="dock-btn" id="btn-settings" title="系统设置（视角 / 画质 / 光线 / 省电 / 键位）" aria-label="系统设置" aria-haspopup="dialog" aria-expanded="false">
+        <svg class="dock-ico" viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true">
+          <rect x="6" y="1" width="4" height="14" fill="#091824"/>
+          <rect x="1" y="6" width="14" height="4" fill="#091824"/>
+          <rect x="3" y="3" width="10" height="10" fill="#091824"/>
+          <rect x="7" y="2" width="2" height="12" fill="#9bcbe0"/>
+          <rect x="2" y="7" width="12" height="2" fill="#9bcbe0"/>
+          <rect x="4" y="4" width="8" height="8" fill="#9bcbe0"/>
+          <rect x="7" y="2" width="1" height="2" fill="#e8f8ff"/>
+          <rect x="4" y="4" width="4" height="1" fill="#e8f8ff"/>
+          <rect x="2" y="7" width="2" height="1" fill="#e8f8ff"/>
+          <rect x="8" y="12" width="1" height="2" fill="#55849c"/>
+          <rect x="8" y="11" width="4" height="1" fill="#55849c"/>
+          <rect x="12" y="8" width="2" height="1" fill="#55849c"/>
+          <rect x="6" y="6" width="4" height="4" fill="#091824"/>
+          <rect x="7" y="7" width="2" height="2" fill="#6ce0ff"/>
+        </svg>
+        <span class="dock-lbl">设置</span>
+      </button>
+
+      <div id="settings-dropdown" class="settings-dropdown" role="dialog" aria-label="系统设置">
+        <div class="set-dd-head">
+          <span class="set-dd-title">系统设置</span>
+          <button type="button" class="set-dd-close" id="btn-settings-close" aria-label="关闭">×</button>
+        </div>
+        <div class="set-dd-scroll" id="settings-dropdown-scroll">
+          <div class="set-dd-section set-dd-cam" aria-label="镜头、视角与鼠标操作切换面板">
+            <div class="cam-dd-row">
+              <span class="cam-dd-title">镜头</span>
+              <div class="cam-switch-group" id="pill-viewmode" data-state="right" role="group" aria-label="镜头 2.5D 或 3D">
+                <span class="cam-opt-txt left" data-side="left">2.5D</span>
+                <button type="button" class="cam-capsule" aria-label="切换 2.5D 与 3D"><span class="cam-ball"></span></button>
+                <span class="cam-opt-txt right" data-side="right">3D</span>
+              </div>
+            </div>
+            <div class="cam-dd-row">
+              <span class="cam-dd-title">视角</span>
+              <div class="cam-switch-group" id="pill-projection" data-state="right" role="group" aria-label="视角 平行透视 或 普通透视">
+                <span class="cam-opt-txt left" data-side="left">平行透视</span>
+                <button type="button" class="cam-capsule" aria-label="切换平行透视与普通透视"><span class="cam-ball"></span></button>
+                <span class="cam-opt-txt right" data-side="right">普通透视</span>
+              </div>
+            </div>
+            <div class="cam-dd-row">
+              <span class="cam-dd-title">鼠标操作</span>
+              <div class="cam-switch-group" id="pill-clickmove" data-state="left" role="group" aria-label="鼠标点击地面操作开关">
+                <span class="cam-opt-txt left" data-side="left" data-i18n-en="Off" data-i18n-fr="Désact.">关闭</span>
+                <button type="button" class="cam-capsule" aria-label="切换鼠标点击地面操作开关"><span class="cam-ball"></span></button>
+                <span class="cam-opt-txt right" data-side="right">开启</span>
+              </div>
+            </div>
+          </div>
+          <div id="settings-dropdown-body" class="set-dd-body"></div>
+        </div>
+      </div>
+    </div>
+  </nav>
+
+  <!-- 全屏沉浸式校园导览大地图（左侧分类快捷键 + 中央纯平地图 + 右侧 DAY/WEEK/MONTH 活动卡片） -->
+  <div id="map" aria-label="开源校园导览大地图">
+    <div id="map-stage"><canvas id="mini"></canvas></div>
+    <header id="map-topbar">
+      <div class="map-top-left">
+        <button type="button" id="map-close-btn" class="map-back-btn" title="返回校园（ESC / M）" aria-label="返回校园">‹ 返回</button>
+        <div class="map-campus-controls">
+          <div id="map-campus-seg" class="map-campus-seg" role="tablist" aria-label="插卡式地图切换">
+            <button type="button" class="map-campus-btn active" data-campus="starter-template" role="tab" aria-selected="true">开源示范园</button>
+          </div>
+        </div>
+        <div id="map-filter-pill" aria-live="polite"></div>
+      </div>
+      <div class="map-top-actions">
+        <button type="button" id="btn-xiaoxiao" class="map-xiaoxiao-btn" title="AI 校园导览助手" aria-label="AI 校园导览助手">
+          <svg class="map-xx-ico" viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true">
+            <rect x="3" y="1" width="10" height="3" fill="#4a2c28"/>
+            <rect x="2" y="3" width="12" height="9" fill="#4a2c28"/>
+            <rect x="10" y="3" width="3" height="2" fill="#e24444"/>
+            <rect x="4" y="5" width="8" height="6" fill="#ffe4cf"/>
+            <rect x="4" y="4" width="7" height="2" fill="#4a2c28"/>
+            <rect x="5" y="7" width="1" height="2" fill="#261917"/>
+            <rect x="10" y="7" width="1" height="2" fill="#261917"/>
+            <rect x="7" y="9" width="2" height="1" fill="#d96868"/>
+            <rect x="3" y="12" width="10" height="3" fill="#2c84b4"/>
+            <rect x="5" y="12" width="6" height="1" fill="#ffffff"/>
+          </svg>
+          <span class="map-xx-lbl">AI 导览</span>
+        </button>
+        <button type="button" id="map-ev-toggle" class="map-ev-toggle" aria-label="展开校园活动">活动</button>
+      </div>
+    </header>
+
+    <div id="map-shahe-wip-bar" class="map-shahe-wip-bar" hidden role="status" aria-live="polite">
+      <span class="shahe-wip-dot" aria-hidden="true"></span>
+      <span id="map-shahe-wip-tag" class="shahe-wip-tag">共创地图</span>
+      <span class="shahe-wip-txt">欢迎提交插卡地图与建筑分片</span>
+      <button type="button" id="map-shahe-wip-cocreate" class="shahe-wip-btn">去共创 ›</button>
+    </div>
+
+    <div id="map-zoom-dock" class="map-zoom-dock" role="group" aria-label="地图缩放控制">
+      <button type="button" id="map-zoom-in" class="map-tool-btn" title="放大地图" aria-label="放大">＋</button>
+      <button type="button" id="map-zoom-out" class="map-tool-btn" title="缩小地图" aria-label="缩小">－</button>
+      <button type="button" id="map-zoom-reset" class="map-tool-btn wide" title="恢复全校视角">全览</button>
+    </div>
+
+    <nav id="map-gta-bar" aria-label="地图点位分类筛选"></nav>
+    <div id="map-ev-backdrop" class="map-ev-backdrop" aria-hidden="true"></div>
+
+    <aside id="map-events-panel" aria-label="校园活动信息">
+      <div class="ev-panel-head">
+        <div class="ev-panel-title-row">
+          <span class="ev-panel-title">Campus · 校园活动</span>
+          <button type="button" id="map-ev-close-mobile" class="ev-mobile-close" aria-label="收起活动栏">收起 ›</button>
+        </div>
+        <div id="map-ev-tabs" class="ev-tabs" role="tablist" aria-label="活动时间范围">
+          <button type="button" class="ev-tab active" data-range="day" role="tab" aria-selected="true">DAY</button>
+          <button type="button" class="ev-tab" data-range="week" role="tab" aria-selected="false">WEEK</button>
+          <button type="button" class="ev-tab" data-range="month" role="tab" aria-selected="false">MONTH</button>
+        </div>
+        <div id="map-ev-sub" class="ev-sub">今日校园活动</div>
+      </div>
+      <div id="map-events-list" class="ev-list"></div>
+      <div class="ev-panel-foot">
+        <button type="button" id="map-ev-submit-btn" class="ev-submit-btn" title="上传海报或文字，投稿校园真实活动">提供活动信息 +</button>
+        <button type="button" id="map-ev-admin-btn" class="ev-admin-btn" hidden title="管理员核实投稿并挂上地图">审核后台</button>
+      </div>
+    </aside>
+
+    <!-- 玩家投稿：提供活动信息弹窗 -->
+    <div id="ev-submit-modal" class="ev-modal-backdrop" aria-hidden="true" role="dialog" aria-label="提供活动信息">
+      <div class="ev-modal-card">
+        <div class="ev-modal-head">
+          <div class="ev-modal-title-wrap">
+            <h3>提供活动信息</h3>
+            <p>上传活动海报截图或文字说明，审核通过后自动挂上 3D 校园与大地图</p>
+          </div>
+          <button type="button" id="ev-sub-close" class="ev-modal-close" aria-label="关闭">×</button>
+        </div>
+        <form id="ev-sub-form" class="ev-modal-body" novalidate>
+          <div class="ev-field-row">
+            <label class="ev-field">
+              <span>所在校区</span>
+              <div class="ev-campus-seg" id="ev-sub-campus-seg">
+                <button type="button" class="ev-seg-btn active" data-campus="starter-template">开源示范园</button>
+              </div>
+            </label>
+            <label class="ev-field">
+              <span>活动地点（可选）</span>
+              <input type="text" id="ev-sub-venue" list="ev-venue-datalist" maxlength="60" placeholder="如：中心图书馆 / 镜湖公园">
+              <datalist id="ev-venue-datalist"></datalist>
+            </label>
+          </div>
+          <label class="ev-field"><span>活动名称</span><input type="text" id="ev-sub-title" maxlength="80" placeholder="如：开源渲染技术沙龙"></label>
+          <div class="ev-field-row">
+            <label class="ev-field"><span>活动日期</span><input type="date" id="ev-sub-date"></label>
+            <label class="ev-field"><span>时间段</span><input type="text" id="ev-sub-time" maxlength="40" placeholder="14:00-16:00"></label>
+          </div>
+          <label class="ev-field"><span>活动文字信息</span><textarea id="ev-sub-content" rows="3" maxlength="1500"></textarea></label>
+          <div class="ev-field">
+            <span>上传活动海报（最多 3 张）</span>
+            <label class="ev-upload-zone" for="ev-sub-files">
+              <input type="file" id="ev-sub-files" accept="image/*" multiple hidden>
+              <span class="ev-upload-plus">＋</span><span class="ev-upload-hint">点击选择图片</span>
+            </label>
+            <div id="ev-sub-previews" class="ev-upload-previews"></div>
+          </div>
+          <label class="ev-field"><span>署名或备注</span><input type="text" id="ev-sub-contact" maxlength="30"></label>
+          <div id="ev-sub-msg" class="ev-form-msg" aria-live="polite"></div>
+          <div class="ev-modal-foot">
+            <button type="button" id="ev-sub-cancel" class="ev-btn-ghost">取消</button>
+            <button type="submit" id="ev-sub-send" class="ev-btn-primary">提交审核</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <div id="ev-admin-modal" class="ev-modal-backdrop" aria-hidden="true" role="dialog" aria-label="活动信息审核后台">
+      <div class="ev-modal-card wide">
+        <div class="ev-modal-head">
+          <div class="ev-modal-title-wrap"><h3>活动信息审核后台</h3><p>核实校园活动投稿并一键发布</p></div>
+          <button type="button" id="ev-adm-close" class="ev-modal-close" aria-label="关闭">×</button>
+        </div>
+        <div class="ev-adm-tabs" id="ev-adm-tabs">
+          <button type="button" class="ev-adm-tab active" data-tab="pending">待审核 (<span id="ev-cnt-pending">0</span>)</button>
+          <button type="button" class="ev-adm-tab" data-tab="published">已上线 (<span id="ev-cnt-published">0</span>)</button>
+          <button type="button" class="ev-adm-tab" data-tab="approved">已通过 (<span id="ev-cnt-approved">0</span>)</button>
+          <button type="button" class="ev-adm-tab" data-tab="rejected">已驳回 (<span id="ev-cnt-rejected">0</span>)</button>
+          <button type="button" class="ev-adm-tab" data-tab="create">＋ 直接发布</button>
+        </div>
+        <div id="ev-adm-body" class="ev-adm-body"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 校园活动详情弹窗 & 灯箱 -->
+  <div id="ev-detail-modal" class="ev-modal-backdrop ev-detail-backdrop" aria-hidden="true" role="dialog" aria-label="活动详情">
+    <div class="ev-modal-card ev-det-card">
+      <div id="ev-det-hero" class="ev-det-hero">
+        <div class="ev-det-hero-top">
+          <div id="ev-det-badges" class="ev-det-badges"></div>
+          <button type="button" id="ev-det-close" class="ev-modal-close ev-det-close" aria-label="关闭">×</button>
+        </div>
+        <h2 id="ev-det-title" class="ev-det-title">活动详情</h2>
+        <p id="ev-det-subtitle" class="ev-det-subtitle"></p>
+      </div>
+      <div id="ev-det-meta" class="ev-det-meta"></div>
+      <div id="ev-det-body" class="ev-modal-body ev-det-body"></div>
+      <div class="ev-det-foot">
+        <button type="button" id="ev-det-locate" class="ev-btn-ghost">在地图上定位</button>
+        <button type="button" id="ev-det-tp" class="ev-btn-primary">传送到活动现场 ▸</button>
+        <button type="button" id="ev-det-ok" class="ev-btn-ghost">关闭</button>
+      </div>
+    </div>
+  </div>
+  <div id="ev-lightbox" class="ev-lightbox" aria-hidden="true">
+    <button type="button" id="ev-lb-close" class="ev-lb-close" aria-label="关闭大图">×</button>
+    <img id="ev-lb-img" alt="活动海报大图">
+  </div>
+
+  <!-- AI 校园导览助手聊天窗 -->
+  <div id="xiaoxiao-overlay" aria-label="校园 AI 导览助手">
+    <div class="wx-chat-frame">
+      <header class="wx-head">
+        <button type="button" class="wx-back-btn" id="wx-close-btn" aria-label="返回校园">‹</button>
+        <div class="wx-title-wrap">
+          <span class="wx-title" id="wx-title">校园 AI 导览</span>
+          <span class="wx-subtitle" id="wx-subtitle">Open Campus Assistant</span>
+        </div>
+        <div class="wx-head-right"><button type="button" class="wx-top-btn dots" id="wx-more-btn" aria-label="更多">⋯</button></div>
+        <div class="wx-more-menu" id="wx-more-menu">
+          <button type="button" id="wx-act-memory">🧠 记忆</button>
+          <button type="button" id="wx-act-api">⚙️ API 接入设置</button>
+          <button type="button" id="wx-act-clear">🗑️ 清空对话记录</button>
+        </div>
+      </header>
+      <div class="wx-msg-list" id="wx-msg-list"></div>
+      <footer class="wx-input-bar" id="wx-input-bar">
+        <textarea id="wx-input" rows="1" maxlength="800" placeholder="向校园 AI 导览提问…" enterkeyhint="send"></textarea>
+        <button type="button" class="wx-send-btn" id="wx-send-btn">发送</button>
+      </footer>
+      <div class="wx-memory-view" id="wx-memory-view" aria-hidden="true">
+        <div class="wx-mem-scroll" id="wx-mem-scroll">
+          <section class="wx-mem-sec">
+            <div class="wx-mem-sec-head"><div class="wx-mem-sec-title">📝 记忆摘要</div><button type="button" class="wx-mem-mini-btn" id="wx-mem-refresh-summary">🔄 更新</button></div>
+            <div class="wx-mem-summary-box" id="wx-mem-summary-box">暂无记忆摘要</div>
+            <div class="wx-mem-meta" id="wx-mem-summary-meta"></div>
+          </section>
+          <section class="wx-mem-sec">
+            <div class="wx-mem-sec-head"><div class="wx-mem-sec-title">📌 已保存记忆 <span class="wx-mem-count" id="wx-mem-count">0 条</span></div></div>
+            <div class="wx-mem-list" id="wx-mem-list"></div>
+          </section>
+        </div>
+        <div class="wx-mem-editor">
+          <div class="wx-mem-edit-bar" id="wx-mem-edit-bar"><span id="wx-mem-edit-label">✏️ 修改记忆</span><button type="button" id="wx-mem-edit-cancel">取消</button></div>
+          <div class="wx-mem-input-row"><textarea id="wx-mem-input" rows="1" maxlength="300" placeholder="添加或修改记忆"></textarea><button type="button" class="wx-send-btn" id="wx-mem-save-btn">添加</button></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 校园建筑分论坛抽屉 -->
+  <aside id="forum-drawer" aria-label="校园建筑论坛">
+    <div class="fd-head">
+      <nav class="fd-crumb" id="fd-crumb" aria-label="版块层级路径"></nav>
+      <div class="fd-head-acts">
+        <button type="button" class="fd-icon-btn" id="fd-refresh" title="刷新帖子">刷新</button>
+        <button type="button" class="fd-icon-btn" id="fd-close" title="收起返回">返回</button>
+      </div>
+    </div>
+    <div class="fd-toolbar" id="fd-toolbar"></div>
+    <div class="fd-body" id="fd-body"></div>
+  </aside>
+
+  <!-- 右侧功能抽页栈（个人档案/3D换装 + 好友） -->
+  <div id="blade-stack" class="blade-stack" aria-label="右侧功能抽页" hidden>
+    <div id="blade-scrim" class="blade-scrim" aria-hidden="true"></div>
+    <div id="blade-pager" class="blade-pager" role="tablist" aria-label="功能分页栏">
+      <button type="button" class="blade-pager-tab" data-blade="profile" role="tab">个人</button>
+      <button type="button" class="blade-pager-tab" data-blade="friends" role="tab">好友<span class="blade-tab-badge" id="blade-tab-friends-badge" hidden>0</span></button>
+      <button type="button" class="blade-pager-tab" data-blade="community" role="tab">社区</button>
+      <button type="button" class="blade-pager-close" id="blade-pager-close" aria-label="关闭抽页">×</button>
+    </div>
+    <div id="blade-track" class="blade-track">
+      <section class="blade-card" id="blade-profile" data-blade="profile" aria-label="个人主页" hidden>
+        <header class="blade-head">
+          <div class="blade-head-l"><span class="blade-title" id="blade-profile-title">个人主页</span><span class="blade-sub" id="blade-profile-sub">PROFILE</span></div>
+          <div class="blade-head-r" id="blade-profile-tools"><button type="button" class="blade-x" data-close-blade="profile" aria-label="关闭">×</button></div>
+        </header>
+        <div class="blade-body" id="blade-profile-body"></div>
+        <div class="blade-foot" id="blade-profile-foot" hidden></div>
+      </section>
+      <section class="blade-card" id="blade-friends" data-blade="friends" aria-label="校园好友" hidden>
+        <header class="blade-head">
+          <div class="blade-head-l"><span class="blade-title">校园好友</span><span class="blade-sub" id="blade-friends-sub">0/0 在线</span></div>
+          <div class="blade-head-r">
+            <button type="button" class="blade-mini-btn" id="blade-friends-refresh" title="刷新好友位置">↻</button>
+            <button type="button" class="blade-x" data-close-blade="friends" aria-label="关闭">×</button>
+          </div>
+        </header>
+        <div class="blade-subtabs" id="blade-friends-tabs">
+          <button type="button" class="blade-subtab on" data-ftab="list">好友列表</button>
+          <button type="button" class="blade-subtab" data-ftab="add">找同学</button>
+        </div>
+        <div class="blade-body" id="blade-friends-body"></div>
+      </section>
+    </div>
+  </div>
+
+  <!-- 统一 FF 扁平弹窗容器 -->
+  <div id="post_ui"><div class="card"></div></div>
+
+  <!-- 移动端触控摇杆 -->
+  <div id="mobile-controls" aria-label="移动端虚拟摇杆与交互键">
+    <div id="joy-base"><div id="joy-knob"></div></div>
+    <div id="mobile-actions">
+      <div class="m-act-row">
+        <button type="button" class="m-act-btn primary" id="btn-m-interact" aria-label="交互"><span class="m-act-lbl">交互</span></button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 底部居中照相、聊天与人物动作组合坞 -->
+  <section id="chat-dock" data-hud="1" aria-label="校园聊天、互动动作与照相模式">
+    <div id="action-dock" class="bottom-cmd-handles" aria-label="聊天、动作与照相模式">
+      <div class="bottom-handle-row" id="bottom-handle-row">
+        <button type="button" id="btn-photo-dock" class="photo-handle" aria-pressed="false" aria-label="照相模式" title="照相模式（隐藏周围界面）">
+          <svg class="photo-cam-ico" viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true">
+            <rect x="5" y="2" width="6" height="2" fill="#091824"/>
+            <rect x="1" y="4" width="14" height="10" fill="#091824"/>
+            <rect x="6" y="3" width="4" height="2" fill="#d8f2fc"/>
+            <rect x="2" y="5" width="12" height="8" fill="#d8f2fc"/>
+            <rect x="3" y="5" width="10" height="1" fill="#ffffff"/>
+            <rect x="11" y="6" width="2" height="1" fill="#e6c268"/>
+            <rect x="6" y="7" width="4" height="4" fill="#091824"/>
+            <rect x="7" y="8" width="2" height="2" fill="#1d8db8"/>
+            <rect x="7" y="8" width="1" height="1" fill="#9be8ff"/>
+          </svg>
+        </button>
+        <button type="button" id="chat-handle" class="chat-handle" aria-expanded="false" aria-controls="chat-panel" aria-label="聊天" title="点击打开聊天框">
+          <svg class="chat-bubble-ico" viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true">
+            <rect x="2" y="2" width="12" height="9" fill="#091824"/>
+            <rect x="1" y="3" width="14" height="7" fill="#091824"/>
+            <rect x="3" y="11" width="4" height="2" fill="#091824"/>
+            <rect x="2" y="13" width="2" height="2" fill="#091824"/>
+            <rect x="2" y="3" width="12" height="7" fill="#d8f2fc"/>
+            <rect x="3" y="10" width="3" height="2" fill="#d8f2fc"/>
+            <rect x="3" y="3" width="10" height="1" fill="#ffffff"/>
+            <rect x="4" y="6" width="2" height="2" fill="#1d8db8"/>
+            <rect x="7" y="6" width="2" height="2" fill="#1d8db8"/>
+            <rect x="10" y="6" width="2" height="2" fill="#1d8db8"/>
+          </svg>
+          <span id="chat-unread-badge" class="chat-unread-badge" hidden>0</span>
+        </button>
+        <button type="button" id="btn-action-dock" class="action-handle" aria-expanded="false" aria-controls="chat-panel" title="角色动作">
+          <span class="action-handle-lbl">动作</span>
+        </button>
+        <button type="button" id="bottom-dock-toggle" class="dock-chev-handle" aria-expanded="false" aria-controls="chat-panel" title="展开/收起面板" aria-label="展开或收起面板">
+          <span class="chat-handle-chev" aria-hidden="true"></span>
+        </button>
+      </div>
+    </div>
+    <div id="chat-channel-menu" class="chat-channel-menu" role="menu" aria-label="选择聊天方式" hidden></div>
+    <div id="chat-panel" class="chat-panel" aria-hidden="true">
+      <div id="chat-pane" class="chat-pane" hidden>
+        <div id="chat-history" class="chat-history" role="log" aria-live="polite"></div>
+        <div id="chat-pm-suggest" class="chat-pm-suggest" role="listbox" aria-label="私聊对象联想" hidden></div>
+        <div id="chat-pm-bar" class="chat-pm-bar" hidden>
+          <span class="chat-pm-bar-tag">私聊</span>
+          <span class="chat-pm-bar-to" id="chat-pm-bar-to"></span>
+          <button type="button" class="chat-pm-bar-chg" id="chat-pm-bar-chg" hidden>换人</button>
+          <button type="button" class="chat-pm-bar-x" id="chat-pm-bar-x" aria-label="切回公屏">×</button>
+        </div>
+        <form id="chat-input-row" class="chat-input-row" autocomplete="off">
+          <button type="button" id="chat-channel-btn" class="chat-ch-btn ch-world" aria-haspopup="menu" aria-expanded="false">
+            <span id="chat-channel-lbl">世界</span><span class="chat-ch-caret" aria-hidden="true">▴</span>
+          </button>
+          <input id="chat-input" type="text" maxlength="96" placeholder="输入世界消息…" enterkeyhint="send">
+          <button type="submit" id="chat-send-btn" class="chat-send-btn">发送</button>
+        </form>
+      </div>
+      <div id="action-tray" class="action-tray" role="toolbar" aria-label="选择角色动作" hidden></div>
+    </div>
+  </section>
+
+  <!-- 桌面端底部常驻操作指南（青石深海风格） -->
+  <div id="campus-pc-controls-bar" data-hud="1" style="display:flex" aria-label="PC 校园操作指南">
+    <span class="campus-pc-badge">⌨️ PC 操作指南</span>
+    <div class="campus-pc-keys">
+      <span class="campus-pc-kitem"><kbd id="pc-kbd-move">WASD</kbd> 移动</span>
+      <span class="campus-pc-kitem"><kbd id="pc-kbd-sprint">Shift</kbd> <em>加速</em></span>
+      <span class="campus-pc-kitem"><kbd id="pc-kbd-interact-alt">Space</kbd>/<kbd id="pc-kbd-interact">F</kbd> <em>交互</em></span>
+      <span class="campus-pc-kitem"><kbd id="pc-kbd-map">M</kbd> 地图</span>
+      <span class="campus-pc-kitem"><kbd id="pc-kbd-cam-rot">Q/E</kbd> 转视角</span>
+      <span class="campus-pc-kitem"><kbd id="pc-kbd-cam-view">V</kbd> 切视角</span>
+      <span class="campus-pc-kitem"><kbd>滚轮</kbd> 缩放</span>
+    </div>
+    <button type="button" class="campus-pc-map-btn" id="campus-pc-btn-map">🗺️ 大地图传送</button>
+    <span class="campus-pc-tip" id="campus-pc-zone-tip">📍 Campus Open Suite · 插卡式全栈开源校园</span>
+  </div>
+
   <script type="module" src="/main.js"></script>
 </body>
 </html>

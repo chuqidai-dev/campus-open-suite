@@ -206,21 +206,21 @@ export function initCampusMapSystem({
         ringSouth: '高教园南三街',
       };
     }
-    return {
-      campusId: 'xueyuanlu',
-      bounds: MAP_PARCEL_BOUNDS,
-      w: MAP_PARCEL_W,
-      d: MAP_PARCEL_D,
-      landmarks: OVERVIEW_LANDMARKS,
-      pois: CATEGORY_POIS,
-      roadLabels: MAP_ROAD_LABELS,
-      teleports: CAMPUS_TELEPORTS,
-      ringNorth: '北四环中路',
-      ringWest: '校园西路',
-      ringEast: '学院路',
-      ringSouth: '',
-    };
-  }
+      return {
+        campusId: 'starter-template',
+        bounds: MAP_PARCEL_BOUNDS,
+        w: MAP_PARCEL_W,
+        d: MAP_PARCEL_D,
+        landmarks: OVERVIEW_LANDMARKS,
+        pois: CATEGORY_POIS,
+        roadLabels: MAP_ROAD_LABELS,
+        teleports: CAMPUS_TELEPORTS,
+        ringNorth: '北环林荫大道',
+        ringWest: '校园西路',
+        ringEast: '东环林荫路',
+        ringSouth: '南门迎宾大道',
+      };
+    }
   const mmBox = document.getElementById('mm');
   const mmCanvas = document.getElementById('mmc');
   const mmCtx = mmCanvas ? mmCanvas.getContext('2d') : null;
@@ -292,60 +292,109 @@ export function initCampusMapSystem({
   let activeDetailCtx = null; // { ev, grp }
 
   // 地图底图预加载（学院路首屏预加载；沙河/杭州按需懒加载；加载完成后直接 drawImage 原图，避免离屏大 Canvas 被 ANGLE 回收变黑）
+  let _starterParcelCanvas = null;
+  function buildStarterParcelCanvas() {
+    if (_starterParcelCanvas) return _starterParcelCanvas;
+    const CW = 950;
+    const CH = 735;
+    const cv = document.createElement('canvas');
+    cv.width = CW;
+    cv.height = CH;
+    const ctx = cv.getContext('2d');
+    const b = MAP_PARCEL_BOUNDS;
+    const tx = (wx) => ((wx - b.minX) / MAP_PARCEL_W) * CW;
+    const ty = (wz) => ((wz - b.minZ) / MAP_PARCEL_D) * CH;
+    const sx = CW / MAP_PARCEL_W;
+    const sy = CH / MAP_PARCEL_D;
+
+    // 1) Crisp watercolor campus lawn base
+    ctx.fillStyle = '#9fd392';
+    ctx.fillRect(0, 0, CW, CH);
+
+    // 2) Asphalt road grid + sidewalks
+    ctx.fillStyle = '#d4d8d2';
+    ctx.fillRect(tx(-86), ty(50.8), 172 * sx, 14.4 * sy);
+    ctx.fillRect(tx(52), ty(-36), 12 * sx, 92 * sy);
+    ctx.fillStyle = '#3b4a56';
+    ctx.fillRect(tx(-84), ty(53), 168 * sx, 10 * sy);
+    ctx.fillRect(tx(54), ty(-34), 8 * sx, 87 * sy);
+    // Crosswalk stripes at south gate
+    ctx.fillStyle = '#eef4f8';
+    for (let i = -2; i <= 2; i++) {
+      ctx.fillRect(tx(i * 1.3 - 0.35), ty(54), 0.7 * sx, 8 * sy);
+    }
+
+    // 3) Central paved plaza
+    ctx.fillStyle = '#e7e5dc';
+    ctx.fillRect(tx(-18), ty(-10), 36 * sx, 62 * sy);
+    ctx.strokeStyle = '#c8c4b8';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(tx(-18), ty(-10), 36 * sx, 62 * sy);
+
+    // 4) Organic mirror-lake pond & wooden deck
+    ctx.fillStyle = '#73c1de';
+    ctx.beginPath();
+    ctx.ellipse(tx(-38.5), ty(22), 16.8 * sx, 16.2 * sy, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#d5d9d2';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.fillStyle = '#b98d5c';
+    ctx.fillRect(tx(-24.2), ty(18.4), 4.8 * sx, 7.2 * sy);
+
+    // 5) Curved east garden stroll path & west meadow
+    ctx.fillStyle = '#85c37e';
+    ctx.beginPath();
+    ctx.ellipse(tx(36), ty(22), 14.5 * sx, 18.2 * sy, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#dfd9c7';
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.moveTo(tx(18), ty(22));
+    ctx.bezierCurveTo(tx(28), ty(15), tx(39), ty(28), tx(52), ty(22));
+    ctx.stroke();
+
+    // 6) Standard basketball court
+    ctx.fillStyle = '#257bb0';
+    ctx.fillRect(tx(-61), ty(-31), 30 * sx, 18 * sy);
+    ctx.fillStyle = '#389b79';
+    ctx.fillRect(tx(-58.5), ty(-29), 25 * sx, 14 * sy);
+    ctx.strokeStyle = '#f2f7fa';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(tx(-58.5), ty(-29), 25 * sx, 14 * sy);
+
+    // 7) Buildings (Academic Library & Cultural Red-Brick Pavilion)
+    ctx.fillStyle = '#d8dee4';
+    ctx.fillRect(tx(-22), ty(-34), 44 * sx, 24 * sy);
+    ctx.strokeStyle = '#314454';
+    ctx.lineWidth = 2.5;
+    ctx.strokeRect(tx(-22), ty(-34), 44 * sx, 24 * sy);
+    ctx.fillStyle = '#c86a52';
+    ctx.fillRect(tx(28), ty(-28), 18 * sx, 16 * sy);
+    ctx.strokeRect(tx(28), ty(-28), 18 * sx, 16 * sy);
+
+    _starterParcelCanvas = cv;
+    return cv;
+  }
+
   let _parcelReady = false;
   const _parcelImg = new Image();
   _parcelImg.decoding = 'async';
-  _parcelImg.onload = () => {
-    _parcelReady = true;
-    if (getActiveCampusId() === 'xueyuanlu') drawMinimapRadar();
-    if (isMapOpen() && viewCampus === 'xueyuanlu') drawExpandedBigMap();
-  };
-  _parcelImg.src = new URL('./assets/campus-minimap-base.jpg?v=20261128r4', import.meta.url).href;
 
   let _shaheParcelReady = false;
   let _shaheParcelLoading = false;
   const _shaheParcelImg = new Image();
-  _shaheParcelImg.decoding = 'async';
-  _shaheParcelImg.onload = () => {
-    _shaheParcelReady = true;
-    if (getActiveCampusId() === 'shahe') drawMinimapRadar();
-    if (isMapOpen() && viewCampus === 'shahe') drawExpandedBigMap();
-  };
-  function ensureShaheParcelLoaded() {
-    if (_shaheParcelReady || _shaheParcelLoading) return;
-    _shaheParcelLoading = true;
-    _shaheParcelImg.src = new URL('./assets/shahe-minimap-base.jpg?v=20261207r3', import.meta.url).href;
-  }
+  function ensureShaheParcelLoaded() {}
 
   let _hangzhouParcelReady = false;
   let _hangzhouParcelLoading = false;
   const _hangzhouParcelImg = new Image();
-  _hangzhouParcelImg.decoding = 'async';
-  _hangzhouParcelImg.onload = () => {
-    _hangzhouParcelReady = true;
-    if (getActiveCampusId() === 'hangzhou') drawMinimapRadar();
-    if (isMapOpen() && viewCampus === 'hangzhou') drawExpandedBigMap();
-  };
-  function ensureHangzhouParcelLoaded() {
-    if (_hangzhouParcelReady || _hangzhouParcelLoading) return;
-    _hangzhouParcelLoading = true;
-    _hangzhouParcelImg.src = new URL('./assets/hangzhou-minimap-base.jpg?v=20261207r3', import.meta.url).href;
-  }
+  function ensureHangzhouParcelLoaded() {}
 
   let _baimahuParcelReady = false;
   let _baimahuParcelLoading = false;
   const _baimahuParcelImg = new Image();
-  _baimahuParcelImg.decoding = 'async';
-  _baimahuParcelImg.onload = () => {
-    _baimahuParcelReady = true;
-    if (getActiveCampusId() === 'baimahu') drawMinimapRadar();
-    if (isMapOpen() && viewCampus === 'baimahu') drawExpandedBigMap();
-  };
-  function ensureBaimahuParcelLoaded() {
-    if (_baimahuParcelReady || _baimahuParcelLoading) return;
-    _baimahuParcelLoading = true;
-    _baimahuParcelImg.src = new URL('./assets/baimahu-minimap-base.jpg?v=20261207r3', import.meta.url).href;
-  }
+  function ensureBaimahuParcelLoaded() {}
 
   function ensureCampusParcelLoaded(cid) {
     if (cid === 'shahe') ensureShaheParcelLoaded();
@@ -472,23 +521,8 @@ export function initCampusMapSystem({
   }
 
   function getParcelCanvas(cid = viewCampus) {
-    if (cid === 'baimahu') {
-      ensureBaimahuParcelLoaded();
-      if (_baimahuParcelReady && _baimahuParcelImg.naturalWidth > 0) return _baimahuParcelImg;
-      return buildBaimahuParcelCanvas();
-    }
-    if (cid === 'hangzhou') {
-      ensureHangzhouParcelLoaded();
-      if (_hangzhouParcelReady && _hangzhouParcelImg.naturalWidth > 0) return _hangzhouParcelImg;
-      return getPlaceholderParcel('#072f3e');
-    }
-    if (cid === 'shahe') {
-      ensureShaheParcelLoaded();
-      if (_shaheParcelReady && _shaheParcelImg.naturalWidth > 0) return _shaheParcelImg;
-      return getPlaceholderParcel('#072f3e');
-    }
     if (_parcelReady && _parcelImg.naturalWidth > 0) return _parcelImg;
-    return getPlaceholderParcel('#ebeedc');
+    return buildStarterParcelCanvas();
   }
 
   // 合并临时活动模组与线上/兜底活动（若临时活动开关关闭，自动 0 残留移除）
@@ -1140,8 +1174,8 @@ export function initCampusMapSystem({
         eventsSubEl.textContent = `${baseSub} · 暂无已登记活动`;
       } else {
         const parts = [`共 ${totalEvents} 场`];
-        const curName = viewCampus === 'shahe' ? '沙河' : '学院路';
-        const othName = viewCampus === 'shahe' ? '学院路' : '沙河';
+        const curName = '当前园区';
+        const othName = '其他校区';
         if (onMapCount > 0) parts.push(`${curName} ${onMapCount} 处`);
         if (otherCampusCount > 0) parts.push(`${othName} ${otherCampusCount} 场`);
         eventsSubEl.textContent = `${baseSub} · ${parts.join(' · ')}`;
