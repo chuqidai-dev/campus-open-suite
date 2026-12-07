@@ -3,7 +3,7 @@
 > **一套零外部 CDN 依赖、模块洁净解耦、原生支持“插卡式零冲突共创”的 3D 水彩像素风校园开源全栈平台。**
 > 覆盖 **3D 水彩像素渲染与 `#768` 真实物理建筑玻璃引擎** · **17 套程序化校园建模原语库** · **`128×128` 像素角色与插卡服饰工坊** · **即插即用多校区导览地图** · **实体活动 3D 光柱通知** · **虚拟社团社区 / AI 社团建筑师 / 实时联机** · **4 大校园互动小游戏** · **Workflow v3.3 工业化 AI 建图与自动化质量门禁**。
 
-![Campus Open Suite — 玩家第一人称平视视角：吉卜力蓝天白云、林荫大道、像素同学与完整 UI](docs/images/pov_02_green_gate_fp.png)
+![Campus Open Suite — 黄金晚霞校园天际线远景与完整 FF-Flat UI 实景](docs/images/art_10_skyline_sunset_wide.png)
 
 ---
 
@@ -23,29 +23,29 @@
 
 ---
 
-## 二、实机玩家视角、第一人称与完整 UI 视觉总览
+## 二、精选实机画廊（第一人称近景 · 建筑中景 · 晚霞远景 · 夜景与雪景）
 
-> 以下截图均由本套全栈 3D 水彩像素引擎与完整 FF-Flat 青石深海 UI 实机实时拍摄（实景案例为学院路校园；本开源仓自带脱敏可运行的 `starter-template`、完整去品牌化真实 UI 与插卡式多校区扩展框架，放进 1 个文件夹即可接入任意学校/园区地图）。
+> 以下全部为本引擎与完整 FF-Flat 青石深海 UI 实机直出截图（示范案例取自学院路高完成度核心区；本开源仓内置脱敏可运行演示园、完整去品牌化真实 UI 与插卡式多校区扩展机制，放进 1 个文件夹即可接入任意校园地图）。
 
-| 玩家近身漫游 · `#768` 物理建筑玻璃（映天×映景） | 玩家第一人称平视 · 经典教学楼广场与像素同学 |
+| 第一人称平视（1.9m）· 晴空银杏落叶大道与像素同学 | 新主楼二层空中花园近景 · `#768` 蓝天映景物理玻璃 |
 |---|---|
-| ![Player Roam New Main #768 Glass](docs/images/pov_01_newmain_player.png) | ![First-Person Old Main Plaza](docs/images/pov_06_oldmain_fp.png) |
+| ![First-Person Eye-Level Ginkgo Avenue](docs/images/pov_02_green_gate_fp.png) | ![New Main 2F Courtyard #768 Glass](docs/images/art_01_newmain_deck.png) |
 
-| 黄昏晚霞 · 玩家视角看标准体育场实时踢球 | 夜景街头漫步 · `#768` 零倒影暖光窗格与路灯 |
+| 图书馆与求是广场中景 · 繁花绿树、像素同学与吉卜力白云 | 绿园荷花池与汉白玉拱桥 · 实时镜面水波倒影与 CozyTrees |
 |---|---|
-| ![Sunset Stadium Player POV](docs/images/pov_05_stadium_sunset_player.png) | ![Night Boulevard Player POV](docs/images/pov_07_night_street_player.png) |
+| ![Library & Qiushi Plaza Mid-Shot](docs/images/art_03_library_plaza.png) | ![Lotus Pond & White Stone Arch Bridge](docs/images/art_day_pond_bridge_clear.png) |
 
-| 冬季限定雪景 · 玩家视角 + 系统设置与 16 项角色动作 | 全屏沉浸式多校区导览大地图 & DAY/WEEK/MONTH 活动栏 |
+| 黄昏标准体育场内场 · 蓝跑道慢跑、绿茵踢球与满天晚霞 | 夜景体育场泛光光束 · 星空夜跑与远景暖窗楼群 |
 |---|---|
-| ![Winter Snow Player POV & Settings](docs/images/pov_08_winter_snow_player.png) | ![Interactive Full-Screen Campus Map UI](docs/images/showcase_big_map_ui.png) |
+| ![Sunset Stadium Track & Soccer](docs/images/art_05_stadium_inside_sunset.png) | ![Night Stadium Floodlights & Warm Windows](docs/images/art_night_stadium_inside.png) |
 
-| 零闪烁 CozyTrees 园林水景与荷花池 | 大尺度全景鸟瞰 · 百栋建筑合批与远景渲染实力 |
+| 夜景新主楼空中花园近景 · `#768` 零倒影暖光窗格 | 冬季限定雪景玩家视角 · 系统设置与 16 项角色动作面板 |
 |---|---|
-| ![CozyTrees Park & Lotus Pond](docs/images/case_cozy_trees_park.png) | ![Large-Scale Campus Aerial Overview](docs/images/showcase_hero_full_ui.png) |
+| ![Night New Main 2F Courtyard](docs/images/art_night_newmain_deck.png) | ![Winter Snow Player POV & Settings](docs/images/pov_08_winter_snow_player.png) |
 
-| `128×128` 像素角色换装工坊（30 色盘 + 插卡社区服饰） | Workflow v3.3 自动化四维质检拼图（顶视/显微/人视/三时段） |
+| 全屏沉浸式多校区导览大地图 & DAY/WEEK/MONTH 活动栏 | `128×128` 像素角色换装工坊（30 色盘 + 插卡社区服饰） |
 |---|---|
-| ![128x128 Pixel Avatar Studio](docs/images/avatar_studio.png) | ![Workflow v3.3 4D Convergence Sheet](docs/images/contact_sheet_4d.png) |
+| ![Interactive Full-Screen Campus Map UI](docs/images/showcase_big_map_ui.png) | ![128x128 Pixel Avatar Studio](docs/images/avatar_studio.png) |
 
 ---
 
