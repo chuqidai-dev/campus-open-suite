@@ -1,0 +1,8 @@
+{
+  "name": "@campus-suite/activities-system",
+  "version": "1.0.0",
+  "description": "Real-world campus activity & notification system: 3D ActivityPinLayer, events CRUD/review API, and zero-secret Feishu & Webhook/ICS adapters.",
+  "type": "module",
+  "main": "./src/index.js",
+  "license": "SEE LICENSE IN ../../LICENSE"
+}

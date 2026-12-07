@@ -1,0 +1,8 @@
+{
+  "name": "@campus-suite/avatar-studio",
+  "version": "1.0.0",
+  "description": "128x128 NearestFilter Q-version voxel avatar engine (13 outfits x 30 colors), 3D expressions, campus pedestrians, NPC dialogue, and optional cloud studio.",
+  "type": "module",
+  "main": "./src/index.js",
+  "license": "SEE LICENSE IN ../../LICENSE"
+}

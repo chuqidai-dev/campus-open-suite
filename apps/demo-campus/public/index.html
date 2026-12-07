@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Campus Open Suite — 3D 水彩像素校园开源全栈演示</title>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "/vendor/three/build/three.module.js",
+      "three/addons/": "/vendor/three/examples/jsm/"
+    }
+  }
+  </script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #0d1924; font-family: "Segoe UI", "Microsoft YaHei", sans-serif; color: #eef5fb; }
+    #boot-loader {
+      position: fixed; inset: 0; z-index: 999; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 10px;
+      background: #0d1924; color: #e2edf7; transition: opacity .25s ease;
+    }
+    #boot-loader.done { opacity: 0; pointer-events: none; }
+    #demo-panel {
+      position: fixed; top: 14px; left: 14px; z-index: 20; width: 300px;
+      background: rgba(13, 25, 36, 0.90); border: 1px solid rgba(82, 200, 242, 0.35);
+      border-radius: 4px; padding: 12px; display: flex; flex-direction: column; gap: 10px;
+    }
+    .hdr { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid rgba(82,200,242,0.22); padding-bottom: 6px; }
+    .hdr h1 { font-size: 14px; color: #52c8f2; letter-spacing: .3px; }
+    .tag { font-size: 10px; padding: 2px 6px; background: #196e94; border-bottom: 2px solid #e6c268; border-radius: 2px; }
+    .sec-title { font-size: 11px; color: #e6c268; text-transform: uppercase; letter-spacing: .5px; margin-bottom: 4px; }
+    .row { display: flex; flex-wrap: wrap; gap: 5px; }
+    button {
+      background: #142838; color: #d8eaf8; border: 1px solid rgba(82,200,242,0.3);
+      border-radius: 3px; padding: 4px 8px; font-size: 11px; cursor: pointer;
+    }
+    button:hover { background: #1d3c52; border-color: #52c8f2; }
+    button.active { background: #196e94; border-color: #e6c268; color: #fff; }
+    .ev-list { display: flex; flex-direction: column; gap: 5px; max-height: 150px; overflow: auto; }
+    .ev-item {
+      padding: 6px 8px; background: rgba(20, 40, 56, 0.8); border-left: 3px solid #52c8f2;
+      border-radius: 2px; font-size: 11px; cursor: pointer;
+    }
+    .ev-item:hover { background: rgba(25, 110, 148, 0.55); border-left-color: #e6c268; }
+    .ev-sub { font-size: 10px; color: #94b3cc; margin-top: 2px; }
+    #status-bar { font-size: 10px; color: #94b3cc; border-top: 1px solid rgba(255,255,255,0.08); padding-top: 6px; }
+  </style>
+</head>
+<body>
+  <div id="boot-loader">
+    <div style="font-size:16px;font-weight:700;color:#52c8f2;">Campus Open Suite · v1.0</div>
+    <div style="font-size:12px;color:#94b3cc;">正在装载模块化 3D 水彩像素校园引擎…</div>
+  </div>
+  <div id="demo-panel" data-hud="1">
+    <div class="hdr">
+      <h1>Campus Open Suite</h1>
+      <span class="tag">v3.3 Monorepo</span>
+    </div>
+    <div>
+      <div class="sec-title">光线时段 &amp; 物理玻璃 (#768)</div>
+      <div class="row" id="time-btns">
+        <button data-time="day" class="active">白昼</button>
+        <button data-time="sunset">黄昏</button>
+        <button data-time="night">夜景</button>
+        <button id="btn-proj">透视/正交</button>
+        <button id="btn-pins" class="active">活动光柱</button>
+      </div>
+    </div>
+    <div>
+      <div class="sec-title">128×128 像素角色实时换装</div>
+      <div class="row">
+        <button id="btn-outfit-prev">‹ 上一套</button>
+        <button id="btn-outfit-next">下一套 ›</button>
+        <button id="btn-color">换色</button>
+      </div>
+    </div>
+    <div>
+      <div class="sec-title">校园导览 POI &amp; 实体活动（点击直飞）</div>
+      <div class="ev-list" id="event-list"></div>
+    </div>
+    <div id="status-bar">Ready · 0 External CDN · 8 Modular Packages</div>
+  </div>
+  <script type="module" src="/main.js"></script>
+</body>
+</html>

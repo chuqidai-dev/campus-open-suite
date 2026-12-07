@@ -1,0 +1,8 @@
+{
+  "name": "@campus-suite/contracts",
+  "version": "1.0.0",
+  "description": "Zero-coupling runtime interfaces & event bus shared across Art Engine, Map, Activities, and Community packages.",
+  "type": "module",
+  "main": "./src/index.js",
+  "license": "SEE LICENSE IN ../../LICENSE"
+}

@@ -1,0 +1,8 @@
+{
+  "name": "@campus-suite/world-kits",
+  "version": "1.0.0",
+  "description": "Three-layer procedural 3D campus modeling kits: architecture, organic water, gardens, sports fields, prefabs, zero-flicker CozyTrees, shared bikes & cars.",
+  "type": "module",
+  "main": "./src/index.js",
+  "license": "SEE LICENSE IN ../../LICENSE"
+}

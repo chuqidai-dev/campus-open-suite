@@ -1,0 +1,8 @@
+{
+  "name": "@campus-suite/community-system",
+  "version": "1.0.0",
+  "description": "Virtual community club halls & member rooms (4-surface 1m grid editor + AI Club Architect), campus forum, student cards, friends, real-time WebSocket multiplayer, AI guide, i18n, and moderation.",
+  "type": "module",
+  "main": "./client/index.js",
+  "license": "SEE LICENSE IN ../../LICENSE"
+}

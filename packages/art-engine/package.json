@@ -1,0 +1,8 @@
+{
+  "name": "@campus-suite/art-engine",
+  "version": "1.0.0",
+  "description": "3D watercolor-pixel rendering pipeline: #768 physical glass optics, 1px adaptive outline + MSAA/FXAA, procedural Ghibli sky, batching, anti-X-Ray occlusion, LOD, snow, keybinds.",
+  "type": "module",
+  "main": "./src/index.js",
+  "license": "SEE LICENSE IN ../../LICENSE"
+}

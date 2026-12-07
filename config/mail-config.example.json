@@ -1,0 +1,9 @@
+{
+  "host": "smtp.example.edu",
+  "port": 465,
+  "secure": true,
+  "user": "noreply@example.edu",
+  "pass": "REPLACE_WITH_SMTP_PASSWORD",
+  "fromName": "Open Campus Suite",
+  "allowedDomains": ["example.edu"]
+}

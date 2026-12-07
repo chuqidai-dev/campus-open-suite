@@ -1,0 +1,8 @@
+{
+  "name": "@campus-suite/map-system",
+  "version": "1.0.0",
+  "description": "Pluggable multi-campus switcher (with full GPU dispose), 2D/3D POI map UI, neutral Geo/POI schema, and open-source starter-template showcase map.",
+  "type": "module",
+  "main": "./src/index.js",
+  "license": "SEE LICENSE IN ../../LICENSE"
+}

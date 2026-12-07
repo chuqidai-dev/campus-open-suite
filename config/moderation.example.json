@@ -1,0 +1,7 @@
+{
+  "provider": "local-only",
+  "aliyunAccessKeyId": "REPLACE_IF_USING_CLOUD_MODERATION",
+  "aliyunAccessKeySecret": "REPLACE_IF_USING_CLOUD_MODERATION",
+  "endpoint": "green-cip.cn-shanghai.aliyuncs.com",
+  "captchaSceneId": "REPLACE_IF_USING_CLOUD_CAPTCHA"
+}

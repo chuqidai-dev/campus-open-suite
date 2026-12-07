@@ -1,0 +1,8 @@
+{
+  "name": "@campus-suite/minigames-system",
+  "version": "1.0.0",
+  "description": "Modular campus mini-games collection: HD-2D pixel brawler, 3D campus shooter (with WS multiplayer), campus low-altitude flight, patrol & corridor QTE.",
+  "type": "module",
+  "main": "./index.js",
+  "license": "SEE LICENSE IN ../../LICENSE"
+}

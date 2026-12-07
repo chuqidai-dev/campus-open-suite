@@ -1,0 +1,6 @@
+{
+  "appId": "REPLACE_WITH_FEISHU_APP_ID",
+  "appSecret": "REPLACE_WITH_FEISHU_APP_SECRET",
+  "botWebhookUrl": "https://open.feishu.cn/open-apis/bot/v2/hook/REPLACE_TOKEN",
+  "siteOrigin": "http://127.0.0.1:8123"
+}

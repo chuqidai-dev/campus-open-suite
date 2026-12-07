@@ -1,0 +1,38 @@
+{
+  "name": "campus-open-suite",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Modular open-source 3D watercolor-pixel campus platform: Art Engine, World Kits, 128x128 Avatar Studio, Map & Activities Systems, Virtual Community & AI Club Architect, Mini-Games, and Workflow v3.3 Quality Toolchain.",
+  "type": "module",
+  "license": "SEE LICENSE IN LICENSE",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "dev": "node apps/demo-campus/server.mjs 8123",
+    "verify:all": "node packages/workflow-tools/src/verify_demo3d.mjs",
+    "hygiene": "node packages/workflow-tools/src/hygiene_scan.mjs",
+    "test:workflow": "node packages/workflow-tools/src/test_workflow_v33.mjs",
+    "route": "node packages/workflow-tools/src/campus_cli.mjs route",
+    "init-map": "node packages/workflow-tools/src/campus_cli.mjs init-map",
+    "shard-zones": "node packages/workflow-tools/src/campus_cli.mjs shard-zones",
+    "fast-gate": "node packages/workflow-tools/src/campus_cli.mjs fast-gate --campus=starter-template",
+    "check:starter": "node packages/workflow-tools/src/campus_cli.mjs check --campus=starter-template --all-gates"
+  },
+  "keywords": [
+    "threejs",
+    "3d-campus",
+    "watercolor",
+    "pixel-art",
+    "voxel-avatar",
+    "virtual-community",
+    "campus-map",
+    "campus-events",
+    "monorepo",
+    "ai-workflow"
+  ]
+}

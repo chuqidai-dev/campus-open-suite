@@ -1,0 +1,10 @@
+{
+  "name": "@campus-suite/demo-campus",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Zero-config runnable showcase integrating all Campus Open Suite packages via CampusWorldBridge.",
+  "scripts": {
+    "dev": "node server.mjs 8123"
+  }
+}

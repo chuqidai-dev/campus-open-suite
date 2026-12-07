@@ -1,0 +1,3398 @@
+{
+  "generatedAt": "2026-12-06T06:05:01.901Z",
+  "maps": {
+    "xueyuanlu": {
+      "id": "xueyuanlu",
+      "name": "学院路校区",
+      "imageUrl": "/campus-assets/campus-minimap-base.jpg",
+      "bounds": {
+        "minX": -150,
+        "maxX": 481.3333,
+        "minZ": -629.3333,
+        "maxZ": 96
+      },
+      "previewBase": "http://127.0.0.1:8123/demo3d/"
+    },
+    "shahe": {
+      "id": "shahe",
+      "name": "沙河校区",
+      "imageUrl": "/campus-assets/shahe-minimap-base.jpg",
+      "bounds": {
+        "minX": -514.5,
+        "maxX": 539.7,
+        "minZ": -527.1,
+        "maxZ": 438.9
+      },
+      "previewBase": "http://127.0.0.1:8123/demo3d/?campus=shahe"
+    },
+    "hangzhou": {
+      "id": "hangzhou",
+      "name": "国际",
+      "imageUrl": "/campus-assets/hangzhou-minimap-base.jpg",
+      "bounds": {
+        "minX": -356,
+        "maxX": 356,
+        "minZ": -498,
+        "maxZ": 498
+      },
+      "previewBase": "http://127.0.0.1:8123/demo3d/?campus=hangzhou"
+    },
+    "baimahu": {
+      "id": "baimahu",
+      "name": "高研院",
+      "imageUrl": "/campus-assets/baimahu-minimap-base.jpg",
+      "bounds": {
+        "minX": -190,
+        "maxX": 230,
+        "minZ": -170,
+        "maxZ": 270
+      },
+      "previewBase": "http://127.0.0.1:8123/demo3d/?campus=baimahu"
+    }
+  },
+  "categories": [
+    {
+      "id": "all",
+      "label": "全部"
+    },
+    {
+      "id": "study",
+      "label": "教学科研"
+    },
+    {
+      "id": "dorm",
+      "label": "宿舍公寓"
+    },
+    {
+      "id": "dining",
+      "label": "食堂商业"
+    },
+    {
+      "id": "admin",
+      "label": "行政地标"
+    },
+    {
+      "id": "sports",
+      "label": "体育公园"
+    },
+    {
+      "id": "interior",
+      "label": "室内与配套"
+    }
+  ],
+  "buildings": [
+    {
+      "id": "xyl-new-main",
+      "name": "新主楼(A~H主体)",
+      "campus": "xueyuanlu",
+      "x": 373,
+      "z": -8,
+      "cat": "study",
+      "defaultStatus": "live",
+      "desc": "新主楼教学科研核心建筑群 A~H 座",
+      "focusScope": "新主楼 A~H 座主体建筑立面与玻璃幕墙"
+    },
+    {
+      "id": "xyl-new-main-plaza",
+      "name": "新主楼二层大平台 & 校车点",
+      "campus": "xueyuanlu",
+      "x": 405,
+      "z": -64,
+      "cat": "study",
+      "defaultStatus": "live",
+      "desc": "新主楼二层大平台与东北翼校车站",
+      "focusScope": "新主楼二层大平台、大台阶、东西入口与北侧沙河校车停靠框"
+    },
+    {
+      "id": "xyl-old-main",
+      "name": "老主楼(中央主殿)",
+      "campus": "xueyuanlu",
+      "x": 355,
+      "z": -415,
+      "cat": "study",
+      "defaultStatus": "live",
+      "desc": "老主楼中央主殿",
+      "focusScope": "老主楼中央主殿、国徽门廊与东侧主阶梯"
+    },
+    {
+      "id": "xyl-zhum-n",
+      "name": "主M北",
+      "campus": "xueyuanlu",
+      "x": 306,
+      "z": -459,
+      "cat": "study",
+      "defaultStatus": "live",
+      "desc": "老主楼西翼主M北楼",
+      "focusScope": "老主楼西翼 主M北楼"
+    },
+    {
+      "id": "xyl-zhum-c",
+      "name": "主M中",
+      "campus": "xueyuanlu",
+      "x": 303,
+      "z": -417,
+      "cat": "study",
+      "defaultStatus": "live",
+      "desc": "老主楼西翼主M中楼",
+      "focusScope": "老主楼西翼 主M中楼"
+    },
+    {
+      "id": "xyl-zhum-s",
+      "name": "主M南",
+      "campus": "xueyuanlu",
+      "x": 306,
+      "z": -374,
+      "cat": "study",
+      "defaultStatus": "live",
+      "desc": "老主楼西翼主M南楼",
+      "focusScope": "老主楼西翼 主M南楼"
+    },
+    {
+      "id": "xyl-bldg-1",
+      "name": "1号楼",
+      "campus": "xueyuanlu",
+      "x": 398,
+      "z": -314,
+      "cat": "study",
+      "defaultStatus": "live",
+      "desc": "老主楼东南侧一号教学楼",
+      "focusScope": "一号教学楼（老主楼东南）"
+    },
+    {
+      "id": "xyl-bldg-2",
+      "name": "2号楼",
+      "campus": "xueyuanlu",
+      "x": 286,
+      "z": -314,
+      "cat": "study",
+      "defaultStatus": "live",
+      "desc": "老主楼西南侧二号教学楼",
+      "focusScope": "二号教学楼（老主楼西南）"
+    },
+    {
+      "id": "xyl-bldg-3",
+      "name": "3号楼",
+      "campus": "xueyuanlu",
+      "x": 398,
+      "z": -510,
+      "cat": "study",
+      "defaultStatus": "live",
+      "desc": "老主楼东北侧三号教学楼",
+      "focusScope": "三号教学楼（老主楼东北）"
+    },
+    {
+      "id": "xyl-bldg-4",
+      "name": "4号楼",
+      "campus": "xueyuanlu",
+      "x": 286,
+      "z": -510,
+      "cat": "study",
+      "defaultStatus": "live",
+      "desc": "老主楼西北侧四号教学楼",
+      "focusScope": "四号教学楼（老主楼西北）"
+    },
+    {
+      "id": "xyl-library",
+      "name": "图书馆",
+      "campus": "xueyuanlu",
+      "x": 180,
+      "z": -410,
+      "cat": "study",
+      "defaultStatus": "live",
+      "desc": "学院路图书馆主馆",
+      "focusScope": "学院路图书馆主馆建筑外观与阶梯"
+    },
+    {
+      "id": "xyl-bldg-5",
+      "name": "五号楼",
+      "campus": "xueyuanlu",
+      "x": 174,
+      "z": -508,
+      "cat": "study",
+      "defaultStatus": "live",
+      "desc": "五号教学楼",
+      "focusScope": ""
+    },
+    {
+      "id": "xyl-bldg-7",
+      "name": "七号楼",
+      "campus": "xueyuanlu",
+      "x": 145,
+      "z": -454,
+      "cat": "study",
+      "defaultStatus": "live",
+      "desc": "七号教学楼",
+      "focusScope": ""
+    },
+    {
+      "id": "xyl-bldg-9",
+      "name": "九号楼(工程训练)",
+      "campus": "xueyuanlu",
+      "x": 144,
+      "z": -176,
+      "cat": "study",
+      "defaultStatus": "live",
+      "desc": "九号楼与工程训练中心",
+      "focusScope": ""
+    },
+    {
+      "id": "xyl-hall-5",
+      "name": "第五馆",
+      "campus": "xueyuanlu",
+      "x": 355,
+      "z": -272,
+      "cat": "study",
+      "defaultStatus": "live",
+      "desc": "第五馆教学实验楼",
+      "focusScope": ""
+    },
+    {
+      "id": "xyl-yifu",
+      "name": "逸夫科学馆",
+      "campus": "xueyuanlu",
+      "x": 256,
+      "z": -182,
+      "cat": "study",
+      "defaultStatus": "live",
+      "desc": "逸夫科学馆",
+      "focusScope": ""
+    },
+    {
+      "id": "xyl-siyuan",
+      "name": "思源楼",
+      "campus": "xueyuanlu",
+      "x": -118,
+      "z": -458,
+      "cat": "leisure",
+      "defaultStatus": "live",
+      "desc": "绿园西北角思源楼",
+      "focusScope": "",
+      "tpKey": "greenGarden"
+    },
+    {
+      "id": "xyl-bldg-6",
+      "name": "六号楼(办公楼)",
+      "campus": "xueyuanlu",
+      "x": 174,
+      "z": -256,
+      "cat": "admin",
+      "defaultStatus": "live",
+      "desc": "校行政办公主楼（六号楼）",
+      "focusScope": "六号办公楼与求是广场南端"
+    },
+    {
+      "id": "xyl-zhixing-n",
+      "name": "知行北楼(外观)",
+      "campus": "xueyuanlu",
+      "x": 75,
+      "z": -280,
+      "cat": "admin",
+      "defaultStatus": "live",
+      "desc": "知行北楼外观",
+      "focusScope": "知行北楼外立面、艺术馆与学生大厅入口"
+    },
+    {
+      "id": "xyl-zhixing-s",
+      "name": "知行南楼",
+      "campus": "xueyuanlu",
+      "x": 85,
+      "z": -239,
+      "cat": "admin",
+      "defaultStatus": "live",
+      "desc": "知行南楼",
+      "focusScope": "知行南楼建筑与中庭"
+    },
+    {
+      "id": "xyl-ruxin",
+      "name": "如心楼",
+      "campus": "xueyuanlu",
+      "x": 208,
+      "z": -152,
+      "cat": "admin",
+      "defaultStatus": "live",
+      "desc": "如心楼报告厅与办公区",
+      "focusScope": ""
+    },
+    {
+      "id": "xyl-museum",
+      "name": "航空航天博物馆",
+      "campus": "xueyuanlu",
+      "x": 312,
+      "z": -232,
+      "cat": "admin",
+      "defaultStatus": "live",
+      "desc": "航博馆主体建筑与室外飞机展坪",
+      "focusScope": ""
+    },
+    {
+      "id": "xyl-sunrise",
+      "name": "晨兴音乐厅",
+      "campus": "xueyuanlu",
+      "x": 382,
+      "z": -168,
+      "cat": "admin",
+      "defaultStatus": "live",
+      "desc": "晨兴音乐厅与东广场",
+      "focusScope": ""
+    },
+    {
+      "id": "xyl-small-33-34",
+      "name": "33/34号小楼",
+      "campus": "xueyuanlu",
+      "x": 236,
+      "z": -312,
+      "cat": "admin",
+      "defaultStatus": "live",
+      "desc": "校园中区 33/34 号附楼",
+      "focusScope": ""
+    },
+    {
+      "id": "xyl-starlight",
+      "name": "星光活动区",
+      "campus": "xueyuanlu",
+      "x": 87,
+      "z": -260,
+      "cat": "admin",
+      "defaultStatus": "live",
+      "desc": "知行中庭限时星光活动区",
+      "focusScope": ""
+    },
+    {
+      "id": "xyl-dorm-1",
+      "name": "1公寓",
+      "campus": "xueyuanlu",
+      "x": -116,
+      "z": -146,
+      "cat": "dorm",
+      "defaultStatus": "live",
+      "desc": "学生 1 公寓",
+      "focusScope": ""
+    },
+    {
+      "id": "xyl-dorm-2",
+      "name": "2公寓",
+      "campus": "xueyuanlu",
+      "x": -66,
+      "z": -196,
+      "cat": "dorm",
+      "defaultStatus": "live",
+      "desc": "南区学生 2 公寓",
+      "focusScope": "学生 2 公寓"
+    },
+    {
+      "id": "xyl-dorm-3",
+      "name": "3公寓",
+      "campus": "xueyuanlu",
+      "x": -66,
+      "z": -278,
+      "cat": "dorm",
+      "defaultStatus": "live",
+      "desc": "南区学生 3 公寓",
+      "focusScope": "学生 3 公寓"
+    },
+    {
+      "id": "xyl-dorm-4",
+      "name": "4公寓",
+      "campus": "xueyuanlu",
+      "x": -116,
+      "z": -316,
+      "cat": "dorm",
+      "defaultStatus": "live",
+      "desc": "学生 4 公寓",
+      "focusScope": ""
+    },
+    {
+      "id": "xyl-dorm-5",
+      "name": "5公寓(地下物美)",
+      "campus": "xueyuanlu",
+      "x": 72,
+      "z": -146,
+      "cat": "dorm",
+      "defaultStatus": "live",
+      "desc": "学生 5 公寓与地下一层物美超市",
+      "focusScope": ""
+    },
+    {
+      "id": "xyl-dorm-6",
+      "name": "6公寓",
+      "campus": "xueyuanlu",
+      "x": 20,
+      "z": -196,
+      "cat": "dorm",
+      "defaultStatus": "live",
+      "desc": "学生 6 公寓",
+      "focusScope": "学生 6 公寓与银杏道"
+    },
+    {
+      "id": "xyl-dorm-7",
+      "name": "7公寓",
+      "campus": "xueyuanlu",
+      "x": 20,
+      "z": -278,
+      "cat": "dorm",
+      "defaultStatus": "live",
+      "desc": "学生 7 公寓",
+      "focusScope": ""
+    },
+    {
+      "id": "xyl-dorm-8",
+      "name": "8公寓",
+      "campus": "xueyuanlu",
+      "x": 68,
+      "z": -316,
+      "cat": "dorm",
+      "defaultStatus": "live",
+      "desc": "学生 8 公寓",
+      "focusScope": "学生 8 公寓"
+    },
+    {
+      "id": "xyl-dorm-9",
+      "name": "9公寓",
+      "campus": "xueyuanlu",
+      "x": -62,
+      "z": -316,
+      "cat": "dorm",
+      "defaultStatus": "live",
+      "desc": "学生 9 公寓",
+      "focusScope": "学生 9 公寓"
+    },
+    {
+      "id": "xyl-dorm-10",
+      "name": "10公寓",
+      "campus": "xueyuanlu",
+      "x": 14,
+      "z": -316,
+      "cat": "dorm",
+      "defaultStatus": "live",
+      "desc": "学生 10 公寓",
+      "focusScope": "学生 10 公寓"
+    },
+    {
+      "id": "xyl-dorm-11",
+      "name": "11公寓",
+      "campus": "xueyuanlu",
+      "x": -32,
+      "z": -146,
+      "cat": "dorm",
+      "defaultStatus": "live",
+      "desc": "学生 11 公寓",
+      "focusScope": ""
+    },
+    {
+      "id": "xyl-dorm-12",
+      "name": "12公寓",
+      "campus": "xueyuanlu",
+      "x": 70,
+      "z": -506,
+      "cat": "dorm",
+      "defaultStatus": "live",
+      "desc": "北区 12 公寓",
+      "focusScope": "北区 12 公寓"
+    },
+    {
+      "id": "xyl-dorm-16",
+      "name": "16公寓",
+      "campus": "xueyuanlu",
+      "x": 72,
+      "z": -544,
+      "cat": "dorm",
+      "defaultStatus": "live",
+      "desc": "北区 16 公寓",
+      "focusScope": "北区 16 公寓"
+    },
+    {
+      "id": "xyl-dorm-13",
+      "name": "13公寓",
+      "campus": "xueyuanlu",
+      "x": -24,
+      "z": -514,
+      "cat": "dorm",
+      "defaultStatus": "live",
+      "desc": "北区 13 公寓",
+      "focusScope": "北区 13 公寓"
+    },
+    {
+      "id": "xyl-dorm-15",
+      "name": "15公寓",
+      "campus": "xueyuanlu",
+      "x": -24,
+      "z": -578,
+      "cat": "dorm",
+      "defaultStatus": "live",
+      "desc": "北区 15 公寓",
+      "focusScope": "北区 15 公寓"
+    },
+    {
+      "id": "xyl-dorm-17-20",
+      "name": "17/20公寓",
+      "campus": "xueyuanlu",
+      "x": -74,
+      "z": -238,
+      "cat": "dorm",
+      "defaultStatus": "live",
+      "desc": "17/20 公寓",
+      "focusScope": "学生 17/20 公寓"
+    },
+    {
+      "id": "xyl-dorm-18-21",
+      "name": "18/21公寓",
+      "campus": "xueyuanlu",
+      "x": 28,
+      "z": -238,
+      "cat": "dorm",
+      "defaultStatus": "live",
+      "desc": "18/21 公寓",
+      "focusScope": "学生 18/21 公寓"
+    },
+    {
+      "id": "xyl-dorm-roundabout",
+      "name": "公寓环岛广场",
+      "campus": "xueyuanlu",
+      "x": -26,
+      "z": -238,
+      "cat": "dorm",
+      "defaultStatus": "live",
+      "desc": "南区公寓中心环岛",
+      "focusScope": "南区公寓中心环岛与绿化雕塑"
+    },
+    {
+      "id": "xyl-north-canteen",
+      "name": "新北食堂(外观)",
+      "campus": "xueyuanlu",
+      "x": -114,
+      "z": -572,
+      "cat": "dining",
+      "defaultStatus": "live",
+      "desc": "新北食堂外立面与广场",
+      "focusScope": ""
+    },
+    {
+      "id": "xyl-south-canteen",
+      "name": "学二食堂",
+      "campus": "xueyuanlu",
+      "x": 78,
+      "z": -195,
+      "cat": "dining",
+      "defaultStatus": "live",
+      "desc": "南区学生第二食堂",
+      "focusScope": ""
+    },
+    {
+      "id": "xyl-heyi",
+      "name": "合一楼",
+      "campus": "xueyuanlu",
+      "x": -114,
+      "z": -225,
+      "cat": "dining",
+      "defaultStatus": "live",
+      "desc": "合一楼餐饮、物美与银行",
+      "focusScope": ""
+    },
+    {
+      "id": "xyl-haitang",
+      "name": "海棠咖啡厅 & 海棠园",
+      "campus": "xueyuanlu",
+      "x": 266,
+      "z": -238,
+      "cat": "dining",
+      "defaultStatus": "live",
+      "desc": "海棠园与海棠咖啡厅",
+      "focusScope": ""
+    },
+    {
+      "id": "xyl-playground",
+      "name": "体育场(跑道/西看台)",
+      "campus": "xueyuanlu",
+      "x": -46,
+      "z": -12,
+      "cat": "sports",
+      "defaultStatus": "live",
+      "desc": "田径场、足球草坪与西看台",
+      "focusScope": ""
+    },
+    {
+      "id": "xyl-pg-north",
+      "name": "体育场北侧附楼",
+      "campus": "xueyuanlu",
+      "x": -46,
+      "z": -102,
+      "cat": "sports",
+      "defaultStatus": "live",
+      "desc": "操场北沿附楼与围栏",
+      "focusScope": ""
+    },
+    {
+      "id": "xyl-gym",
+      "name": "体育馆",
+      "campus": "xueyuanlu",
+      "x": 206,
+      "z": -42,
+      "cat": "sports",
+      "defaultStatus": "live",
+      "desc": "综合体育馆主体与二层天桥",
+      "focusScope": "综合体育馆主体与前广场"
+    },
+    {
+      "id": "xyl-natatorium",
+      "name": "游泳馆",
+      "campus": "xueyuanlu",
+      "x": 144,
+      "z": -12,
+      "cat": "sports",
+      "defaultStatus": "live",
+      "desc": "游泳馆",
+      "focusScope": "游泳馆拱壳与连桥西端"
+    },
+    {
+      "id": "xyl-green-garden",
+      "name": "绿园 (独立窗口保护)",
+      "campus": "xueyuanlu",
+      "x": -54,
+      "z": -412,
+      "cat": "sports",
+      "defaultStatus": "wip",
+      "desc": "⚠️ 独立窗口精修中，默认受红线保护",
+      "focusScope": ""
+    },
+    {
+      "id": "xyl-qiushi-plaza",
+      "name": "求是广场",
+      "campus": "xueyuanlu",
+      "x": 174,
+      "z": -306,
+      "cat": "sports",
+      "defaultStatus": "live",
+      "desc": "求是广场",
+      "focusScope": "求是广场铺装与绿化"
+    },
+    {
+      "id": "xyl-quiet-garden",
+      "name": "静园 & 主楼花园",
+      "campus": "xueyuanlu",
+      "x": 432,
+      "z": -378,
+      "cat": "sports",
+      "defaultStatus": "live",
+      "desc": "静园与老主楼花园",
+      "focusScope": ""
+    },
+    {
+      "id": "xyl-zhixing-int",
+      "name": "知行北楼 1~3F 室内",
+      "campus": "xueyuanlu",
+      "x": 52,
+      "z": -292,
+      "cat": "interior",
+      "defaultStatus": "live",
+      "desc": "知行北楼 1F 大厅与 2F/3F 艺术馆/办公室室内（X=1600/1760/1920）",
+      "focusScope": ""
+    },
+    {
+      "id": "xyl-ncanteen-f1",
+      "name": "新北食堂 1F 精装室内",
+      "campus": "xueyuanlu",
+      "x": -92,
+      "z": -582,
+      "cat": "interior",
+      "defaultStatus": "live",
+      "desc": "新北食堂 1F 精装餐厅",
+      "focusScope": "新北食堂 1F 精装餐饮厅与反向扶梯（X=2200）"
+    },
+    {
+      "id": "xyl-ncanteen-b123",
+      "name": "新北食堂 B1/2F/3F 框架",
+      "campus": "xueyuanlu",
+      "x": -132,
+      "z": -598,
+      "cat": "interior",
+      "defaultStatus": "wip",
+      "desc": "新北食堂 B1/2F/3F 待精装楼层",
+      "focusScope": "新北食堂 B1 / 2F / 3F 建筑结构框架与跨层传送（X=2360/2520/2680）"
+    },
+    {
+      "id": "xyl-north-b1",
+      "name": "北区 13/15 公寓 B1 下沉空间",
+      "campus": "xueyuanlu",
+      "x": 4,
+      "z": -545,
+      "cat": "interior",
+      "defaultStatus": "live",
+      "desc": "北区 13/15 公寓下沉花境与 B1 连通空间",
+      "focusScope": ""
+    },
+    {
+      "id": "xyl-east-gate",
+      "name": "东门 & 校园东路",
+      "campus": "xueyuanlu",
+      "x": 454,
+      "z": -116,
+      "cat": "interior",
+      "defaultStatus": "live",
+      "desc": "东南主校门、东路与人行闸机",
+      "focusScope": ""
+    },
+    {
+      "id": "xyl-old-east-gate",
+      "name": "老东门",
+      "campus": "xueyuanlu",
+      "x": 456,
+      "z": -410,
+      "cat": "interior",
+      "defaultStatus": "live",
+      "desc": "老东门",
+      "focusScope": ""
+    },
+    {
+      "id": "xyl-south-west-road",
+      "name": "南路与西侧围墙",
+      "campus": "xueyuanlu",
+      "x": 280,
+      "z": -116,
+      "cat": "interior",
+      "defaultStatus": "live",
+      "desc": "校园南路与西侧边界围墙",
+      "focusScope": ""
+    },
+    {
+      "id": "xyl-props-street",
+      "name": "街景小品(充电桩/蓝棚/售货机/道旗灯)",
+      "campus": "xueyuanlu",
+      "x": 112,
+      "z": -342,
+      "cat": "interior",
+      "defaultStatus": "live",
+      "desc": "电动车充电桩、蓝色活动棚、售货机、路灯道旗",
+      "focusScope": ""
+    },
+    {
+      "id": "xyl-vegetation",
+      "name": "全校树木 / 灌木 / 草坪花斑",
+      "campus": "xueyuanlu",
+      "x": 10,
+      "z": -342,
+      "cat": "interior",
+      "defaultStatus": "live",
+      "desc": "零闪烁无缝圆柱 Mipmap 树冠与草坪方块花斑",
+      "focusScope": ""
+    },
+    {
+      "id": "xyl-city-bg",
+      "name": "校外城市背景灰模",
+      "campus": "xueyuanlu",
+      "x": 465,
+      "z": 58,
+      "cat": "interior",
+      "defaultStatus": "live",
+      "desc": "外环路周边城市灰模剪影",
+      "focusScope": ""
+    },
+    {
+      "id": "sh-main-north-w",
+      "name": "沙河主楼·北翼西塔",
+      "campus": "shahe",
+      "x": -68,
+      "z": -194,
+      "cat": "study",
+      "defaultStatus": "draft",
+      "desc": "沙河主楼北翼西侧 10F 塔楼",
+      "focusScope": "沙河主楼北翼西侧 10F 大楼与跨轴连廊门楼"
+    },
+    {
+      "id": "sh-main-north-e",
+      "name": "沙河主楼·北翼东塔",
+      "campus": "shahe",
+      "x": 82,
+      "z": -194,
+      "cat": "study",
+      "defaultStatus": "draft",
+      "desc": "沙河主楼北翼东侧 10F 塔楼",
+      "focusScope": "沙河主楼北翼东侧 10F 大楼"
+    },
+    {
+      "id": "sh-main-sw-wings",
+      "name": "沙河主楼·西南科研双院",
+      "campus": "shahe",
+      "x": -152,
+      "z": -89,
+      "cat": "study",
+      "defaultStatus": "draft",
+      "desc": "天空之镜西侧主楼西南科研双院",
+      "focusScope": "沙河主楼西南双 7F 科研院落翼楼与高空连廊"
+    },
+    {
+      "id": "sh-wind-tunnel",
+      "name": "风洞实验室",
+      "campus": "shahe",
+      "x": -176,
+      "z": -184,
+      "cat": "study",
+      "defaultStatus": "draft",
+      "desc": "航空空气动力风洞实验基地",
+      "focusScope": "风洞实验室主厅、控制楼与闭合回流弧形风洞管道"
+    },
+    {
+      "id": "sh-library",
+      "name": "沙河图书馆",
+      "campus": "shahe",
+      "x": 112,
+      "z": -84,
+      "cat": "study",
+      "defaultStatus": "draft",
+      "desc": "6 层现代化穹顶图书馆",
+      "focusScope": "沙河图书馆 6F 格栅立面、屋顶花园与 25.2m 玻璃穹顶"
+    },
+    {
+      "id": "sh-bldg-1",
+      "name": "沙河1号楼",
+      "campus": "shahe",
+      "x": -346,
+      "z": 48,
+      "cat": "study",
+      "defaultStatus": "wip",
+      "desc": "西门南侧 1 号学院楼",
+      "focusScope": "Shahe_Building1（西门南侧东北角 8F）"
+    },
+    {
+      "id": "sh-bldg-2",
+      "name": "沙河2号楼",
+      "campus": "shahe",
+      "x": -400,
+      "z": 98,
+      "cat": "study",
+      "defaultStatus": "wip",
+      "desc": "西门南侧 2 号学院楼",
+      "focusScope": "Shahe_Building2（西侧临沙河西三路 8F 主塔）"
+    },
+    {
+      "id": "sh-bldg-3",
+      "name": "沙河3号楼",
+      "campus": "shahe",
+      "x": -395,
+      "z": 178,
+      "cat": "study",
+      "defaultStatus": "wip",
+      "desc": "3 号学院楼",
+      "focusScope": "Shahe_Building3（西南角 8F 塔楼）"
+    },
+    {
+      "id": "sh-bldg-4",
+      "name": "沙河4号楼",
+      "campus": "shahe",
+      "x": -326,
+      "z": 164,
+      "cat": "study",
+      "defaultStatus": "wip",
+      "desc": "4 号学院楼",
+      "focusScope": "Shahe_Building4（东南角 8F 塔楼）"
+    },
+    {
+      "id": "sh-bldg-5",
+      "name": "沙河5号楼",
+      "campus": "shahe",
+      "x": -338,
+      "z": -38,
+      "cat": "study",
+      "defaultStatus": "local_done",
+      "desc": "高精 5 号学院楼",
+      "focusScope": "Shahe_Building5（西门北侧东塔 9F）"
+    },
+    {
+      "id": "sh-bldg-6",
+      "name": "沙河6号楼",
+      "campus": "shahe",
+      "x": -392,
+      "z": -46,
+      "cat": "study",
+      "defaultStatus": "local_done",
+      "desc": "高精 6 号学院楼",
+      "focusScope": "Shahe_Building6（正对西门十字路口 9F 主塔）"
+    },
+    {
+      "id": "sh-bldg-7",
+      "name": "沙河7号楼",
+      "campus": "shahe",
+      "x": -392,
+      "z": -102,
+      "cat": "study",
+      "defaultStatus": "local_done",
+      "desc": "高精 7 号学院楼",
+      "focusScope": "Shahe_Building7（西北主塔 9F）"
+    },
+    {
+      "id": "sh-bldg-8",
+      "name": "8号楼(服务中心)",
+      "campus": "shahe",
+      "x": -293,
+      "z": -216,
+      "cat": "admin",
+      "defaultStatus": "draft",
+      "desc": "沙河校区综合服务大厅 8 号楼",
+      "focusScope": "Shahe_Building8_ServiceCenter（6F 校区综合服务中心）"
+    },
+    {
+      "id": "sh-teach-1",
+      "name": "1号教学楼",
+      "campus": "shahe",
+      "x": 61,
+      "z": 214,
+      "cat": "study",
+      "defaultStatus": "draft",
+      "desc": "1 号教学楼",
+      "focusScope": "Shahe_Teaching1（教学楼群西南翼）"
+    },
+    {
+      "id": "sh-teach-2",
+      "name": "2号教学楼",
+      "campus": "shahe",
+      "x": 61,
+      "z": 154,
+      "cat": "study",
+      "defaultStatus": "draft",
+      "desc": "2 号教学楼",
+      "focusScope": "Shahe_Teaching2（教学楼群中轴西翼）"
+    },
+    {
+      "id": "sh-teach-3",
+      "name": "3号教学楼",
+      "campus": "shahe",
+      "x": 111,
+      "z": 94,
+      "cat": "study",
+      "defaultStatus": "draft",
+      "desc": "3 号教学楼（北翼）",
+      "focusScope": "Shahe_Teaching3（临中心湖最北翼）"
+    },
+    {
+      "id": "sh-teach-4",
+      "name": "4号教学楼",
+      "campus": "shahe",
+      "x": 125,
+      "z": 154,
+      "cat": "study",
+      "defaultStatus": "draft",
+      "desc": "4 号教学楼",
+      "focusScope": "Shahe_Teaching4（教学楼群中东翼与连廊）"
+    },
+    {
+      "id": "sh-teach-5",
+      "name": "5号教学楼",
+      "campus": "shahe",
+      "x": 125,
+      "z": 214,
+      "cat": "study",
+      "defaultStatus": "draft",
+      "desc": "5 号教学楼",
+      "focusScope": "Shahe_Teaching5（教学楼群东南翼）"
+    },
+    {
+      "id": "sh-lab-1",
+      "name": "1号实验楼",
+      "campus": "shahe",
+      "x": -82,
+      "z": 210,
+      "cat": "study",
+      "defaultStatus": "draft",
+      "desc": "1 号实验楼",
+      "focusScope": "Shahe_Lab_1（东南翼 4F 实验楼）"
+    },
+    {
+      "id": "sh-lab-2",
+      "name": "2号实验楼",
+      "campus": "shahe",
+      "x": -136,
+      "z": 210,
+      "cat": "study",
+      "defaultStatus": "draft",
+      "desc": "2 号实验楼",
+      "focusScope": "Shahe_Lab_2（西南翼 4F 实验楼）"
+    },
+    {
+      "id": "sh-lab-3",
+      "name": "3号实验楼",
+      "campus": "shahe",
+      "x": -100,
+      "z": 181,
+      "cat": "study",
+      "defaultStatus": "draft",
+      "desc": "3 号实验楼",
+      "focusScope": "Shahe_Lab_3（东西宽跨长条实验楼）"
+    },
+    {
+      "id": "sh-lab-4",
+      "name": "4号实验楼",
+      "campus": "shahe",
+      "x": -116,
+      "z": 132,
+      "cat": "study",
+      "defaultStatus": "draft",
+      "desc": "4 号实验楼",
+      "focusScope": "Shahe_Lab_4 与纵向玻璃主廊脊柱"
+    },
+    {
+      "id": "sh-lab-5",
+      "name": "5号实验楼",
+      "campus": "shahe",
+      "x": -116,
+      "z": 96,
+      "cat": "study",
+      "defaultStatus": "draft",
+      "desc": "5 号实验楼",
+      "focusScope": "Shahe_Lab_5"
+    },
+    {
+      "id": "sh-lab-6-7",
+      "name": "6/7号实验楼",
+      "campus": "shahe",
+      "x": -114,
+      "z": 54,
+      "cat": "study",
+      "defaultStatus": "draft",
+      "desc": "6/7 号实验楼",
+      "focusScope": "Shahe_Lab_6_7（临湖最北 7F 主实验楼）"
+    },
+    {
+      "id": "sh-lab-8",
+      "name": "8号实验楼",
+      "campus": "shahe",
+      "x": -222,
+      "z": 298,
+      "cat": "study",
+      "defaultStatus": "draft",
+      "desc": "8 号实验楼",
+      "focusScope": "Shahe_Lab_8（西南双翼连体实验楼）"
+    },
+    {
+      "id": "sh-lab-9",
+      "name": "9号实验楼",
+      "campus": "shahe",
+      "x": -322,
+      "z": 294,
+      "cat": "study",
+      "defaultStatus": "draft",
+      "desc": "9 号实验楼",
+      "focusScope": "Shahe_Lab_9（L形现代实验楼）"
+    },
+    {
+      "id": "sh-lab-10",
+      "name": "10号实验楼",
+      "campus": "shahe",
+      "x": -386,
+      "z": 275,
+      "cat": "study",
+      "defaultStatus": "draft",
+      "desc": "10 号实验楼",
+      "focusScope": "Shahe_Lab_10（最西纵向 5F 实验楼）"
+    },
+    {
+      "id": "sh-wdorm-5",
+      "name": "西区5公寓",
+      "campus": "shahe",
+      "x": -418,
+      "z": -432,
+      "cat": "dorm",
+      "defaultStatus": "local_done",
+      "desc": "西区 10F 5 公寓（已精雕）",
+      "focusScope": "西区学生 5 公寓"
+    },
+    {
+      "id": "sh-wdorm-6",
+      "name": "西区6公寓",
+      "campus": "shahe",
+      "x": -358,
+      "z": -418,
+      "cat": "dorm",
+      "defaultStatus": "local_done",
+      "desc": "西区 10F 6 公寓",
+      "focusScope": "西区学生 6 公寓"
+    },
+    {
+      "id": "sh-wdorm-7",
+      "name": "西区7公寓",
+      "campus": "shahe",
+      "x": -420,
+      "z": -332,
+      "cat": "dorm",
+      "defaultStatus": "local_done",
+      "desc": "西区 10F 7 公寓",
+      "focusScope": "西区学生 7 公寓"
+    },
+    {
+      "id": "sh-wdorm-8",
+      "name": "西区8公寓",
+      "campus": "shahe",
+      "x": -358,
+      "z": -318,
+      "cat": "dorm",
+      "defaultStatus": "local_done",
+      "desc": "西区 10F 8 公寓",
+      "focusScope": "西区学生 8 公寓"
+    },
+    {
+      "id": "sh-wdorm-9",
+      "name": "西区9公寓",
+      "campus": "shahe",
+      "x": -386,
+      "z": -252,
+      "cat": "dorm",
+      "defaultStatus": "local_done",
+      "desc": "西区 10F 9 公寓",
+      "focusScope": "西区学生 9 公寓"
+    },
+    {
+      "id": "sh-wdorm-10",
+      "name": "西区10公寓",
+      "campus": "shahe",
+      "x": -386,
+      "z": -176,
+      "cat": "dorm",
+      "defaultStatus": "local_done",
+      "desc": "西区 10F 10 公寓",
+      "focusScope": "西区学生 10 公寓"
+    },
+    {
+      "id": "sh-wdorm-11",
+      "name": "西区11公寓",
+      "campus": "shahe",
+      "x": -268,
+      "z": -370,
+      "cat": "dorm",
+      "defaultStatus": "local_done",
+      "desc": "西区 10F 11 公寓",
+      "focusScope": "西区学生 11 公寓"
+    },
+    {
+      "id": "sh-wdorm-b1",
+      "name": "西区B1下沉天井(四园)",
+      "campus": "shahe",
+      "x": -388,
+      "z": -368,
+      "cat": "interior",
+      "defaultStatus": "local_done",
+      "desc": "4 座 B1 下沉天井花园与南北穿楼连廊",
+      "focusScope": "春华园/天问园/荷韵园/秋实园 4 座 -4m B1 下沉天井、直跑台阶与连廊"
+    },
+    {
+      "id": "sh-edorm-1",
+      "name": "东区1公寓",
+      "campus": "shahe",
+      "x": 273,
+      "z": -72,
+      "cat": "dorm",
+      "defaultStatus": "draft",
+      "desc": "东区学生 1 公寓",
+      "focusScope": "东区学生 1 公寓"
+    },
+    {
+      "id": "sh-edorm-2",
+      "name": "东区2公寓",
+      "campus": "shahe",
+      "x": 362,
+      "z": -72,
+      "cat": "dorm",
+      "defaultStatus": "draft",
+      "desc": "东区学生 2 公寓",
+      "focusScope": "东区学生 2 公寓"
+    },
+    {
+      "id": "sh-edorm-3",
+      "name": "东区3公寓",
+      "campus": "shahe",
+      "x": 280,
+      "z": -186,
+      "cat": "dorm",
+      "defaultStatus": "draft",
+      "desc": "东区学生 3 公寓",
+      "focusScope": "东区学生 3 公寓"
+    },
+    {
+      "id": "sh-edorm-4",
+      "name": "东区4公寓",
+      "campus": "shahe",
+      "x": 370,
+      "z": -186,
+      "cat": "dorm",
+      "defaultStatus": "draft",
+      "desc": "东区学生 4 公寓",
+      "focusScope": "东区学生 4 公寓"
+    },
+    {
+      "id": "sh-west-canteen",
+      "name": "西区食堂",
+      "campus": "shahe",
+      "x": -249,
+      "z": -310,
+      "cat": "dining",
+      "defaultStatus": "local_done",
+      "desc": "已按 21 张实拍图精雕：漂浮式 3F 圆角玻璃餐厅 + B2 坡道",
+      "focusScope": "buildShaheWestCanteen 西区食堂漂浮圆角主厅与 B2 坡道"
+    },
+    {
+      "id": "sh-east-canteen",
+      "name": "东区食堂",
+      "campus": "shahe",
+      "x": 442,
+      "z": -175,
+      "cat": "dining",
+      "defaultStatus": "draft",
+      "desc": "沙河东区学生食堂",
+      "focusScope": "东区学生食堂与周边广场"
+    },
+    {
+      "id": "sh-vision-hotel",
+      "name": "沙河唯实酒店",
+      "campus": "shahe",
+      "x": -214,
+      "z": -432,
+      "cat": "admin",
+      "defaultStatus": "draft",
+      "desc": "沙河唯实酒店主楼",
+      "focusScope": "沙河唯实国际文化交流中心主楼"
+    },
+    {
+      "id": "sh-conf-center",
+      "name": "学术会议中心",
+      "campus": "shahe",
+      "x": -182,
+      "z": -386,
+      "cat": "admin",
+      "defaultStatus": "draft",
+      "desc": "沙河唯实学术会议中心",
+      "focusScope": "唯实学术会议中心与南入口"
+    },
+    {
+      "id": "sh-clinic",
+      "name": "沙河门诊部 & 洗涤中心",
+      "campus": "shahe",
+      "x": 441,
+      "z": -88,
+      "cat": "dining",
+      "defaultStatus": "draft",
+      "desc": "东区门诊部与生活洗涤服务中心",
+      "focusScope": "沙河校医院门诊部与洗涤服务中心"
+    },
+    {
+      "id": "sh-gym",
+      "name": "综合体育馆",
+      "campus": "shahe",
+      "x": 258,
+      "z": 248,
+      "cat": "sports",
+      "defaultStatus": "draft",
+      "desc": "银薄荷拱顶综合体育馆",
+      "focusScope": "银薄荷拱顶综合体育馆"
+    },
+    {
+      "id": "sh-yongman",
+      "name": "咏曼剧场",
+      "campus": "shahe",
+      "x": 278,
+      "z": 300,
+      "cat": "admin",
+      "defaultStatus": "draft",
+      "desc": "咏曼剧场",
+      "focusScope": "咏曼剧场与学生活动中心"
+    },
+    {
+      "id": "sh-football",
+      "name": "沙河400m足球场",
+      "campus": "shahe",
+      "x": 396,
+      "z": 227,
+      "cat": "sports",
+      "defaultStatus": "draft",
+      "desc": "-0.25 rad 斜向 400m 田径场与足球场",
+      "focusScope": "斜向 400m 田径场、足球场与看台"
+    },
+    {
+      "id": "sh-courts",
+      "name": "室外篮排网球场",
+      "campus": "shahe",
+      "x": 300,
+      "z": 130,
+      "cat": "sports",
+      "defaultStatus": "draft",
+      "desc": "东区室外球场群",
+      "focusScope": "室外篮球/排球/网球场群"
+    },
+    {
+      "id": "sh-td-corridor",
+      "name": "沙河TD体能走廊",
+      "campus": "shahe",
+      "x": 310,
+      "z": 68,
+      "cat": "sports",
+      "defaultStatus": "draft",
+      "desc": "沙河体能走廊跑酷区",
+      "focusScope": "沙河 TD 体能走廊场地"
+    },
+    {
+      "id": "sh-sky-mirror",
+      "name": "天空之镜广场",
+      "campus": "shahe",
+      "x": 0,
+      "z": -80,
+      "cat": "sports",
+      "defaultStatus": "draft",
+      "desc": "天空之镜水景广场",
+      "focusScope": "天空之镜水镜与几何草坪广场"
+    },
+    {
+      "id": "sh-central-lake",
+      "name": "中心湖(沙河湖)",
+      "campus": "shahe",
+      "x": 16,
+      "z": 48,
+      "cat": "sports",
+      "defaultStatus": "draft",
+      "desc": "沙河中心湖",
+      "focusScope": "中心湖水面、滨水步道与桥梁"
+    },
+    {
+      "id": "sh-south-plaza",
+      "name": "南中轴礼仪广场",
+      "campus": "shahe",
+      "x": 0,
+      "z": 180,
+      "cat": "sports",
+      "defaultStatus": "draft",
+      "desc": "南中轴礼仪轴线广场",
+      "focusScope": "南中轴礼仪广场"
+    },
+    {
+      "id": "sh-west-park",
+      "name": "西侧生态公园",
+      "campus": "shahe",
+      "x": -224,
+      "z": 120,
+      "cat": "sports",
+      "defaultStatus": "draft",
+      "desc": "西侧生态公园",
+      "focusScope": "西侧生态林荫公园"
+    },
+    {
+      "id": "sh-south-gate",
+      "name": "沙河南门(含校车点)",
+      "campus": "shahe",
+      "x": 0,
+      "z": 376,
+      "cat": "interior",
+      "defaultStatus": "draft",
+      "desc": "沙河南门与学院路班车站",
+      "focusScope": "沙河南门大门与南门校车站"
+    },
+    {
+      "id": "sh-west-gate",
+      "name": "沙河西门",
+      "campus": "shahe",
+      "x": -456,
+      "z": 0,
+      "cat": "interior",
+      "defaultStatus": "draft",
+      "desc": "沙河西门",
+      "focusScope": "沙河西门与西门校车站"
+    },
+    {
+      "id": "sh-se-gate",
+      "name": "沙河东南门",
+      "campus": "shahe",
+      "x": 206,
+      "z": 376,
+      "cat": "interior",
+      "defaultStatus": "draft",
+      "desc": "沙河东南门",
+      "focusScope": "沙河东南门"
+    },
+    {
+      "id": "sh-roads-bg",
+      "name": "沙河路网厚底板 & 周边灰模",
+      "campus": "shahe",
+      "x": 180,
+      "z": -280,
+      "cat": "interior",
+      "defaultStatus": "draft",
+      "desc": "全校路网、三层厚底板、材质库与高教园背景灰模",
+      "focusScope": ""
+    },
+    {
+      "id": "hz-flying-roof",
+      "name": "395m「飞檐」悬挑大屋顶",
+      "campus": "hangzhou",
+      "x": 0,
+      "z": 112,
+      "cat": "admin",
+      "defaultStatus": "draft",
+      "desc": "HENN 海茵设计全球最大尺度悬挑飞檐屋顶（395m×168m）",
+      "focusScope": "Hangzhou_FlyingRoof_395m 银灰曲面悬挑大屋顶、翼型翘檐与钢柱阵"
+    },
+    {
+      "id": "hz-c5-exhibition",
+      "name": "C5 科教美育中心",
+      "campus": "hangzhou",
+      "x": 0,
+      "z": -4,
+      "cat": "admin",
+      "defaultStatus": "draft",
+      "desc": "中轴原点核心展览馆（红砖与通透玻璃幕墙）",
+      "focusScope": "C5 科教美育中心展览馆主体与中轴庭院"
+    },
+    {
+      "id": "hz-c1-admin",
+      "name": "C1 会议/行政中心",
+      "campus": "hangzhou",
+      "x": -54,
+      "z": 154,
+      "cat": "admin",
+      "defaultStatus": "draft",
+      "desc": "中心组团南区西翼会议/行政中心",
+      "focusScope": "C1 会议中心与行政中心 L 形红砖主楼"
+    },
+    {
+      "id": "hz-c2-library",
+      "name": "C2 杭州图书馆",
+      "campus": "hangzhou",
+      "x": 54,
+      "z": 154,
+      "cat": "study",
+      "defaultStatus": "draft",
+      "desc": "中心组团南区东翼图书馆",
+      "focusScope": "C2 杭州国际校园现代化图书馆"
+    },
+    {
+      "id": "hz-c3-teaching1",
+      "name": "C3 教学一号楼/师生服务大厅",
+      "campus": "hangzhou",
+      "x": -50,
+      "z": 70,
+      "cat": "study",
+      "defaultStatus": "draft",
+      "desc": "教学一号楼与师生一站式服务大厅",
+      "focusScope": "C3 教学一号楼与师生服务大厅"
+    },
+    {
+      "id": "hz-c4-teaching2",
+      "name": "C4 教学二号楼/邮银",
+      "campus": "hangzhou",
+      "x": 50,
+      "z": 70,
+      "cat": "study",
+      "defaultStatus": "draft",
+      "desc": "教学二号楼与校园邮银服务点",
+      "focusScope": "C4 教学二号楼与邮政/银行"
+    },
+    {
+      "id": "hz-c6-teaching3",
+      "name": "C6 教学三号楼/档案馆",
+      "campus": "hangzhou",
+      "x": -50,
+      "z": -76,
+      "cat": "study",
+      "defaultStatus": "draft",
+      "desc": "中心组团北区教学三号楼/档案馆",
+      "focusScope": "C6 教学三号楼与档案馆"
+    },
+    {
+      "id": "hz-c7-teaching4",
+      "name": "C7 教学四号楼/校史馆",
+      "campus": "hangzhou",
+      "x": 50,
+      "z": -76,
+      "cat": "study",
+      "defaultStatus": "draft",
+      "desc": "中心组团北区教学四号楼/校史馆",
+      "focusScope": "C7 教学四号楼与校史馆"
+    },
+    {
+      "id": "hz-c8-concert",
+      "name": "C8 音乐厅",
+      "campus": "hangzhou",
+      "x": -54,
+      "z": -152,
+      "cat": "admin",
+      "defaultStatus": "draft",
+      "desc": "中心组团北区音乐厅",
+      "focusScope": "C8 音乐厅建筑主体与入口"
+    },
+    {
+      "id": "hz-c9-supercompute",
+      "name": "C9 教学五号楼/超算/医务",
+      "campus": "hangzhou",
+      "x": 54,
+      "z": -152,
+      "cat": "study",
+      "defaultStatus": "draft",
+      "desc": "教学五号楼、超算中心与校医院医务中心",
+      "focusScope": "C9 教学五号楼、超算中心与医务中心"
+    },
+    {
+      "id": "hz-r1-research",
+      "name": "R1 科研一号楼",
+      "campus": "hangzhou",
+      "x": -214,
+      "z": 150,
+      "cat": "study",
+      "defaultStatus": "draft",
+      "desc": "西南部 S 形科研一号楼组团",
+      "focusScope": "R1 科研一号楼 S 形院落群"
+    },
+    {
+      "id": "hz-r2-research",
+      "name": "R2 科研二号楼",
+      "campus": "hangzhou",
+      "x": -214,
+      "z": -126,
+      "cat": "study",
+      "defaultStatus": "draft",
+      "desc": "西北部 S 形科研二号楼组团",
+      "focusScope": "R2 科研二号楼 S 形院落群"
+    },
+    {
+      "id": "hz-r3-research",
+      "name": "R3 科研三号楼",
+      "campus": "hangzhou",
+      "x": 214,
+      "z": -120,
+      "cat": "study",
+      "defaultStatus": "draft",
+      "desc": "东北部 S 形科研三号楼组团",
+      "focusScope": "R3 科研三号楼 S 形院落群"
+    },
+    {
+      "id": "hz-south-dorms",
+      "name": "南区学生宿舍(D1-D7)",
+      "campus": "hangzhou",
+      "x": 214,
+      "z": 130,
+      "cat": "dorm",
+      "defaultStatus": "draft",
+      "desc": "生活组团南区 D1~D7 学生宿舍",
+      "focusScope": "D1-D7 多巴胺活力色学生宿舍群"
+    },
+    {
+      "id": "hz-south-canteen",
+      "name": "南区食堂",
+      "campus": "hangzhou",
+      "x": 168,
+      "z": 212,
+      "cat": "dining",
+      "defaultStatus": "draft",
+      "desc": "生活组团南区学生食堂",
+      "focusScope": "南区综合学生食堂"
+    },
+    {
+      "id": "hz-north-dorms",
+      "name": "北区学生宿舍(D8-D14)",
+      "campus": "hangzhou",
+      "x": 118,
+      "z": -346,
+      "cat": "dorm",
+      "defaultStatus": "draft",
+      "desc": "生活组团北区 D8~D14 学生宿舍",
+      "focusScope": "D8-D14 多巴胺活力色学生宿舍群"
+    },
+    {
+      "id": "hz-north-canteen",
+      "name": "北区食堂",
+      "campus": "hangzhou",
+      "x": 68,
+      "z": -270,
+      "cat": "dining",
+      "defaultStatus": "draft",
+      "desc": "生活组团北区学生食堂",
+      "focusScope": "北区综合学生食堂"
+    },
+    {
+      "id": "hz-faculty-apts",
+      "name": "教职公寓(A1-A4) & A5 中心",
+      "campus": "hangzhou",
+      "x": 260,
+      "z": -346,
+      "cat": "dorm",
+      "defaultStatus": "draft",
+      "desc": "东北水岸教职公寓与教师发展中心",
+      "focusScope": "A1-A4 教职水岸公寓与 A5 圆形教师发展中心"
+    },
+    {
+      "id": "hz-s1-stadium",
+      "name": "S1 400米运动场",
+      "campus": "hangzhou",
+      "x": -252,
+      "z": 360,
+      "cat": "sports",
+      "defaultStatus": "draft",
+      "desc": "体育组团南区 400m 标准运动场",
+      "focusScope": "S1 标准 400m 田径场、足球场与西看台"
+    },
+    {
+      "id": "hz-s2-s4-arenas",
+      "name": "S2 篮球馆 / S3 训练馆 / S4 游泳馆",
+      "campus": "hangzhou",
+      "x": -158,
+      "z": 356,
+      "cat": "sports",
+      "defaultStatus": "draft",
+      "desc": "体育组团南区室内三联体育场馆",
+      "focusScope": "S2 篮球馆、S3 训练馆与 S4 游泳馆三连馆"
+    },
+    {
+      "id": "hz-north-sports",
+      "name": "体育北区(S5-S8 球场群)",
+      "campus": "hangzhou",
+      "x": -46,
+      "z": -336,
+      "cat": "sports",
+      "defaultStatus": "draft",
+      "desc": "体育组团北区室外球场群",
+      "focusScope": "S5 足球场、S6 排球场、S7 网球场与 S8 篮球场"
+    },
+    {
+      "id": "hz-south-labs",
+      "name": "实验南区(L1-L4)",
+      "campus": "hangzhou",
+      "x": 214,
+      "z": 356,
+      "cat": "study",
+      "defaultStatus": "draft",
+      "desc": "东南实验南区 L1~L4 实验楼群",
+      "focusScope": "实验一至四号楼组团"
+    },
+    {
+      "id": "hz-north-labs",
+      "name": "实验北区(L5-L6)",
+      "campus": "hangzhou",
+      "x": -194,
+      "z": -344,
+      "cat": "study",
+      "defaultStatus": "draft",
+      "desc": "西北实验北区 L5~L6 实验楼群",
+      "focusScope": "实验五至六号楼组团"
+    },
+    {
+      "id": "hz-south-square",
+      "name": "南广场(默认传送点)",
+      "campus": "hangzhou",
+      "x": 0,
+      "z": 356,
+      "cat": "sports",
+      "defaultStatus": "draft",
+      "desc": "杭州国际校园礼仪主广场与默认落地场景",
+      "focusScope": "南广场迎宾镜面水池、航空之翼纪念碑、草坪树阵与南门主轴"
+    },
+    {
+      "id": "hz-shidi-garden",
+      "name": "湿地园(西水湾)",
+      "campus": "hangzhou",
+      "x": -206,
+      "z": 10,
+      "cat": "sports",
+      "defaultStatus": "draft",
+      "desc": "西侧滨水生态湿地园",
+      "focusScope": "西侧江南湿地园水湾与跨水木栈道桥"
+    },
+    {
+      "id": "hz-yinxiang-lianyi",
+      "name": "印象园 & 涟漪园",
+      "campus": "hangzhou",
+      "x": 212,
+      "z": 8,
+      "cat": "sports",
+      "defaultStatus": "draft",
+      "desc": "东侧印象园与中轴涟漪园",
+      "focusScope": "东侧印象园水湾栈道与中轴涟漪园水镜庭院"
+    },
+    {
+      "id": "hz-canal-gates",
+      "name": "环校运河 / 9 座校门桥 / 良渚灰模",
+      "campus": "hangzhou",
+      "x": 0,
+      "z": 468,
+      "cat": "interior",
+      "defaultStatus": "draft",
+      "desc": "全校水系、跨河校门桥与城西良渚周边灰模",
+      "focusScope": "环校运河护岸、南/北/西/东 9 座跨河校门桥与四至市政灰模背景"
+    },
+    {
+      "id": "bmh-main-gate",
+      "name": "正门水景广场",
+      "campus": "baimahu",
+      "x": 33.9,
+      "z": -61.2,
+      "cat": "admin",
+      "defaultStatus": "wip",
+      "desc": "北航杭州创新研究院正门水景碑墙广场（默认落点）",
+      "focusScope": "东北正门水景碑墙广场、镜面水池、双白石拱门与国旗台"
+    },
+    {
+      "id": "bmh-ring-court",
+      "name": "圆形连廊中心庭院",
+      "campus": "baimahu",
+      "x": 0,
+      "z": 0,
+      "cat": "sports",
+      "defaultStatus": "wip",
+      "desc": "西半岛红砖合院核心 28 孔圆形白石拱廊与中心水镜",
+      "focusScope": "28 孔白石圆形拱廊、中央草坪与方形水镜庭院"
+    },
+    {
+      "id": "bmh-west-portico",
+      "name": "西门白石门廊",
+      "campus": "baimahu",
+      "x": -64.2,
+      "z": -36.8,
+      "cat": "admin",
+      "defaultStatus": "wip",
+      "desc": "西侧三开间挑高白石门廊与迎宾广场",
+      "focusScope": "西侧三开间挑高白石门楼与红砖格纹前广场"
+    },
+    {
+      "id": "bmh-tower-1",
+      "name": "科研1号楼(AI/软件)",
+      "campus": "baimahu",
+      "x": -37.3,
+      "z": -48.1,
+      "cat": "study",
+      "defaultStatus": "wip",
+      "desc": "西半岛西北翼红砖科研1号楼",
+      "focusScope": "西北清水红砖科研1号楼（人工智能与软件实验室）"
+    },
+    {
+      "id": "bmh-tower-2",
+      "name": "科研2号楼(信息材料)",
+      "campus": "baimahu",
+      "x": -59.6,
+      "z": -7.9,
+      "cat": "study",
+      "defaultStatus": "wip",
+      "desc": "西半岛西翼红砖科研2号楼",
+      "focusScope": "西侧清水红砖科研2号楼（信息材料与微电子）"
+    },
+    {
+      "id": "bmh-tower-3",
+      "name": "科研3号主楼",
+      "campus": "baimahu",
+      "x": -31,
+      "z": 56,
+      "cat": "study",
+      "defaultStatus": "wip",
+      "desc": "西半岛南中轴核心科研3号主楼",
+      "focusScope": "中轴核心科研3号主楼、拱形玻璃大厅与行政中心"
+    },
+    {
+      "id": "bmh-tower-4",
+      "name": "科研4号楼(量子/电子)",
+      "campus": "baimahu",
+      "x": 60.6,
+      "z": 6.2,
+      "cat": "study",
+      "defaultStatus": "wip",
+      "desc": "西半岛东北翼红砖科研4号楼",
+      "focusScope": "东北清水红砖科研4号楼（量子科学与电子信息）"
+    },
+    {
+      "id": "bmh-tower-5",
+      "name": "科研5号楼(网安/空天)",
+      "campus": "baimahu",
+      "x": 38.3,
+      "z": 46.4,
+      "cat": "study",
+      "defaultStatus": "wip",
+      "desc": "西半岛东南翼红砖科研5号楼",
+      "focusScope": "东南清水红砖科研5号楼（网络空间安全与空天技术）"
+    },
+    {
+      "id": "bmh-auditorium",
+      "name": "国际学术报告厅",
+      "campus": "baimahu",
+      "x": -18.9,
+      "z": -81.4,
+      "cat": "admin",
+      "defaultStatus": "wip",
+      "desc": "北翼清水红砖多功能国际学术报告厅",
+      "focusScope": "北翼清水红砖多功能国际学术报告厅"
+    },
+    {
+      "id": "bmh-gym-canteen",
+      "name": "文体馆与食堂",
+      "campus": "baimahu",
+      "x": 132,
+      "z": 36,
+      "cat": "dining",
+      "defaultStatus": "wip",
+      "desc": "东半岛室内文体馆、食堂与临水露天餐台",
+      "focusScope": "东半岛白色坡顶室内文体体育馆与红砖二层临水食堂"
+    },
+    {
+      "id": "bmh-dorms-1to3",
+      "name": "红砖学生公寓(1-3号)",
+      "campus": "baimahu",
+      "x": 144,
+      "z": 124,
+      "cat": "dorm",
+      "defaultStatus": "wip",
+      "desc": "东半岛临水 11 层红砖研究生公寓与学生之家",
+      "focusScope": "东半岛临水11层红砖学生公寓1-3号、4号水岸公寓与底层白拱学生之家"
+    },
+    {
+      "id": "bmh-south-court",
+      "name": "室外篮球场",
+      "campus": "baimahu",
+      "x": 162,
+      "z": 224,
+      "cat": "sports",
+      "defaultStatus": "wip",
+      "desc": "临河蓝绿双色标准室外篮球场与环岛绿道",
+      "focusScope": "东半岛南端临河蓝绿双色标准室外篮球场与滨水慢行步道"
+    }
+  ],
+  "systemGroups": [
+    {
+      "id": "art_render",
+      "title": "3D 画风、材质与渲染管线",
+      "icon": "🖌️"
+    },
+    {
+      "id": "ui_design",
+      "title": "界面与 UI 设计",
+      "icon": "🎨"
+    },
+    {
+      "id": "community",
+      "title": "虚拟社区",
+      "icon": "🏘️"
+    },
+    {
+      "id": "shooter",
+      "title": "无畏北航 FPS",
+      "icon": "🎯"
+    },
+    {
+      "id": "minigames",
+      "title": "校园小游戏",
+      "icon": "🥊"
+    },
+    {
+      "id": "interaction",
+      "title": "角色、载具与校园互动",
+      "icon": "🚲"
+    },
+    {
+      "id": "platform",
+      "title": "跨校区与共创体验",
+      "icon": "✨"
+    }
+  ],
+  "systems": [
+    {
+      "id": "sys-art-geometry",
+      "group": "art_render",
+      "icon": "📐",
+      "name": "建筑精细度、窗户风格与立面构件标准",
+      "defaultStatus": "live",
+      "scopeHint": "frontend",
+      "desc": "全校建筑窗户分格/窗框凹陷/百叶/女儿墙/入口雨棚精细度与 3D 模型立体底板规范",
+      "needs": "决定“楼本身够不够精致”的上游几何层，改动后下游材质与末端画风自动呈现",
+      "previewCampus": "xueyuanlu",
+      "previewTp": "oldMain",
+      "params": [],
+      "links": [
+        {
+          "to": "sys-art-materials",
+          "reason": "新增构件面/窗框需匹配对应哑光玻璃与墙体共享材质"
+        },
+        {
+          "to": "sys-art-post-style",
+          "reason": "更密立面线条需配合末端描边深度阈值防止远景糊边"
+        }
+      ]
+    },
+    {
+      "id": "sys-art-materials",
+      "group": "art_render",
+      "icon": "🧱",
+      "name": "全校共享材质、墙面配色与哑光玻璃质感",
+      "defaultStatus": "live",
+      "scopeHint": "frontend",
+      "desc": "红砖/米白墙/浅灰石材/混凝土/哑光蓝灰玻璃/屋顶共享材质库与像素手绘质感",
+      "needs": "影响全校建筑表面冷暖、饱和度与统一协调感的核心材质层",
+      "previewCampus": "xueyuanlu",
+      "previewTp": "library",
+      "params": [],
+      "links": [
+        {
+          "to": "sys-art-geometry",
+          "reason": "立面分色块面与窗户框体材质对应"
+        },
+        {
+          "to": "sys-art-sky-light",
+          "reason": "太阳色温与环境光变化会联动墙面最终观感"
+        },
+        {
+          "to": "sys-art-post-style",
+          "reason": "表面明度区间与末端卡通阶梯色阶联动"
+        }
+      ]
+    },
+    {
+      "id": "sys-art-foliage",
+      "group": "art_render",
+      "icon": "🌳",
+      "name": "校园树木、松柏、草地与植被画风",
+      "defaultStatus": "live",
+      "scopeHint": "frontend",
+      "desc": "阔叶树垂挂锯齿帘幕、松柏层叠伞檐暗影、灌木与草坪白黄像素小花（严禁改动绿园专属文件）",
+      "needs": "影响校园自然生机与树影层次，改动需保持零旋转闪烁",
+      "previewCampus": "xueyuanlu",
+      "previewTp": "oldMain",
+      "params": [],
+      "links": [
+        {
+          "to": "sys-art-sky-light",
+          "reason": "树冠受光高光与青蓝暗腹受太阳方向与环境光联动"
+        },
+        {
+          "to": "sys-art-post-style",
+          "reason": "树冠外轮廓依赖末端天空深度描边保护"
+        }
+      ]
+    },
+    {
+      "id": "sys-art-roads-props",
+      "group": "art_render",
+      "icon": "🛣️",
+      "name": "道路广场铺装、路灯、指示牌与校园小品",
+      "defaultStatus": "live",
+      "scopeHint": "frontend",
+      "desc": "校园道路柏油/石板广场/斑马线、铸铁路灯、指路牌、长椅雕塑与花坛路缘",
+      "needs": "决定地面整洁度、夜景路灯氛围与近景生活气息",
+      "previewCampus": "xueyuanlu",
+      "previewTp": "newMain",
+      "params": [],
+      "links": [
+        {
+          "to": "sys-art-sky-light",
+          "reason": "黄昏/夜晚路灯暖光与广场反射联动"
+        },
+        {
+          "to": "sys-art-materials",
+          "reason": "路面灰阶与建筑底座色温搭配"
+        }
+      ]
+    },
+    {
+      "id": "sys-art-sky-light",
+      "group": "art_render",
+      "icon": "⛅",
+      "name": "吉卜力天空积云、昼夜三时段光照与阴影",
+      "defaultStatus": "live",
+      "scopeHint": "frontend",
+      "desc": "白天/黄昏/夜晚水彩积云天空、主光色温、阴影软硬与远景空气雾融合",
+      "needs": "控制全校整体氛围（明快晴空 / 暖金夕阳 / 静谧夜景）的照明层",
+      "previewCampus": "xueyuanlu",
+      "previewTp": "playground",
+      "params": [],
+      "links": [
+        {
+          "to": "sys-art-post-style",
+          "reason": "光照对比度直接决定末端卡通色阶与辉光效果"
+        },
+        {
+          "to": "sys-art-materials",
+          "reason": "不同时段环境光会联动墙面与玻璃明暗"
+        },
+        {
+          "to": "sys-ui-settings-i18n",
+          "reason": "设置面板中的光线时段选项与文案同步"
+        }
+      ]
+    },
+    {
+      "id": "sys-art-post-style",
+      "group": "art_render",
+      "icon": "✨",
+      "name": "末端像素画风、描边色阶与 HD-2D 后期管线",
+      "defaultStatus": "live",
+      "scopeHint": "frontend",
+      "desc": "最末端的像素颗粒度、全校建筑/树冠描边粗细、明暗阶梯色阶、柔和辉光与 HD-2D 移轴景深",
+      "needs": "整套画面最末端的统一滤镜与风格化开关（需严格保护安卓/微信 WebGL 兼容性与防扒加密）",
+      "previewCampus": "xueyuanlu",
+      "previewTp": "museum",
+      "params": [],
+      "links": [
+        {
+          "to": "sys-art-sky-light",
+          "reason": "描边天际线判定与天空渲染零深度写入强绑定"
+        },
+        {
+          "to": "sys-art-materials",
+          "reason": "色阶断点与全校建筑基础明度区间强联动"
+        },
+        {
+          "to": "sys-ui-settings-i18n",
+          "reason": "画质/极致 HD-2D 开关与设置面板说明联动"
+        }
+      ]
+    },
+    {
+      "id": "sys-ui-theme",
+      "group": "ui_design",
+      "icon": "🎨",
+      "name": "全站视觉风格、配色与字号规范",
+      "defaultStatus": "live",
+      "scopeHint": "frontend",
+      "desc": "FF 扁平深青暖金主色调、水晶青高亮、边框圆角、半透明基底与全局字体层级",
+      "needs": "可提整站视觉质感、色彩对比度、夜间/昼间配色和谐度建议",
+      "previewCampus": "xueyuanlu",
+      "previewTp": "oldMain",
+      "params": [],
+      "links": [
+        {
+          "to": "sys-ui-hud-top",
+          "reason": "顶栏按钮配色与高亮指示条随全站主题同步"
+        },
+        {
+          "to": "sys-ui-blades",
+          "reason": "右侧抽页栈底色/金边同步"
+        },
+        {
+          "to": "sys-vc-ui",
+          "reason": "虚拟社区界面视觉风格同步"
+        }
+      ]
+    },
+    {
+      "id": "sys-ui-splash-auth",
+      "group": "ui_design",
+      "icon": "🚪",
+      "name": "开屏加载页、登录注册与邮箱验证弹窗",
+      "defaultStatus": "live",
+      "scopeHint": "frontend",
+      "desc": "首屏加载卡、账号/ID 分离注册流、登录弹窗、老账号重置引导与验证码 UI",
+      "needs": "欢迎提新同学首次进站引导、登录/注册提示清晰度与视觉体验建议",
+      "previewCampus": "xueyuanlu",
+      "previewTp": "oldMain",
+      "params": [],
+      "links": [
+        {
+          "to": "sys-ui-settings-i18n",
+          "reason": "登录/注册/重置提示三语文案同步"
+        },
+        {
+          "to": "sys-ui-profile-card",
+          "reason": "登录态与学生卡信息展示联动"
+        }
+      ]
+    },
+    {
+      "id": "sys-ui-hud-top",
+      "group": "ui_design",
+      "icon": "🧭",
+      "name": "主界面顶栏 HUD 与状态提示横幅",
+      "defaultStatus": "live",
+      "scopeHint": "frontend",
+      "desc": "右上单排功能坞（在线/个人/游戏/社区/设置/语言）、红点角标与顶部 #banner 提示条",
+      "needs": "可提顶栏按钮图标辨识度、间距、提示条位置与防遮挡建议",
+      "previewCampus": "xueyuanlu",
+      "previewTp": "museum",
+      "params": [],
+      "links": [
+        {
+          "to": "sys-ui-mobile-touch",
+          "reason": "手机竖横屏单排窄屏宽度与安全区避让同步"
+        },
+        {
+          "to": "sys-ui-settings-i18n",
+          "reason": "按钮名称三语翻译与长词防截断同步"
+        },
+        {
+          "to": "sys-ui-blades",
+          "reason": "顶栏入口与右侧抽页开合红点联动"
+        }
+      ]
+    },
+    {
+      "id": "sys-ui-minimap",
+      "group": "ui_design",
+      "icon": "🗺️",
+      "name": "左上角小地图、指北标与快捷定位",
+      "defaultStatus": "live",
+      "scopeHint": "frontend",
+      "desc": "左上雷达小地图、角色朝向箭头、校区指示与点击展开大地图交互",
+      "needs": "可提小地图缩放清晰度、地标点密度与不挡主画面比例建议",
+      "previewCampus": "xueyuanlu",
+      "previewTp": "library",
+      "params": [],
+      "links": [
+        {
+          "to": "sys-ui-map-events",
+          "reason": "小地图点位与全屏大地图坐标/分类同步"
+        },
+        {
+          "to": "sys-ui-mobile-touch",
+          "reason": "手机竖屏左上角安全区与顶栏间距联动"
+        }
+      ]
+    },
+    {
+      "id": "sys-ui-bottom-bar",
+      "group": "ui_design",
+      "icon": "📷",
+      "name": "底部功能条（聊天/动作/照相）与纯净拍照模式",
+      "defaultStatus": "live",
+      "scopeHint": "frontend",
+      "desc": "底部组合栏像素图标（聊天/动作/照相/收起）、纯净照相隐 UI 模式与 PC 底部按键提示条",
+      "needs": "可提像素图标清晰度、拍照取景体验与操作说明条简繁度建议",
+      "previewCampus": "xueyuanlu",
+      "previewTp": "museum",
+      "params": [],
+      "links": [
+        {
+          "to": "sys-ui-chat-bubble",
+          "reason": "底部聊天按钮未读红点与快捷展开联动"
+        },
+        {
+          "to": "sys-char-emote",
+          "reason": "动作抽屉按钮与 8 套动作清单同步"
+        },
+        {
+          "to": "sys-ui-settings-i18n",
+          "reason": "底部操作指南文案与三语同步"
+        }
+      ]
+    },
+    {
+      "id": "sys-ui-mobile-touch",
+      "group": "ui_design",
+      "icon": "📱",
+      "name": "手机竖屏 / 横屏适配、摇杆与触控键布局",
+      "defaultStatus": "live",
+      "scopeHint": "frontend",
+      "desc": "左下虚拟摇杆、右下主/副交互键、自由拖动布局保存、刘海/底条安全区与 16px 输入防放大",
+      "needs": "缺各机型真机竖屏/横屏触控手感、按键大小与误触反馈",
+      "previewCampus": "xueyuanlu",
+      "previewTp": "playground",
+      "params": [],
+      "links": [
+        {
+          "to": "sys-ui-hud-top",
+          "reason": "窄屏顶栏单排与安全区联动"
+        },
+        {
+          "to": "sys-ui-blades",
+          "reason": "手机竖屏单页四等分分页栏适配联动"
+        },
+        {
+          "to": "sys-sh-net-ui",
+          "reason": "FPS 手机横屏触控按键联动"
+        }
+      ]
+    },
+    {
+      "id": "sys-ui-blades",
+      "group": "ui_design",
+      "icon": "📑",
+      "name": "右侧竖条抽页栈（个人 / 好友 / 聊天 / 设置联动）",
+      "defaultStatus": "live",
+      "scopeHint": "frontend",
+      "desc": "桌面最多 3 抽页并排、平板/横屏 2 抽页、手机单页切换栈、ESC 逐层关闭与防遮挡 3D 视野",
+      "needs": "可提抽页宽度、并排排布逻辑、滚动流畅度与切换动画建议",
+      "previewCampus": "xueyuanlu",
+      "previewTp": "oldMain",
+      "params": [],
+      "links": [
+        {
+          "to": "sys-ui-profile-card",
+          "reason": "个人档案与他人主页抽页容器联动"
+        },
+        {
+          "to": "sys-ui-chat-bubble",
+          "reason": "聊天与好友抽页并排交互联动"
+        },
+        {
+          "to": "sys-ui-settings-i18n",
+          "reason": "设置抽页项排版同步"
+        }
+      ]
+    },
+    {
+      "id": "sys-ui-profile-card",
+      "group": "ui_design",
+      "icon": "🪪",
+      "name": "北航电子学生卡、3D 角色展台与他人主页",
+      "defaultStatus": "live",
+      "scopeHint": "frontend",
+      "desc": "电子学生卡视觉版式、3D 角色聚光展台、证件照底色、社团徽章与校友认证展示",
+      "needs": "欢迎提学生卡美观度、他人主页互动按钮与资料展示层次建议",
+      "previewCampus": "xueyuanlu",
+      "previewTp": "oldMain",
+      "params": [],
+      "links": [
+        {
+          "to": "sys-char-skin",
+          "reason": "展台换装衣橱与角色造型联动"
+        },
+        {
+          "to": "sys-ui-chat-bubble",
+          "reason": "他人主页私聊/加好友/去找TA按钮联动"
+        },
+        {
+          "to": "sys-vc-social",
+          "reason": "学生卡展示已加入社团徽章并直跳社区"
+        }
+      ]
+    },
+    {
+      "id": "sys-ui-chat-bubble",
+      "group": "ui_design",
+      "icon": "💬",
+      "name": "多频道聊天窗、私聊快切、时间复制与头顶气泡",
+      "defaultStatus": "live",
+      "scopeHint": "fullstack",
+      "desc": "世界/地图/附近/私聊四频道、最近 3 位私聊快切、[HH:MM] 点击复制、好友浮窗与头顶 3D 气泡",
+      "needs": "可提各频道冷却时长、私聊体验、气泡样式与好友在线列表交互建议",
+      "previewCampus": "xueyuanlu",
+      "previewTp": "library",
+      "params": [
+        {
+          "key": "cd_world",
+          "label": "世界频道冷却",
+          "current": 10,
+          "unit": "秒",
+          "min": 5,
+          "max": 120,
+          "step": 5
+        },
+        {
+          "key": "cd_map",
+          "label": "地图频道冷却",
+          "current": 5,
+          "unit": "秒",
+          "min": 3,
+          "max": 60,
+          "step": 1
+        },
+        {
+          "key": "nearby_radius",
+          "label": "附近可见范围",
+          "current": 60,
+          "unit": "m",
+          "min": 20,
+          "max": 120,
+          "step": 10
+        }
+      ],
+      "links": [
+        {
+          "to": "sys-ui-bottom-bar",
+          "reason": "底部聊天图标未读提示同步"
+        },
+        {
+          "to": "sys-ui-settings-i18n",
+          "reason": "频道名称、冷却与离线提示三语同步"
+        },
+        {
+          "to": "sys-ui-profile-card",
+          "reason": "好友找 TA 与主页私聊入口联动"
+        }
+      ]
+    },
+    {
+      "id": "sys-ui-map-events",
+      "group": "ui_design",
+      "icon": "📌",
+      "name": "三校区全屏大地图与校园活动日历 UI",
+      "defaultStatus": "live",
+      "scopeHint": "frontend",
+      "desc": "全屏大地图分类导航、建筑一键传送、活动投稿与详情抽屉、肖肖学姐入口排布",
+      "needs": "缺大地图视觉层次、地标简称纠错、活动海报展示与检索顺手度建议",
+      "previewCampus": "xueyuanlu",
+      "previewTp": "library",
+      "params": [],
+      "links": [
+        {
+          "to": "sys-ui-minimap",
+          "reason": "大地图与小地图地标/分类同步"
+        },
+        {
+          "to": "sys-campus-switch",
+          "reason": "三校区地图底图与落点同步"
+        },
+        {
+          "to": "sys-xiaoxiao",
+          "reason": "大地图顶栏肖肖入口与问答活动信息同步"
+        }
+      ]
+    },
+    {
+      "id": "sys-ui-settings-i18n",
+      "group": "ui_design",
+      "icon": "🌐",
+      "name": "系统设置、画质视角与中/英/法三语说明词库",
+      "defaultStatus": "live",
+      "scopeHint": "frontend",
+      "desc": "2.5D/3D 视角与平行透视设置、画质省电档位、按键/玩法说明文案与 CN/EN/FR 全站词库",
+      "needs": "玩法更新后需同步检查三语词条与操作说明；欢迎捉虫不自然翻译",
+      "previewCampus": "xueyuanlu",
+      "previewTp": "oldMain",
+      "params": [],
+      "links": [
+        {
+          "to": "sys-ui-bottom-bar",
+          "reason": "PC 底部操作指南文案同步"
+        },
+        {
+          "to": "sys-ui-hud-top",
+          "reason": "顶栏语言切换与按钮名翻译同步"
+        },
+        {
+          "to": "sys-xiaoxiao",
+          "reason": "玩法与功能说明同步更新给肖肖 AI 指南"
+        }
+      ]
+    },
+    {
+      "id": "sys-vc-ui",
+      "group": "community",
+      "icon": "🎨",
+      "name": "虚拟社区界面 UI、侧栏与 3D 快捷交互条",
+      "defaultStatus": "live",
+      "scopeHint": "frontend",
+      "desc": "社区左侧图标轨、社团侧栏导航、3D 舞台一键快捷浮条、两行编辑条与手机端触控排版",
+      "needs": "社区大力迭代期重点：优化界面信息密度、让新手零教程一眼看懂怎么逛/怎么装修",
+      "previewCampus": "xueyuanlu",
+      "previewTp": "library",
+      "params": [],
+      "links": [
+        {
+          "to": "sys-ui-theme",
+          "reason": "复用全站 FF 扁平深青暖金配色变量"
+        },
+        {
+          "to": "sys-vc-editor",
+          "reason": "装修编辑栏按钮与网格选面状态联动"
+        },
+        {
+          "to": "sys-vc-garden",
+          "reason": "点击 3D 花床弹出的快捷种花/浇水/偷花浮条联动"
+        },
+        {
+          "to": "sys-vc-pet",
+          "reason": "点击 3D 宠物弹出的喂粮/喂水/摸摸浮条联动"
+        },
+        {
+          "to": "sys-ui-settings-i18n",
+          "reason": "社区按钮与引导提示三语文案同步"
+        }
+      ]
+    },
+    {
+      "id": "sys-vc-hall",
+      "group": "community",
+      "icon": "🏛️",
+      "name": "社团公共大厅、纯室外街景与建筑壳体",
+      "defaultStatus": "live",
+      "scopeHint": "fullstack",
+      "desc": "S/M/L/XL 地块格子上限、室内双墙真开窗、纯室外学院路林荫街区模式与地板/墙面材质",
+      "needs": "可提新社团空间预设模板（如航模机库、音乐 Livehouse、户外草坪集市）",
+      "previewCampus": "xueyuanlu",
+      "previewTp": "library",
+      "params": [
+        {
+          "key": "max_props",
+          "label": "大厅家具上限",
+          "current": 60,
+          "unit": "件",
+          "min": 20,
+          "max": 120,
+          "step": 5
+        }
+      ],
+      "links": [
+        {
+          "to": "sys-vc-architect",
+          "reason": "AI 一句话建社可选模板与壳体字段同步"
+        },
+        {
+          "to": "sys-vc-editor",
+          "reason": "有房/纯室外模式切换时的三面网格显隐联动"
+        },
+        {
+          "to": "sys-vc-ui",
+          "reason": "新建社团页模板卡片与格子数提示同步"
+        }
+      ]
+    },
+    {
+      "id": "sys-vc-furniture",
+      "group": "community",
+      "icon": "🪑",
+      "name": "3D 家具素材库、鲜花摆件与自定义积木",
+      "defaultStatus": "live",
+      "scopeHint": "fullstack",
+      "desc": "桌椅沙发、舞台音响、墙饰展架、青瓷花瓶/红陶花盆双形态摆件与可交互家具（可坐/登台）",
+      "needs": "缺新社团主题家具参考图（航模展台、钢琴乐器、咖啡吧、黑板报、灯箱）",
+      "previewCampus": "xueyuanlu",
+      "previewTp": "library",
+      "params": [],
+      "links": [
+        {
+          "to": "sys-vc-architect",
+          "reason": "新增家具 ID/尺寸同步写入 AI 建筑师白名单与提示词"
+        },
+        {
+          "to": "sys-vc-editor",
+          "reason": "装修编辑器家具选择器与 1.70m 人体工学校验联动"
+        },
+        {
+          "to": "sys-vc-garden",
+          "reason": "庭院花卉品种同步至花瓶/花盆换花清单"
+        },
+        {
+          "to": "sys-char-emote",
+          "reason": "长椅/沙发/舞台类家具触发小人坐下/弹唱联动"
+        }
+      ]
+    },
+    {
+      "id": "sys-vc-architect",
+      "group": "community",
+      "icon": "🧱",
+      "name": "AI 社团建筑师 & AI 自然语言生成家具",
+      "defaultStatus": "live",
+      "scopeHint": "fullstack",
+      "desc": "DeepSeek 自然语言一句话建社、AI 自定义积木家具生成、局部圈选改造与 1.70m 防巨物化护栏",
+      "needs": "社区核心升级点：提升 AI 生成家具美观度、空间布局合理性与快捷灵感词",
+      "previewCampus": "xueyuanlu",
+      "previewTp": "library",
+      "params": [],
+      "links": [
+        {
+          "to": "sys-vc-furniture",
+          "reason": "AI 生成积木的 3D 渲染结构与家具目录双向联动"
+        },
+        {
+          "to": "sys-vc-hall",
+          "reason": "壳体风格、纯室外街景与窗洞约束同步"
+        },
+        {
+          "to": "sys-vc-editor",
+          "reason": "局部圈选区域坐标协议与防越界保护联动"
+        },
+        {
+          "to": "sys-vc-ui",
+          "reason": "AI 建筑师快捷灵感词与提示说明联动"
+        }
+      ]
+    },
+    {
+      "id": "sys-vc-editor",
+      "group": "community",
+      "icon": "📐",
+      "name": "1m 蓝图网格装修编辑器（地板+双墙局部圈选）",
+      "defaultStatus": "live",
+      "scopeHint": "frontend",
+      "desc": "地板/后墙/左墙 1m×1m 网格点选、矩形局部框选、1.70m 人物比例标尺、家具移动旋转删除",
+      "needs": "缺手机触屏选格、拖拽摆放手感与撤销/复制快捷操作建议",
+      "previewCampus": "xueyuanlu",
+      "previewTp": "library",
+      "params": [],
+      "links": [
+        {
+          "to": "sys-vc-ui",
+          "reason": "编辑工具栏按键显隐与选中反馈联动"
+        },
+        {
+          "to": "sys-vc-architect",
+          "reason": "圈选区域传给 AI 局部改造的选区坐标联动"
+        },
+        {
+          "to": "sys-vc-furniture",
+          "reason": "新家具碰撞占地与墙面吸附规则联动"
+        }
+      ]
+    },
+    {
+      "id": "sys-vc-rooms",
+      "group": "community",
+      "icon": "🚪",
+      "name": "社员独立小屋、宿舍模板与好友串门",
+      "defaultStatus": "live",
+      "scopeHint": "fullstack",
+      "desc": "个人宿舍/工作室小屋独立空间、好友串门拜访、小屋权限与隐私设置",
+      "needs": "欢迎补充宿舍特色模板与好友串门互动玩法（如留便签、送花）",
+      "previewCampus": "xueyuanlu",
+      "previewTp": "dorm15",
+      "params": [
+        {
+          "key": "room_size",
+          "label": "默认小屋格数",
+          "current": 64,
+          "unit": "格",
+          "min": 36,
+          "max": 144,
+          "step": 8
+        }
+      ],
+      "links": [
+        {
+          "to": "sys-vc-furniture",
+          "reason": "小屋可用家具与个人花篮直摆同步"
+        },
+        {
+          "to": "sys-vc-editor",
+          "reason": "小屋复用 3D 网格装修体验联动"
+        },
+        {
+          "to": "sys-ui-profile-card",
+          "reason": "个人主页与好友列表一键串门直达联动"
+        }
+      ]
+    },
+    {
+      "id": "sys-vc-garden",
+      "group": "community",
+      "icon": "🌻",
+      "name": "室外庭院 6 格花圃、种花浇水与跨社团偷花",
+      "defaultStatus": "live",
+      "scopeHint": "fullstack",
+      "desc": "大厅南延室外阳光庭院、6 种北航花卉生长、浇水加速、跨社团串门偷花、护花犬抓包与回偷日志",
+      "needs": "可提新花卉品种、偷花防盗平衡性、花篮收集成就与可视化特效建议",
+      "previewCampus": "xueyuanlu",
+      "previewTp": "greenGarden",
+      "params": [
+        {
+          "key": "flower_grow_min",
+          "label": "鲜花成熟时长",
+          "current": 30,
+          "unit": "分钟",
+          "min": 5,
+          "max": 180,
+          "step": 5
+        },
+        {
+          "key": "water_boost",
+          "label": "浇水加速比例",
+          "current": 25,
+          "unit": "%",
+          "min": 10,
+          "max": 50,
+          "step": 5
+        }
+      ],
+      "links": [
+        {
+          "to": "sys-vc-furniture",
+          "reason": "新增花种自动同步至大厅花瓶/花盆摆件"
+        },
+        {
+          "to": "sys-vc-pet",
+          "reason": "社团狗狗护花巡逻与偷花抓包文案联动"
+        },
+        {
+          "to": "sys-vc-ui",
+          "reason": "3D 花床点击快捷条与邻社偷花榜 UI 联动"
+        },
+        {
+          "to": "sys-xiaoxiao",
+          "reason": "社区种花偷花玩法介绍说明同步"
+        }
+      ]
+    },
+    {
+      "id": "sys-vc-pet",
+      "group": "community",
+      "icon": "🐱",
+      "name": "社团 3D 像素宠物与互动养成",
+      "defaultStatus": "live",
+      "scopeHint": "fullstack",
+      "desc": "可动像素猫/狗领养与毛色、自主巡逻大厅与庭院、喂粮/喂水/抚摸/陪玩、健康心情与爱心榜",
+      "needs": "缺北航校园名猫/新宠物品种参考图、更多萌系动作与访客互动点子",
+      "previewCampus": "xueyuanlu",
+      "previewTp": "greenGarden",
+      "params": [
+        {
+          "key": "pet_decay_hr",
+          "label": "宠物饱食衰减周期",
+          "current": 12,
+          "unit": "小时",
+          "min": 4,
+          "max": 48,
+          "step": 2
+        }
+      ],
+      "links": [
+        {
+          "to": "sys-vc-garden",
+          "reason": "护花犬抓包偷花触发与庭院巡逻路径联动"
+        },
+        {
+          "to": "sys-vc-ui",
+          "reason": "点击宠物快捷交互条与 4 维状态条 UI 联动"
+        },
+        {
+          "to": "sys-vc-architect",
+          "reason": "AI 一句话建社可同步附带领养宠物联动"
+        }
+      ]
+    },
+    {
+      "id": "sys-vc-social",
+      "group": "community",
+      "icon": "📢",
+      "name": "社团广场拉新、频道聊天、书架与 AI 管家",
+      "defaultStatus": "live",
+      "scopeHint": "fullstack",
+      "desc": "社团广场发现与搜索码、社团多频道聊天、知识书架文档、留言簿与大厅 AI 管家值守",
+      "needs": "可提社团推荐发现体验、书架协作体验与 AI 管家拉新互动建议",
+      "previewCampus": "xueyuanlu",
+      "previewTp": "library",
+      "params": [],
+      "links": [
+        {
+          "to": "sys-vc-ui",
+          "reason": "广场卡片与社团频道侧栏排版联动"
+        },
+        {
+          "to": "sys-ui-profile-card",
+          "reason": "社团成员列表点击打开学生卡主页联动"
+        },
+        {
+          "to": "sys-ui-chat-bubble",
+          "reason": "社团内禁言/发言规范与全站一致"
+        }
+      ]
+    },
+    {
+      "id": "sys-sh-ctrl",
+      "group": "shooter",
+      "icon": "🕹️",
+      "name": "FPS 手感与视角控制",
+      "defaultStatus": "wip",
+      "scopeHint": "frontend",
+      "desc": "第一人称视角转向、移动、跳跃、下蹲与手机/微信触控适配",
+      "needs": "缺真机触控转向手感反馈与灵敏度建议",
+      "previewCampus": "xueyuanlu",
+      "previewTp": "playground",
+      "params": [
+        {
+          "key": "mouse_sens",
+          "label": "鼠标默认灵敏度",
+          "current": 1,
+          "unit": "x",
+          "min": 0.2,
+          "max": 3,
+          "step": 0.1
+        },
+        {
+          "key": "walk_speed",
+          "label": "静步移速倍率",
+          "current": 0.55,
+          "unit": "x",
+          "min": 0.3,
+          "max": 0.9,
+          "step": 0.05
+        },
+        {
+          "key": "jump_height",
+          "label": "跳跃高度",
+          "current": 1.25,
+          "unit": "m",
+          "min": 0.8,
+          "max": 2,
+          "step": 0.05
+        }
+      ],
+      "links": [
+        {
+          "to": "sys-sh-net-ui",
+          "reason": "准星/触控设置与按键操作提示同步"
+        },
+        {
+          "to": "sys-ui-mobile-touch",
+          "reason": "手机横屏触控转向区适配联动"
+        }
+      ]
+    },
+    {
+      "id": "sys-sh-weapons",
+      "group": "shooter",
+      "icon": "🔫",
+      "name": "FPS 武器枪械与弹道",
+      "defaultStatus": "live",
+      "scopeHint": "frontend",
+      "desc": "步枪、狙击、手枪的外观造型、后坐力散射、伤害与换弹节奏",
+      "needs": "可补新枪械创意参考图、伤害/后坐力平衡建议",
+      "previewCampus": "xueyuanlu",
+      "previewTp": "playground",
+      "params": [
+        {
+          "key": "rifle_head",
+          "label": "步枪爆头伤害",
+          "current": 160,
+          "unit": "HP",
+          "min": 80,
+          "max": 200,
+          "step": 5
+        },
+        {
+          "key": "rifle_body",
+          "label": "步枪躯干伤害",
+          "current": 40,
+          "unit": "HP",
+          "min": 20,
+          "max": 80,
+          "step": 2
+        },
+        {
+          "key": "reload_sec",
+          "label": "标准换弹耗时",
+          "current": 2.2,
+          "unit": "秒",
+          "min": 1,
+          "max": 4,
+          "step": 0.1
+        }
+      ],
+      "links": [
+        {
+          "to": "sys-sh-net-ui",
+          "reason": "武器 HUD 弹药/换弹与击杀播报图标同步"
+        },
+        {
+          "to": "sys-sh-map-ai",
+          "reason": "人机 AI 配枪与伤害平衡联动"
+        }
+      ]
+    },
+    {
+      "id": "sys-sh-agents",
+      "group": "shooter",
+      "icon": "🦸",
+      "name": "FPS 特工角色与技能",
+      "defaultStatus": "live",
+      "scopeHint": "frontend",
+      "desc": "特工技能定位（烟雾/闪光/治疗/位移）、特效观感与冷却平衡",
+      "needs": "欢迎补充新北航特色特工脑洞与技能冷却平衡意见",
+      "previewCampus": "xueyuanlu",
+      "previewTp": "playground",
+      "params": [
+        {
+          "key": "smoke_dur",
+          "label": "烟雾持续时间",
+          "current": 12,
+          "unit": "秒",
+          "min": 5,
+          "max": 25,
+          "step": 1
+        },
+        {
+          "key": "flash_dur",
+          "label": "致盲持续时间",
+          "current": 1.8,
+          "unit": "秒",
+          "min": 0.5,
+          "max": 3.5,
+          "step": 0.1
+        },
+        {
+          "key": "skill_cd",
+          "label": "核心技能冷却",
+          "current": 25,
+          "unit": "秒",
+          "min": 8,
+          "max": 60,
+          "step": 1
+        }
+      ],
+      "links": [
+        {
+          "to": "sys-sh-net-ui",
+          "reason": "选人界面技能说明与 HUD 冷却图标同步"
+        },
+        {
+          "to": "sys-ui-settings-i18n",
+          "reason": "特工与技能介绍文案同步"
+        }
+      ]
+    },
+    {
+      "id": "sys-sh-map-ai",
+      "group": "shooter",
+      "icon": "🏟️",
+      "name": "FPS 战区地图与人机 AI",
+      "defaultStatus": "live",
+      "scopeHint": "fullstack",
+      "desc": "校园战区掩体点位、攻防路线、回合计分与人机机器人难度",
+      "needs": "缺新校园战区点位草图、人机难度分级建议",
+      "previewCampus": "xueyuanlu",
+      "previewTp": "playground",
+      "params": [
+        {
+          "key": "round_win",
+          "label": "获胜所需回合数",
+          "current": 7,
+          "unit": "局",
+          "min": 3,
+          "max": 13,
+          "step": 1
+        },
+        {
+          "key": "round_sec",
+          "label": "单回合时长",
+          "current": 90,
+          "unit": "秒",
+          "min": 45,
+          "max": 150,
+          "step": 5
+        },
+        {
+          "key": "bot_aim",
+          "label": "人机瞄准强度",
+          "current": 60,
+          "unit": "%",
+          "min": 20,
+          "max": 100,
+          "step": 5
+        }
+      ],
+      "links": [
+        {
+          "to": "sys-sh-net-ui",
+          "reason": "战区选图界面与回合记分板 UI 同步"
+        }
+      ]
+    },
+    {
+      "id": "sys-sh-net-ui",
+      "group": "shooter",
+      "icon": "📡",
+      "name": "FPS 联机房间、语音与战内 HUD",
+      "defaultStatus": "wip",
+      "scopeHint": "fullstack",
+      "desc": "联机开房匹配、语音沟通、准星样式、击杀播报与横屏适配",
+      "needs": "缺手机横屏按键布局反馈与击杀音效建议",
+      "previewCampus": "xueyuanlu",
+      "previewTp": "playground",
+      "params": [
+        {
+          "key": "room_max",
+          "label": "单房人数上限",
+          "current": 10,
+          "unit": "人",
+          "min": 2,
+          "max": 16,
+          "step": 2
+        }
+      ],
+      "links": [
+        {
+          "to": "sys-ui-mobile-touch",
+          "reason": "手机横屏全屏触控体验联动"
+        },
+        {
+          "to": "sys-sh-ctrl",
+          "reason": "按键提示与视角灵敏度设置面板同步"
+        }
+      ]
+    },
+    {
+      "id": "sys-nk-combat",
+      "group": "minigames",
+      "icon": "🥊",
+      "name": "热血格斗 · 招式与打击手感",
+      "defaultStatus": "live",
+      "scopeHint": "frontend",
+      "desc": "连招判定、受击硬直、必杀技与击飞物理反馈",
+      "needs": "可提连招流畅度优化、新招式动作参考图",
+      "previewCampus": "xueyuanlu",
+      "previewTp": "playground",
+      "params": [
+        {
+          "key": "combo_win",
+          "label": "连招衔接窗口",
+          "current": 0.32,
+          "unit": "秒",
+          "min": 0.15,
+          "max": 0.6,
+          "step": 0.02
+        },
+        {
+          "key": "hitstop_ms",
+          "label": "重击顿帧时长",
+          "current": 70,
+          "unit": "ms",
+          "min": 20,
+          "max": 150,
+          "step": 10
+        },
+        {
+          "key": "knockback",
+          "label": "击飞力度倍率",
+          "current": 1,
+          "unit": "x",
+          "min": 0.5,
+          "max": 1.8,
+          "step": 0.1
+        }
+      ],
+      "links": [
+        {
+          "to": "sys-nk-art-vfx",
+          "reason": "新招式打击特效与音效同步"
+        },
+        {
+          "to": "sys-ui-settings-i18n",
+          "reason": "出招表与键位说明同步"
+        }
+      ]
+    },
+    {
+      "id": "sys-nk-ai-pvp",
+      "group": "minigames",
+      "icon": "🏆",
+      "name": "热血格斗 · 对战 AI 与场地事件",
+      "defaultStatus": "live",
+      "scopeHint": "frontend",
+      "desc": "电脑对手策略、北航校园随机事件与 PVP 数值平衡",
+      "needs": "欢迎补充更有趣的北航校园随机事件点子",
+      "previewCampus": "xueyuanlu",
+      "previewTp": "playground",
+      "params": [
+        {
+          "key": "round_time",
+          "label": "单局时限",
+          "current": 99,
+          "unit": "秒",
+          "min": 45,
+          "max": 180,
+          "step": 5
+        },
+        {
+          "key": "event_gap",
+          "label": "场地事件间隔",
+          "current": 20,
+          "unit": "秒",
+          "min": 8,
+          "max": 45,
+          "step": 2
+        }
+      ],
+      "links": [
+        {
+          "to": "sys-nk-art-vfx",
+          "reason": "新增校园事件视觉演出同步"
+        }
+      ]
+    },
+    {
+      "id": "sys-nk-art-vfx",
+      "group": "minigames",
+      "icon": "🔥",
+      "name": "热血格斗 · 舞台场景与特效音效",
+      "defaultStatus": "live",
+      "scopeHint": "frontend",
+      "desc": "HD-2D 格斗背景舞台、角色像素动画、打击粒子与背景音乐",
+      "needs": "缺新校园舞台背景参考图（如新主楼/沙河湖夜景）",
+      "previewCampus": "xueyuanlu",
+      "previewTp": "playground",
+      "params": [],
+      "links": [
+        {
+          "to": "sys-nk-combat",
+          "reason": "招式命中特效与帧节奏联动"
+        }
+      ]
+    },
+    {
+      "id": "sys-beijing1",
+      "group": "minigames",
+      "icon": "✈️",
+      "name": "北京一号 · 校园飞行挑战",
+      "defaultStatus": "live",
+      "scopeHint": "frontend",
+      "desc": "驾驶北航「北京一号」掠过校园地标航线、穿环竞速与特技积分",
+      "needs": "可补充沙河/杭州新航线建议、飞行手感与过环判定反馈",
+      "previewCampus": "xueyuanlu",
+      "previewTp": "museum",
+      "params": [
+        {
+          "key": "cruise_spd",
+          "label": "巡航速度",
+          "current": 36,
+          "unit": "m/s",
+          "min": 18,
+          "max": 65,
+          "step": 2
+        },
+        {
+          "key": "ring_radius",
+          "label": "穿环判定半径",
+          "current": 5.5,
+          "unit": "m",
+          "min": 3,
+          "max": 10,
+          "step": 0.5
+        },
+        {
+          "key": "turn_rate",
+          "label": "转向灵敏度",
+          "current": 1,
+          "unit": "x",
+          "min": 0.5,
+          "max": 1.8,
+          "step": 0.1
+        }
+      ],
+      "links": [
+        {
+          "to": "sys-ui-settings-i18n",
+          "reason": "飞行操控提示与玩法说明同步"
+        }
+      ]
+    },
+    {
+      "id": "sys-corridor",
+      "group": "minigames",
+      "icon": "🏃",
+      "name": "TD 体能走廊 · 7 关 QTE 跑酷",
+      "defaultStatus": "live",
+      "scopeHint": "fullstack",
+      "desc": "7 关节奏 QTE 跑酷挑战、简/中/难三档排行榜体验",
+      "needs": "可提节奏判定宽容度、难度曲线与关卡视觉反馈建议",
+      "previewCampus": "xueyuanlu",
+      "previewTp": "playground",
+      "params": [
+        {
+          "key": "qte_perfect",
+          "label": "Perfect 判定窗口",
+          "current": 120,
+          "unit": "ms",
+          "min": 60,
+          "max": 220,
+          "step": 10
+        },
+        {
+          "key": "qte_good",
+          "label": "Good 判定窗口",
+          "current": 240,
+          "unit": "ms",
+          "min": 120,
+          "max": 360,
+          "step": 10
+        }
+      ],
+      "links": [
+        {
+          "to": "sys-ui-mobile-touch",
+          "reason": "手机端 QTE 按键触控反馈联动"
+        },
+        {
+          "to": "sys-ui-settings-i18n",
+          "reason": "规则与成绩榜说明同步"
+        }
+      ]
+    },
+    {
+      "id": "sys-char-skin",
+      "group": "interaction",
+      "icon": "🧑",
+      "name": "像素角色形象与换装衣橱",
+      "defaultStatus": "live",
+      "scopeHint": "frontend",
+      "desc": "13 套北航校园穿搭、发色/衣裤配色自定义与 3D 学生卡展台",
+      "needs": "缺北航院服、飞行员夹克、毕业学位服等新服装参考图",
+      "previewCampus": "xueyuanlu",
+      "previewTp": "oldMain",
+      "params": [
+        {
+          "key": "walk_slow",
+          "label": "慢速步行",
+          "current": 3.5,
+          "unit": "m/s",
+          "min": 1.5,
+          "max": 6,
+          "step": 0.5
+        },
+        {
+          "key": "walk_std",
+          "label": "普通步行",
+          "current": 6.4,
+          "unit": "m/s",
+          "min": 3,
+          "max": 10,
+          "step": 0.2
+        },
+        {
+          "key": "walk_fast",
+          "label": "快速步行",
+          "current": 9.8,
+          "unit": "m/s",
+          "min": 6,
+          "max": 14,
+          "step": 0.2
+        }
+      ],
+      "links": [
+        {
+          "to": "sys-ui-profile-card",
+          "reason": "电子学生卡 3D 展台服装选项同步"
+        }
+      ]
+    },
+    {
+      "id": "sys-char-emote",
+      "group": "interaction",
+      "icon": "😄",
+      "name": "角色 8 套互动动作与校园巡逻玩法",
+      "defaultStatus": "live",
+      "scopeHint": "fullstack",
+      "desc": "坐下、吉他弹唱、跳舞、招手、鼓掌、欢呼、鞠躬、躺平、多人同步与蓝圈禁载具/巡逻执法",
+      "needs": "欢迎提新校园动作（如比心、自拍、放纸飞机）与校园卫士玩法建议",
+      "previewCampus": "xueyuanlu",
+      "previewTp": "library",
+      "params": [
+        {
+          "key": "veh_ban_min",
+          "label": "禁行区违纪惩罚时长",
+          "current": 2,
+          "unit": "分钟",
+          "min": 1,
+          "max": 5,
+          "step": 1
+        },
+        {
+          "key": "smoke_ban_min",
+          "label": "吸烟违纪惩罚时长",
+          "current": 3,
+          "unit": "分钟",
+          "min": 1,
+          "max": 10,
+          "step": 1
+        }
+      ],
+      "links": [
+        {
+          "to": "sys-ui-bottom-bar",
+          "reason": "底部动作抽屉按键列表与快捷键同步"
+        },
+        {
+          "to": "sys-vc-furniture",
+          "reason": "社区长椅/舞台交互触发坐下/弹唱联动"
+        },
+        {
+          "to": "sys-ui-settings-i18n",
+          "reason": "动作名称与巡逻提示三语同步"
+        }
+      ]
+    },
+    {
+      "id": "sys-bikes",
+      "group": "interaction",
+      "icon": "🚲",
+      "name": "共享单车 / 电动车骑行体验",
+      "defaultStatus": "live",
+      "scopeHint": "frontend",
+      "desc": "校园单车/电瓶车租骑、双人搭车、执勤电摩与键鼠点击地面行走",
+      "needs": "可反馈骑行速度手感、转弯半径与停放点分布建议",
+      "previewCampus": "xueyuanlu",
+      "previewTp": "eastGate",
+      "params": [
+        {
+          "key": "bike_spd",
+          "label": "自行车常速",
+          "current": 14.5,
+          "unit": "m/s",
+          "min": 8,
+          "max": 24,
+          "step": 0.5
+        },
+        {
+          "key": "bike_sprint",
+          "label": "自行车冲刺",
+          "current": 19.5,
+          "unit": "m/s",
+          "min": 12,
+          "max": 30,
+          "step": 0.5
+        },
+        {
+          "key": "ebike_spd",
+          "label": "电瓶车常速",
+          "current": 21.5,
+          "unit": "m/s",
+          "min": 12,
+          "max": 32,
+          "step": 0.5
+        },
+        {
+          "key": "ebike_sprint",
+          "label": "电瓶车加速",
+          "current": 28,
+          "unit": "m/s",
+          "min": 16,
+          "max": 38,
+          "step": 0.5
+        }
+      ],
+      "links": [
+        {
+          "to": "sys-char-emote",
+          "reason": "禁载具蓝圈巡逻判定联动"
+        },
+        {
+          "to": "sys-ui-settings-i18n",
+          "reason": "骑行上下车/加速操作提示同步"
+        }
+      ]
+    },
+    {
+      "id": "sys-cars",
+      "group": "interaction",
+      "icon": "🚌",
+      "name": "校园汽车驾驶与接驳巴士",
+      "defaultStatus": "live",
+      "scopeHint": "frontend",
+      "desc": "迷你电车/SUV/轿车 4 人同乘、高速追尾镜头与校内道路交通",
+      "needs": "可补充新车型参考图、车速与视角拉远手感建议",
+      "previewCampus": "xueyuanlu",
+      "previewTp": "newMain",
+      "params": [
+        {
+          "key": "mini_spd",
+          "label": "迷你电车常速",
+          "current": 29,
+          "unit": "m/s",
+          "min": 18,
+          "max": 40,
+          "step": 0.5
+        },
+        {
+          "key": "suv_spd",
+          "label": "SUV 常速",
+          "current": 31.5,
+          "unit": "m/s",
+          "min": 20,
+          "max": 45,
+          "step": 0.5
+        },
+        {
+          "key": "sedan_spd",
+          "label": "轿车常速",
+          "current": 34,
+          "unit": "m/s",
+          "min": 22,
+          "max": 50,
+          "step": 0.5
+        }
+      ],
+      "links": [
+        {
+          "to": "sys-ui-settings-i18n",
+          "reason": "驾驶与同乘按键提示同步"
+        }
+      ]
+    },
+    {
+      "id": "sys-npc-ped",
+      "group": "interaction",
+      "icon": "🚶",
+      "name": "校园漫步行人与建筑 NPC 对话",
+      "defaultStatus": "live",
+      "scopeHint": "frontend",
+      "desc": "校园随机行人、各地标趣味 NPC 彩蛋台词与建筑故事介绍",
+      "needs": "可在顶部「💬 内容共创」直接投稿各片区 NPC 台词",
+      "previewCampus": "xueyuanlu",
+      "previewTp": "oldMain",
+      "params": [
+        {
+          "key": "ped_density",
+          "label": "校园行人密度倍率",
+          "current": 1,
+          "unit": "x",
+          "min": 0.2,
+          "max": 2,
+          "step": 0.2
+        }
+      ],
+      "links": [
+        {
+          "to": "sys-xiaoxiao",
+          "reason": "校园故事与彩蛋知识保持一致"
+        }
+      ]
+    },
+    {
+      "id": "sys-xiaoxiao",
+      "group": "interaction",
+      "icon": "🤖",
+      "name": "肖肖学姐 AI 校园向导与玩法说明",
+      "defaultStatus": "live",
+      "scopeHint": "fullstack",
+      "desc": "类微信对话窗、跨设备云端长期记忆与北航校园/玩法知识库问答",
+      "needs": "新玩法上线时同步更新知识库说明；可在顶部「💬 内容共创」直接投稿词条",
+      "previewCampus": "xueyuanlu",
+      "previewTp": "library",
+      "params": [],
+      "links": [
+        {
+          "to": "sys-ui-map-events",
+          "reason": "大地图顶栏入口与校园活动检索联动"
+        },
+        {
+          "to": "sys-ui-settings-i18n",
+          "reason": "游戏玩法帮助说明与 AI 回答口径同步"
+        }
+      ]
+    },
+    {
+      "id": "sys-campus-switch",
+      "group": "platform",
+      "icon": "🚌",
+      "name": "三校区校车切换（学院路 / 沙河 / 杭州）",
+      "defaultStatus": "live",
+      "scopeHint": "frontend",
+      "desc": "三校区异步懒加载热切换、班车点交互与跨校区加载速度体验",
+      "needs": "可提三校区切换引导、沙河/杭州落地出生点建议",
+      "previewCampus": "shahe",
+      "previewTp": "mainBuilding",
+      "params": [],
+      "links": [
+        {
+          "to": "sys-ui-map-events",
+          "reason": "大地图三校区切换器与传送点同步"
+        },
+        {
+          "to": "sys-ui-minimap",
+          "reason": "切校区后小地图底图同步"
+        }
+      ]
+    },
+    {
+      "id": "sys-cocreate",
+      "group": "platform",
+      "icon": "✨",
+      "name": "游戏内共创弹窗与公网共创工作台体验",
+      "defaultStatus": "live",
+      "scopeHint": "fullstack",
+      "desc": "游戏内极简共创弹窗（报BUG/提建议/传实拍/举报违规）、共创工作台与贡献激励",
+      "needs": "欢迎继续提共创工作台哪里还能更顺手、更清晰",
+      "previewCampus": "xueyuanlu",
+      "previewTp": "library",
+      "params": [
+        {
+          "key": "bounce_reward",
+          "label": "采纳建议奖励弹跳时长",
+          "current": 30,
+          "unit": "秒",
+          "min": 15,
+          "max": 120,
+          "step": 15
+        }
+      ],
+      "links": [
+        {
+          "to": "sys-ui-settings-i18n",
+          "reason": "共创弹窗三语词条与激励文案同步"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,32 @@
+# Dependencies & OS
+node_modules/
+.DS_Store
+Thumbs.db
+*.log
+
+# Private Secrets & Local Config (NEVER commit!)
+config/*-config.json
+config/feishu.json
+config/moderation.json
+config/server.json
+!config/*.example.json
+.env
+.env.*
+*.pem
+*.key
+
+# Runtime Databases & Build Artifacts
+data/
+db/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite*
+dist/
+deploy-out/
+
+# Private Raw Media & Scratch
+raw_assets/
+video_keyframes/
+_archive/
+_tmp/
