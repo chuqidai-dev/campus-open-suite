@@ -3,7 +3,7 @@
 > **一套零外部 CDN 依赖、模块洁净解耦、原生支持“插卡式零冲突共创”的 3D 水彩像素风校园开源全栈平台。**
 > 覆盖 **3D 水彩像素渲染与 `#768` 真实物理建筑玻璃引擎** · **17 套程序化校园建模原语库** · **`128×128` 像素角色与插卡服饰工坊** · **即插即用多校区导览地图** · **实体活动 3D 光柱通知** · **虚拟社团社区 / AI 社团建筑师 / 实时联机** · **4 大校园互动小游戏** · **Workflow v3.3 工业化 AI 建图与自动化质量门禁**。
 
-![Campus Open Suite — 黄金晚霞校园天际线远景与完整 FF-Flat UI 实景](docs/images/art_10_skyline_sunset_wide.png)
+![Campus Open Suite — 晴空绿园荷花池实时镜面水波倒影、水彩树与完整 FF-Flat UI 实机画面](docs/images/showcase_00_hero_pond_mirror.png)
 
 ---
 
@@ -34,29 +34,46 @@
 
 ---
 
-## 二、精选实机画廊（第一人称近景 · 建筑中景 · 晚霞远景 · 夜景与雪景）
+## 二、核心技术与标志性地标实机画廊（晨兴音乐厅 · 新主楼 · `#768` 玻璃 · 四季昼夜 · 全栈 UI）
 
-> 以下全部为本引擎与完整 FF-Flat 青石深海 UI 实机直出截图（示范案例取自学院路高完成度核心区；本开源仓内置脱敏可运行演示园、完整去品牌化真实 UI 与插卡式多校区扩展机制，放进 1 个文件夹即可接入任意校园地图）。
+> 以下全部为本引擎与完整青石深海 FF-Flat UI **实机直出截图**（零后期 PS；示范场景取自学院路高完成度核心区。本开源仓内置脱敏可运行演示园、完整去品牌化真实 UI 与插卡式多校区扩展机制，放入 1 个文件夹即可接入任意校园地图）。
 
-| 第一人称平视（1.9m）· 晴空银杏落叶大道与像素同学 | 新主楼二层空中花园近景 · `#768` 蓝天映景物理玻璃 |
+| 晨兴音乐厅 · 黄金黄昏完整山花全景（新古典干挂花岗岩与巴洛克浮雕） | 新主楼 · H 座巨型藻井大门洞、彩绘大台阶与 D 座玻璃中庭 |
 |---|---|
-| ![First-Person Eye-Level Ginkgo Avenue](docs/images/pov_02_green_gate_fp.png) | ![New Main 2F Courtyard #768 Glass](docs/images/art_01_newmain_deck.png) |
+| ![Sunrise Concert Hall Golden Sunset Full Pediment](docs/images/showcase_01_concert_hall_sunset.png) | ![New Main Portal Archway & Grand Painted Stairs](docs/images/showcase_02_newmain_portal_day.png) |
 
-| 图书馆与求是广场中景 · 繁花绿树、像素同学与吉卜力白云 | 绿园荷花池与汉白玉拱桥 · 实时镜面水波倒影与 CozyTrees |
+| 新主楼二层空中花园 · `#768` 物理建筑玻璃（上方映天×下方映景零闪烁） | 新主楼夜景 · 逐窗 `1:1` 锁框暖光与零倒影纯发光法则 |
 |---|---|
-| ![Library & Qiushi Plaza Mid-Shot](docs/images/art_03_library_plaza.png) | ![Lotus Pond & White Stone Arch Bridge](docs/images/art_day_pond_bridge_clear.png) |
+| ![New Main 2F Courtyard #768 Physical Glass](docs/images/showcase_03_newmain_courtyard_glass.png) | ![New Main Night Exact Per-Pane Locked Window Lights](docs/images/showcase_04_newmain_portal_night.png) |
 
-| 黄昏标准体育场内场 · 蓝跑道慢跑、绿茵踢球与满天晚霞 | 夜景体育场泛光光束 · 星空夜跑与远景暖窗楼群 |
+| 黄金黄昏镜湖 · 实时 3D 平面镜面水倒映满天晚霞与暖灯楼群 | 莫奈冬雪系统 · 结冰荷花池、积雪汉白玉拱桥与实时飘雪 |
 |---|---|
-| ![Sunset Stadium Track & Soccer](docs/images/art_05_stadium_inside_sunset.png) | ![Night Stadium Floodlights & Warm Windows](docs/images/art_night_stadium_inside.png) |
+| ![Golden Sunset Lotus Pond Real-Time Mirror Water](docs/images/showcase_05_pond_sunset_mirror.png) | ![Monet Winter Frozen Lake & Falling Snow](docs/images/showcase_06_winter_frozen_lake.png) |
 
-| 夜景新主楼空中花园近景 · `#768` 零倒影暖光窗格 | 冬季限定雪景玩家视角 · 系统设置与 16 项角色动作面板 |
+| 夜景体育场体积泛光光束 · 实时 AI 绿茵踢球与星空夜跑 | 校园低空航模飞行模拟小游戏 · 3D 跑道秋山云海与完整飞行 HUD |
 |---|---|
-| ![Night New Main 2F Courtyard](docs/images/art_night_newmain_deck.png) | ![Winter Snow Player POV & Settings](docs/images/pov_08_winter_snow_player.png) |
+| ![Night Stadium Volumetric Floodlights & AI Soccer](docs/images/showcase_07_night_stadium_floodlights.png) | ![3D Low-Altitude Campus Aircraft Flight Simulator](docs/images/showcase_08_flight_sim.png) |
 
-| 全屏沉浸式多校区导览大地图 & DAY/WEEK/MONTH 活动栏 | `128×128` 像素角色换装工坊（30 色盘 + 插卡社区服饰） |
+| 图书馆求是广场 × FF-Flat 实时画质/视角/气候/三语系统设置面板 | 全屏沉浸式多校区导览大地图 & DAY/WEEK/MONTH 实体活动栏 |
 |---|---|
-| ![Interactive Full-Screen Campus Map UI](docs/images/showcase_big_map_ui.png) | ![128x128 Pixel Avatar Studio](docs/images/avatar_studio.png) |
+| ![Library Plaza with FF-Flat Real-Time Engine Settings](docs/images/showcase_09_library_ff_settings.png) | ![Interactive Full-Screen Multi-Campus Map & Events](docs/images/showcase_10_big_map_ui.png) |
+
+### 📱 跨端自适应画风参考：PC 网页端（高清水彩）vs 手机触控端（浓郁复古像素风）
+
+同一套代码通过 `campus-power-governor.js`、`CampusPixelPass` 与 `isMobileTouchUI()` 自动适配双端渲染管线与交互界面：
+- **PC 网页端**（见上方主画廊）：高 DPR 水彩高清 + 实时 3D 平面镜面水倒影 + `2048` 阴影 + 底部键鼠操作指南栏；
+- **手机触控端**（见下方实机）：自动切换移动端像素密度（`1px` 轮廓与几何体在紧凑视口下呈现出**更浓郁、更鲜明的复古像素颗粒与掌机质感**），同时自动切出左下角**半透明虚拟摇杆**与右下角**快捷交互键**，兼顾移动端温控流畅度与独特的像素艺术风格。
+
+| 手机横屏（`844×390`）· 新主楼大台阶强像素风 + 虚拟摇杆（直对上方 PC 同机位） | 手机横屏（`844×390`）· 黄昏绿园强像素颗粒感 + 低功耗流畅模式 |
+|---|---|
+| ![Mobile Landscape Pixel Mode - New Main Stairs](docs/images/showcase_11_mobile_land_newmain.png) | ![Mobile Landscape Pixel Mode - Sunset Pond](docs/images/showcase_12_mobile_land_pond_sunset.png) |
+
+<p align="center">
+  <img src="docs/images/showcase_13_mobile_port_concert.png" alt="手机竖屏复古像素风 · 晨兴音乐厅" width="320" />
+  &nbsp;&nbsp;&nbsp;
+  <img src="docs/images/showcase_14_mobile_port_newmain.png" alt="手机竖屏复古像素风 · 新主楼彩绘大台阶" width="320" />
+</p>
+<p align="center"><sub>▲ 手机竖屏（<code>390×844</code>）实机参考：晨兴音乐厅三联拱廊（左）与新主楼彩绘大台阶（右）——更粗犷鲜明的掌机像素描边与完整触控摇杆 UI</sub></p>
 
 ---
 
