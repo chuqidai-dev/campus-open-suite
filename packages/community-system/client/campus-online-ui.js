@@ -11048,25 +11048,7 @@ export function initCampusGameUI(opts) {
       });
   }
   function openBeijing1FromPlaza() {
-    trackFeature('game_beijing1');
-    closeSettingsDropdown();
-    closeLangDropdown();
-    closeForumDrawer();
-    const launchOpts = {
-      storageSuffix: userStorageSuffix(),
-      onClose: () => openForumDrawerSafe(),
-    };
-    if (typeof window !== 'undefined' && (window.__beijing1Flight || window.__ensureBeijing1Flight)) {
-      if (window.__beijing1Flight) {
-        window.__beijing1Flight.open(null, launchOpts);
-      } else {
-        window.__ensureBeijing1Flight()
-          .then((fl) => fl?.open?.(null, launchOpts))
-          .catch((e) => showBanner(`加载「北京一号」失败：${e?.message || '请刷新重试'}`));
-      }
-    } else {
-      showBanner('正在加载「北京一号」试飞模拟器…');
-    }
+    showBanner('该模块未包含在开源套件中');
   }
   function openShooterFromPlaza() {
     // 无畏北航已按学校要求下线（保留源码，禁止拉起模块与大厅）

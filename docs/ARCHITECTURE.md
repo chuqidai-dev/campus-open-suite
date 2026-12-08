@@ -16,7 +16,7 @@ flowchart TB
     MS["packages/map-system<br/>Multi-Map Switcher · 2D/3D POI UI · starter-template"]
     AC["packages/activities-system<br/>3D ActivityPinLayer · Events API · Feishu & ICS/Webhook Adapters"]
     CS["packages/community-system<br/>client/ (Club Hall 4-Surface Editor · AI Architect · Forum · i18n)<br/>server/ (Community/Auth/WS Multiplayer/Moderation/Captcha)"]
-    MG["packages/minigames-system<br/>brawler/ · shooter/ · flight/ · patrol-qte/"]
+    MG["packages/minigames-system<br/>brawler/ · shooter/ · patrol-qte/"]
   end
 
   subgraph Tooling["Layer 4 · Workflow v3.3 & Runnable App"]

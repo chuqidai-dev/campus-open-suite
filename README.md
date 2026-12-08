@@ -1,9 +1,13 @@
 # Campus Open Suite · 全栈开源 3D 水彩像素校园共创平台
 
 > **一套零外部 CDN 依赖、模块洁净解耦、原生支持“插卡式零冲突共创”的 3D 水彩像素风校园开源全栈平台。**
-> 覆盖 **3D 水彩像素渲染与 `#768` 真实物理建筑玻璃引擎** · **17 套程序化校园建模原语库** · **`128×128` 像素角色与插卡服饰工坊** · **即插即用多校区导览地图** · **实体活动 3D 光柱通知** · **虚拟社团社区 / AI 社团建筑师 / 实时联机** · **4 大校园互动小游戏** · **Workflow v3.3 工业化 AI 建图与自动化质量门禁**。
+> 覆盖 **3D 水彩像素渲染与 `#768` 真实物理建筑玻璃引擎** · **17 套程序化校园建模原语库** · **`128×128` 像素角色与插卡服饰工坊** · **即插即用多校区导览地图** · **实体活动 3D 光柱通知** · **虚拟社团社区 / AI 社团建筑师 / 实时联机** · **3 大校园互动小游戏** · **Workflow v3.3 工业化 AI 建图与自动化质量门禁**。
 
-![Campus Open Suite — 晴空绿园荷花池实时镜面水波倒影、水彩树与完整 FF-Flat UI 实机画面](docs/images/showcase_00_hero_pond_mirror.png)
+![Campus Open Suite — 晴空全校 3D 水彩像素大鸟瞰全景（绿园荷花池 · 图书馆 · 航博馆 · 晨兴音乐厅 · 新主楼与完整 FF-Flat UI）](docs/images/showcase_00_hero_aerial_day.png)
+
+| 同机位 · 黄金黄昏全校大鸟瞰（暖金晚霞漫射与大气透视） | 同机位 · 万家灯火全校夜景大鸟瞰（全校逐窗暖光与静谧月色） |
+|---|---|
+| ![Grand Campus Aerial Panorama - Golden Sunset](docs/images/showcase_00b_aerial_sunset.png) | ![Grand Campus Aerial Panorama - Starry Night](docs/images/showcase_00c_aerial_night.png) |
 
 ---
 
@@ -46,13 +50,13 @@
 |---|---|
 | ![New Main 2F Courtyard #768 Physical Glass](docs/images/showcase_03_newmain_courtyard_glass.png) | ![New Main Night Exact Per-Pane Locked Window Lights](docs/images/showcase_04_newmain_portal_night.png) |
 
-| 黄金黄昏镜湖 · 实时 3D 平面镜面水倒映满天晚霞与暖灯楼群 | 莫奈冬雪系统 · 结冰荷花池、积雪汉白玉拱桥与实时飘雪 |
+| 绿园荷花池与汉白玉拱桥 · 晴空实时 3D 平面镜面水倒影与水彩树 | 黄金黄昏镜湖 · 实时镜面水倒映满天晚霞与暖灯楼群 |
 |---|---|
-| ![Golden Sunset Lotus Pond Real-Time Mirror Water](docs/images/showcase_05_pond_sunset_mirror.png) | ![Monet Winter Frozen Lake & Falling Snow](docs/images/showcase_06_winter_frozen_lake.png) |
+| ![Sunny Lotus Pond Real-Time 3D Mirror Reflections](docs/images/showcase_05_pond_day_mirror.png) | ![Golden Sunset Lotus Pond Real-Time Mirror Water](docs/images/showcase_06_pond_sunset_mirror.png) |
 
-| 夜景体育场体积泛光光束 · 实时 AI 绿茵踢球与星空夜跑 | 校园低空航模飞行模拟小游戏 · 3D 跑道秋山云海与完整飞行 HUD |
+| 莫奈冬雪系统 · 结冰荷花池、积雪汉白玉拱桥与实时飘雪 | 夜景体育场体积泛光光束 · 实时 AI 绿茵踢球与星空夜跑 |
 |---|---|
-| ![Night Stadium Volumetric Floodlights & AI Soccer](docs/images/showcase_07_night_stadium_floodlights.png) | ![3D Low-Altitude Campus Aircraft Flight Simulator](docs/images/showcase_08_flight_sim.png) |
+| ![Monet Winter Frozen Lake & Falling Snow](docs/images/showcase_07_winter_frozen_lake.png) | ![Night Stadium Volumetric Floodlights & AI Soccer](docs/images/showcase_08_night_stadium_floodlights.png) |
 
 | 图书馆求是广场 × FF-Flat 实时画质/视角/气候/三语系统设置面板 | 全屏沉浸式多校区导览大地图 & DAY/WEEK/MONTH 实体活动栏 |
 |---|---|
@@ -90,7 +94,7 @@
 | `packages/map-system/` | `@campus-suite/map-system` | **插卡地图自动发现**（`maps/*/manifest.json`）、热切换与完整 GPU `dispose()` 回收、2D/3D 导览大地图与开箱即用 `starter-template` 示范园 | [README](packages/map-system/README.md) |
 | `packages/activities-system/` | `@campus-suite/activities-system` | 实体活动 CRUD 与审核 API、3D 建筑悬浮活动信标（`ActivityPinLayer`）、飞书/Webhook/ICS 无密钥通知适配器 | [README](packages/activities-system/README.md) |
 | `packages/community-system/` | `@campus-suite/community-system` | 清晰分离 `client/`（社团大礼堂/社员小屋四面编辑器、AI 社团建筑师、论坛、好友、AI 导览、三语）与 `server/`（认证、WebSocket 实时联机、云审/敏感词适配器） | [README](packages/community-system/README.md) |
-| `packages/minigames-system/` | `@campus-suite/minigames-system` | 4 个独立子目录校园小游戏：`brawler/`（HD-2D 格斗）、`shooter/`（3D 双端射击）、`flight/`（校园低空飞行）、`patrol-qte/`（巡逻与走廊 QTE） | [README](packages/minigames-system/README.md) |
+| `packages/minigames-system/` | `@campus-suite/minigames-system` | 3 个独立子目录校园小游戏：`brawler/`（HD-2D 格斗）、`shooter/`（3D 双端射击）、`patrol-qte/`（巡逻与走廊 QTE） | [README](packages/minigames-system/README.md) |
 | `packages/workflow-tools/` | `@campus-suite/workflow-tools` | 跨平台零硬编码 **Workflow v3.3** CLI：渐进拆楼、一区一契约防冲突、6 立面防空壳与评审签字门禁、插卡格式校验、`hygiene_scan` 与 12 项自测 | [README](packages/workflow-tools/README.md) |
 | `apps/demo-campus/` | `@campus-suite/demo-campus` | 零外部 CDN 演示应用：自动扫描 `/api/maps` 与 `/api/outfits`，实时拼装 3D 校园 + 换装 + 活动光柱 | [README](apps/demo-campus/README.md) |
 

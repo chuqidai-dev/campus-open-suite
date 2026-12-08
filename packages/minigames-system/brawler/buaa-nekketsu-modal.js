@@ -34,15 +34,14 @@ import { getSkillIconSvg } from './buaa-skill-icons.js';
 import { preloadModeHd2dBgs } from './buaa-hd2d-bgs.js';
 import * as THREE from '../../../vendor/three/build/three.module.js';
 import { createPixelHuman3D, applyPixelHumanOutfit } from '../../avatar-studio/src/character.js';
-import {
-  BEIJING1_ROUTES,
-  BEIJING1_ATTR_META,
-  getBeijing1RouteById,
-  loadBeijing1Career,
-  computeBeijing1PilotProfile,
-  gradeForAttrScore,
-} from '../flight/campus-flight-routes.js';
-import { createShowcaseBeijing1 } from '../flight/aircraft-showcase-model.js';
+// Optional flight plugin hook (excluded from open-source suite)
+const BEIJING1_ROUTES = [{ id: 'disabled', name: 'N/A', shortName: 'N/A', tag: '', tagColor: '#666', stars: '', distanceKm: '', peakAltM: 0, windLabel: '', summary: '', waypoints: [] }];
+const BEIJING1_ATTR_META = [];
+const getBeijing1RouteById = () => BEIJING1_ROUTES[0];
+const loadBeijing1Career = () => ({ flights: [] });
+const computeBeijing1PilotProfile = () => ({ totalFlights: 0, successCount: 0, completionRate: 0, avgTotal100: 0, bestTotal100: 0, avgAttrs: {}, routeBest: {}, rank: { color: '#cd8c5c', bg: '#282018', tierId: 'bronze' } });
+const gradeForAttrScore = () => 'C';
+const createShowcaseBeijing1 = () => ({ group: new THREE.Group(), update() {} });
 
 // 仿王者航空飞行段位飞翼徽章 SVG（青铜→王者 7 阶，与热血段位徽章同源一体化）
 function getBj1RankBadgeSvg(rank, size = 34) {

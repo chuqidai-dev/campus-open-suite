@@ -2723,23 +2723,6 @@ export function createVirtualCommunityUI(opts) {
 
     domRail.appendChild(el('div', 'vc-rail-sep'));
 
-    // 默认常驻开源小游戏快捷入口：校园航模飞行
-    addRailBtn({
-      contentEl: mkGameLogoEl(GAME_LOGO_BEIJING1_SVG),
-      label: '校园飞行',
-      title: '校园低空航模试飞模拟器',
-      active: false,
-      accent: '#6cc8f5',
-      cls: 'vc-rail-game vc-rail-game-bj1',
-      onClick: () => {
-        setMobileDrawer(false);
-        if (openBeijing1Game) openBeijing1Game();
-        else showBanner('正在加载校园低空航模试飞模拟器…');
-      },
-    });
-
-    domRail.appendChild(el('div', 'vc-rail-sep'));
-
     // 我加入的自建社团们（展示玩家自己设计的社团徽章图片 + 简称，绝无莫名其妙的通用图标）
     for (const c of myClubs) {
       addRailBtn({
@@ -2893,11 +2876,6 @@ export function createVirtualCommunityUI(opts) {
 
       const navSec = el('div', 'vc-sb-sec');
       navSec.append(
-        mkItem(mkGameLogoEl(GAME_LOGO_BEIJING1_SVG), '校园飞行', false, '', () => {
-          setMobileDrawer(false);
-          if (openBeijing1Game) openBeijing1Game();
-          else showBanner('正在加载校园低空航模试飞模拟器…');
-        }),
         mkItem('', '更多小游戏', !isMobilePortraitVc() && panelMode === 'full' && rightMode === 'plaza_more_games', '', () => {
           if (isMobilePortraitVc()) {
             plazaSidebarSub = 'more_games';
