@@ -10,3 +10,5 @@ export * from './campus-materials.js';
 export * from './campus-material-presets.js';
 export * from './campus-bikes.js';
 export * from './campus-cars.js';
+export * from './blueprint-schema.js';
+export * from './campus-blueprint-builder.js';

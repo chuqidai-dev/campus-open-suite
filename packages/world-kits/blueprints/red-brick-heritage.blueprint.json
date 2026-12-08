@@ -1,0 +1,63 @@
+{
+  "schemaVersion": "campus-blueprint/v1",
+  "id": "red_brick_heritage",
+  "name": "红砖历史教学楼（样板）",
+  "style": "red_brick_heritage",
+  "glassPreset": "deep_slate",
+  "footprint": {
+    "cx": -56,
+    "cz": -24,
+    "width": 32,
+    "depth": 18,
+    "baseY": 0.16,
+    "plinthH": 3.4,
+    "floors": 3,
+    "floorH": 3.5
+  },
+  "facades": {
+    "south": {
+      "style": "recessed_bays",
+      "bays": 6,
+      "mullionsPerBay": 2,
+      "evidenceTier": "L1",
+      "entranceCanopy": { "span": 6.4, "canopyY": 3.5, "overhang": 2.4 }
+    },
+    "north": {
+      "style": "recessed_bays",
+      "bays": 6,
+      "mullionsPerBay": 2,
+      "evidenceTier": "L2"
+    },
+    "east": {
+      "style": "recessed_bays",
+      "bays": 3,
+      "mullionsPerBay": 2,
+      "evidenceTier": "L2"
+    },
+    "west": {
+      "style": "recessed_bays",
+      "bays": 3,
+      "mullionsPerBay": 2,
+      "evidenceTier": "L2"
+    }
+  },
+  "roof": {
+    "style": "pitched_gable",
+    "ridgeH": 3.4,
+    "overhang": 0.9,
+    "ridgeAxis": "x"
+  },
+  "localLandscape": {
+    "hedges": [
+      { "x": -10, "z": 11.2, "w": 8.0, "d": 1.15, "h": 0.7 },
+      { "x": 10, "z": 11.2, "w": 8.0, "d": 1.15, "h": 0.7 }
+    ],
+    "bikeBays": [
+      { "x": 19.5, "z": 2.0, "rotY": 1.5708, "length": 9.0, "rackCount": 5 }
+    ],
+    "treePits": [
+      { "x": -14, "z": 13.5, "size": 1.65 },
+      { "x": 14, "z": 13.5, "size": 1.65 }
+    ]
+  }
+}

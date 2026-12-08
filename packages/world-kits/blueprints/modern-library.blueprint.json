@@ -1,0 +1,77 @@
+{
+  "schemaVersion": "campus-blueprint/v1",
+  "id": "modern_library",
+  "name": "现代水彩玻璃图书馆（样板）",
+  "style": "modern_glass",
+  "glassPreset": "sky_blue",
+  "footprint": {
+    "cx": 0,
+    "cz": -22,
+    "width": 44,
+    "depth": 24,
+    "baseY": 0.16,
+    "plinthH": 3.8,
+    "floors": 4,
+    "floorH": 3.55
+  },
+  "facades": {
+    "south": {
+      "style": "recessed_bays",
+      "bays": 8,
+      "mullionsPerBay": 3,
+      "evidenceTier": "L1",
+      "entranceCanopy": {
+        "span": 9.2,
+        "canopyY": 3.9,
+        "overhang": 3.0,
+        "withColumns": true,
+        "withSteps": true
+      }
+    },
+    "north": {
+      "style": "recessed_bays",
+      "bays": 8,
+      "mullionsPerBay": 3,
+      "evidenceTier": "L2"
+    },
+    "east": {
+      "style": "recessed_bays",
+      "bays": 4,
+      "mullionsPerBay": 3,
+      "evidenceTier": "L2"
+    },
+    "west": {
+      "style": "recessed_bays",
+      "bays": 4,
+      "mullionsPerBay": 3,
+      "evidenceTier": "L2"
+    }
+  },
+  "roof": {
+    "style": "hollow_parapet",
+    "parapetH": 0.85,
+    "parapetT": 0.52,
+    "skylights": [
+      { "cx": 0, "cz": 0, "length": 18, "width": 4.4, "h": 1.1, "axis": "x" }
+    ],
+    "serviceCores": [
+      { "cx": -12, "cz": -4, "w": 5.2, "d": 5.8, "h": 2.1 },
+      { "cx": 12, "cz": -4, "w": 4.6, "d": 5.0, "h": 1.9, "withVents": false }
+    ]
+  },
+  "localLandscape": {
+    "forecourt": { "cx": 0, "cz": 17.2, "width": 46, "depth": 10 },
+    "hedges": [
+      { "x": -14, "z": 13.8, "w": 11, "d": 1.2, "h": 0.72 },
+      { "x": 14, "z": 13.8, "w": 11, "d": 1.2, "h": 0.72 }
+    ],
+    "flowerBeds": [
+      { "x": -11, "z": 16.5, "length": 6.4, "width": 1.35 },
+      { "x": 11, "z": 16.5, "length": 6.4, "width": 1.35 }
+    ],
+    "treePits": [
+      { "x": -19, "z": 18.5, "size": 1.8 },
+      { "x": 19, "z": 18.5, "size": 1.8 }
+    ]
+  }
+}

@@ -4,6 +4,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { REPO_ROOT, TOOLS_DIR, MAPS_DIR } from './_env.mjs';
 import { acquireChromeLock, LOCK_PATH } from './chrome_lock.mjs';
@@ -28,7 +29,7 @@ const assertCase = (name, cond, detail = '') => {
 };
 
 try {
-  console.log('\n================ [Workflow v3.3 11-Case Cross-Platform Selftest] ================');
+  console.log('\n================ [Workflow v3.4 17-Case Model-Agnostic & Controllable Selftest] ================');
   fs.rmSync(TMP_MAP_DIR, { recursive: true, force: true });
 
   // T1: init-map + full mode coarse shard blocked
@@ -145,7 +146,107 @@ try {
   const t12Logic = runScript(LOGIC_GATE, [`--campus=${TMP_ID}`, '--static-only']);
   assertCase('T12 per-zone drop-in contract specs/zones/gym.contract.json loaded without touching zone_contracts.json', t12Shot.code === 0 && t12Obj?.shots?.length === 5 && t12Logic.code === 0);
 
-  console.log(`\nWORKFLOW_V33_SELFTEST_SUMMARY: PASSED=${passed}, FAILED=${failed}`);
+  // T13: v3.4 scan-grid generates specs/world_manifest.json + specs/GRID_OVERVIEW.svg with buildings & landscapes
+  const t13 = runCli(['scan-grid', `--map=${TMP_ID}`, '--grid=50', '--apply', '--format=json']);
+  let t13Obj = null; try { t13Obj = JSON.parse(t13.out.trim()); } catch {}
+  const manifestAbs = path.join(sDir, 'world_manifest.json');
+  const gridSvgAbs = path.join(sDir, 'GRID_OVERVIEW.svg');
+  assertCase(
+    'T13 scan-grid writes specs/world_manifest.json + GRID_OVERVIEW.svg with grid cells & entities',
+    t13.code === 0 && t13Obj?.applied === true && t13Obj?.buildingCount >= 4 && t13Obj?.landscapeCount >= 1
+      && fs.existsSync(manifestAbs) && fs.existsSync(gridSvgAbs) && fs.readFileSync(gridSvgAbs, 'utf8').includes('<svg'),
+    `code=${t13.code} b=${t13Obj?.buildingCount} l=${t13Obj?.landscapeCount}`
+  );
+
+  // T14: v3.4 status computes machine-verified S0-S5 progression & writes specs/WORLD_STATUS.md
+  const t14 = runCli(['status', `--map=${TMP_ID}`, '--format=json']);
+  let t14Obj = null; try { t14Obj = JSON.parse(t14.out.trim()); } catch {}
+  const hallRow = t14Obj?.rows?.find((r) => r.id === 'hall');
+  const statusMdAbs = path.join(sDir, 'WORLD_STATUS.md');
+  assertCase(
+    'T14 status computes accurate S5 100% locked hall + writes specs/WORLD_STATUS.md progress table',
+    t14.code === 0 && hallRow?.stageCode === 'S5' && hallRow?.pct === 100 && hallRow?.locked === true
+      && fs.existsSync(statusMdAbs) && fs.readFileSync(statusMdAbs, 'utf8').includes('| 全区汇总 |') === false
+      && fs.readFileSync(statusMdAbs, 'utf8').includes('**全区汇总**'),
+    `hall=${JSON.stringify(hallRow)}`
+  );
+
+  // T15: v3.4 fast-gate --format=json outputs structured JSON fix tickets (negative + positive)
+  const badHallBackup = fs.readFileSync(hallFile, 'utf8');
+  fs.writeFileSync(hallFile, badHallBackup.replace(/buildFacade_West/g, 'buildFacade_MissingWest'), 'utf8');
+  const t15Fail = runCli(['fast-gate', `--campus=${TMP_ID}`, '--stage=3bc', '--skip-cad', '--format=json', `--files=${path.relative(REPO_ROOT, hallFile).replace(/\\/g, '/')}`]);
+  let t15FailObj = null; try { t15FailObj = JSON.parse(t15Fail.out.trim()); } catch {}
+  fs.writeFileSync(hallFile, badHallBackup, 'utf8');
+  const t15Pass = runCli(['fast-gate', `--campus=${TMP_ID}`, '--stage=review', '--skip-cad', '--format=json', `--files=${path.relative(REPO_ROOT, hallFile).replace(/\\/g, '/')}`]);
+  let t15PassObj = null; try { t15PassObj = JSON.parse(t15Pass.out.trim()); } catch {}
+  assertCase(
+    'T15 fast-gate --format=json emits actionable fixHint tickets on fail & PASS JSON on green',
+    t15Fail.code !== 0 && t15FailObj?.result === 'FAIL' && Array.isArray(t15FailObj?.tickets)
+      && t15FailObj.tickets.some((t) => t.code === 'MISSING_FACADE_SUBBLOCK' && typeof t.fixHint === 'string' && t.fixHint.length > 10)
+      && t15Pass.code === 0 && t15PassObj?.result === 'PASS' && t15PassObj?.failedCount === 0,
+    `failCode=${t15Fail.code} passCode=${t15Pass.code}`
+  );
+
+  // T16: v3.4 validate-blueprint passes all 4 golden recipes & blocks broken blueprint with fixHint
+  const bpDir = path.join(REPO_ROOT, 'packages', 'world-kits', 'blueprints');
+  const bpFiles = fs.readdirSync(bpDir).filter((f) => f.endsWith('.blueprint.json'));
+  const bpResults = bpFiles.map((f) => {
+    const r = runCli(['validate-blueprint', `--file=packages/world-kits/blueprints/${f}`, '--format=json']);
+    let o = null; try { o = JSON.parse(r.out.trim()); } catch {}
+    return { f, code: r.code, valid: o?.valid === true };
+  });
+  const badBpPath = path.join(sDir, 'bad_test.blueprint.json');
+  fs.writeFileSync(badBpPath, JSON.stringify({
+    schemaVersion: 'campus-blueprint/v1', id: 'bad_bldg', name: 'Bad', style: 'nonexistent_style',
+    footprint: { cx: 0, cz: 0, width: 2, depth: 20, floors: 20, floorH: 3.5 },
+    facades: { south: { style: 'recessed_bays', bays: 4 } }, // missing north/east/west!
+    roof: { style: 'hollow_parapet' },
+    localLandscape: {},
+  }, null, 2), 'utf8');
+  const t16Bad = runCli(['validate-blueprint', `--file=${path.relative(REPO_ROOT, badBpPath).replace(/\\/g, '/')}`, '--format=json']);
+  let t16BadObj = null; try { t16BadObj = JSON.parse(t16Bad.out.trim()); } catch {}
+  assertCase(
+    'T16 validate-blueprint passes all 4 golden JSON recipes & blocks malformed blueprint with fixHints',
+    bpFiles.length >= 4 && bpResults.every((x) => x.code === 0 && x.valid)
+      && t16Bad.code !== 0 && t16BadObj?.valid === false
+      && t16BadObj?.errors?.some((e) => e.code === 'BLUEPRINT_MISSING_FACADE' && e.fixHint),
+    `golden=${JSON.stringify(bpResults)} badErrs=${t16BadObj?.errors?.length}`
+  );
+
+  // T17: v3.4 buildBuildingFromBlueprint compiles all 4 golden JSON blueprints into real 3D Three.js groups with #768 glass & receiveShadow=false hedges
+  const { buildBuildingFromBlueprint } = await import(pathToFileURL(path.join(REPO_ROOT, 'packages', 'world-kits', 'src', 'campus-blueprint-builder.js')).href);
+  const THREE = await import(pathToFileURL(path.join(REPO_ROOT, 'vendor', 'three', 'build', 'three.module.js')).href);
+  let allCompiledOk = true;
+  let compileDetail = '';
+  for (const f of bpFiles) {
+    const bp = JSON.parse(fs.readFileSync(path.join(bpDir, f), 'utf8'));
+    const host = new THREE.Group();
+    const colliders = [];
+    const built = buildBuildingFromBlueprint(host, bp, { addCollider: (...a) => colliders.push(a) });
+    let meshCount = 0, glassTagged = 0, hedgeOk = true, hedgeCount = 0;
+    built.group.traverse((obj) => {
+      if (obj.isMesh) {
+        meshCount++;
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const m of mats) {
+          if (m?.userData?._isWindowGlass || m?.userData?._isSkylightGlass) glassTagged++;
+        }
+        if (obj.userData?._isCampusHedge) {
+          hedgeCount++;
+          if (obj.receiveShadow !== false) hedgeOk = false;
+        }
+      }
+    });
+    const subOk = ['Sub_Facade_South', 'Sub_Facade_North', 'Sub_Facade_East', 'Sub_Facade_West', 'Sub_Roof', 'Sub_LocalLandscape']
+      .every((n) => !!built.subGroups?.[n]);
+    if (!(subOk && meshCount > 0 && glassTagged > 0 && hedgeOk && colliders.length >= 1)) {
+      allCompiledOk = false;
+      compileDetail += `${f}(sub=${subOk},mesh=${meshCount},glass=${glassTagged},hedgeOk=${hedgeOk},col=${colliders.length}) `;
+    }
+  }
+  assertCase('T17 buildBuildingFromBlueprint compiles all 4 golden recipes with 6 subblocks, #768 glass & zero-shadow hedges', allCompiledOk, compileDetail);
+
+  console.log(`\nWORKFLOW_V34_SELFTEST_SUMMARY: PASSED=${passed}, FAILED=${failed}`);
   process.exitCode = failed === 0 ? 0 : 1;
 } finally {
   try { fs.rmSync(TMP_MAP_DIR, { recursive: true, force: true }); } catch {}

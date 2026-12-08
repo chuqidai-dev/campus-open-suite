@@ -1,11 +1,13 @@
-# AGENTS.md — Open-Source 3D Campus / Virtual Map Toolkit AI Rules Template (v3.0)
+# AGENTS.md — Open-Source 3D Campus / Virtual Map Toolkit AI Rules Template (v3.4 Model-Agnostic & Controllable)
 
-> Copy this file to your workspace root as `AGENTS.md` when using AI coding agents (Claude / Cursor / Antigravity / Codex) to build your own 3D campus or virtual map. All commands are cross-platform and use relative paths.
+> Copy this file to your workspace root as `AGENTS.md` when using ANY AI coding agent (**DeepSeek / Qwen / GPT / Claude / Gemini / Cursor / Cline / Windsurf**) to build your own 3D campus or virtual map. All commands are cross-platform and use relative paths.
 >
 > **Single-Source Reference Docs (inside this repo)**:
-> - Full v3.0 Parallel Zone-Sharded Modeling Methodology & 6 Stage Playcards: `WORKFLOW.md`
-> - Full-Stack Art Style Guide (3D Scene / Buildings / Water / Single-Frame Soft-Focus Baked Glass + 3-Time-of-Day Rule / 128×128 Pixel Avatars & Clothing): `docs/ART_STYLE_GUIDE.md`
-> - 3-Pillar Open-Source Architecture: `OPEN_SOURCE_ARCHITECTURE.md`
+> - Full v3.4 Model-Agnostic & Controllable Modeling Methodology & 6 Stage Playcards: `WORKFLOW.md`
+> - Atomic Model-Agnostic Step Prompts (≤1,500 tokens/step for DeepSeek/Cursor/Claude/Gemini): `docs/prompts/README.md`
+> - Declarative Building Blueprint Recipes (`campus-blueprint/v1`): `packages/world-kits/blueprints/README.md`
+> - Full-Stack Art Style Guide (3D Scene / Buildings / Water / `#768` Physical Glass + 3-Time-of-Day Rule / 128×128 Pixel Avatars & Clothing): `docs/ART_STYLE_GUIDE.md`
+> - Monorepo Architecture: `docs/ARCHITECTURE.md`
 
 ## 1. Core vs Custom Boundary (Strict Separation)
 - **Core Toolkit (`core/<topic>` branch)**: `demo3d/main.js`, `demo3d/pixel-*.js`, `demo3d/character.js`, `demo3d/zones/campus-(arch|garden|water|sports|prefab)-kit.js`, `demo3d/zones/campus-material-presets.js`, `tools/*.mjs`. Keep 100% map-agnostic.
@@ -20,8 +22,12 @@ Run `node tools/campus_cli.mjs route --task=<tweak|zone|expand|parallel|new>` be
 - **`parallel` (L2 Large-Area Parallel High-Precision — ★ Recommended v3.0)**: Semantic zone partitioning + L1/L2/L3 tiering (**CP1**) → freeze `<id>-plan.js` (`zoneContracts`) + `campus_cli shard-zones --map=<id> --zones="..." --apply` → **3A Skeleton Freeze (CP2)** → **N parallel Workers each owning 1 standalone `zones/<id>-<zone>.js`** → **Author-vs-Reviewer (`verify_shot --compare-ref` 5-dim critique)** + cross-zone `iterate --contact-sheet` (**CP3**) → `check --all-gates`.
 - **`new` (L2 Full)**: Brand-new campus/map → full Stage 0 → 1(**CP1**) → 2(`shard-zones`) → 3A(**CP2**) → 3B/3C parallel → 4 Author-vs-Reviewer(**CP3**) → 5 → 6.
 
-## 3. Core v3.3 Methodology Rules (Zero-Deviation Lock: No Hallucination / No Omission / No Laziness / No Unapproved Shortcuts)
-0. **Zero-Autonomy-Deviation Lock**: AI agents MUST NEVER invent shortcuts, merge zones to "save time", skip `shard-zones`, skip any facade sub-block, leave empty boilerplate groups, skip `CP1/CP2/CP3`, or bypass independent `--compare-ref` review sign-off. Any deviation from the prescribed route requires explicit user approval first.
+## 3. Core v3.4 Methodology Rules (Model-Agnostic × Spatial Progress Ledger × Zero-Deviation Lock)
+0. **Spatial Grid First & Mandatory Progress Table (`scan-grid` → `status`)**:
+   - **Step 1 for ANY new or expanded area**: Run `node packages/workflow-tools/src/campus_cli.mjs scan-grid --map=<id> --grid=50 --apply` to freeze the coordinate grid (`specs/world_manifest.json` + `specs/GRID_OVERVIEW.svg`) and register every building & landscape entity BEFORE writing 3D geometry.
+   - **Mandatory Progress Table Every Iteration**: Before starting and right after finishing any optimization pass, run `node packages/workflow-tools/src/campus_cli.mjs status --map=<id>` (outputs `specs/WORLD_STATUS.md` or `--format=json`) and show the machine-verified `S0–S5 (0%–100%)` completion table to the user. NEVER self-report fake percentages; NEVER touch entities marked `🔒` (`S5 100%`).
+   - **Model-Agnostic Blueprint & JSON Repair Loop (for DeepSeek / Qwen / Text-Only LLMs)**: Prefer declarative JSON blueprints (`packages/world-kits/blueprints/*.blueprint.json` + `buildBuildingFromBlueprint()`) validated via `campus_cli validate-blueprint --file=... --format=json`, and use `campus_cli fast-gate --campus=<id> --stage=3bc --format=json` to consume structured machine fix tickets without needing vision capabilities.
+   - **Zero-Autonomy-Deviation Lock**: AI agents MUST NEVER invent shortcuts, merge zones to "save time", skip `scan-grid`, skip `shard-zones`, skip any facade sub-block, leave empty boilerplate groups, skip `CP1/CP2/CP3`, or bypass independent `--compare-ref` review sign-off. Any deviation from the prescribed route requires explicit user approval first.
 1. **Layered Freeze (Do NOT Build Everything in One Giant Pass)**:
    - **Stage 2 (2D Topology & Single-Source Contract Freeze)**: Lock `<id>-plan.js` (≥14-pt organic water, ≥12-pt organic lawns, roads, `R≥3.5m` rounded corners, arch/drive endpoints, crosswalks, elevation stack with `≥25–30mm` layer gaps), scaffold parallel/incremental modules via `campus_cli shard-zones --mode=<full|incremental> --apply` (which auto-maintains single-source-of-truth `specs/zone_contracts.json` + auto-wired `zones/<id>-zone-registry.js`, read directly by `logic_gate.mjs` and `verify_shot.mjs --zone`), and pass `fast-gate --stage=2`.
    - **Stage 3A (Skeleton Freeze → CP2)**: Build ground slabs, roads/corners (`fillCornerPocket: true`), water banks, and plain building massing/openings ONLY. **DO NOT place a single tree, lamp, bench, or flowerbed until 3A passes `fast-gate --stage=3a` and CP2!**

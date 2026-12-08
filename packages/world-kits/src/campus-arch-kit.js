@@ -617,18 +617,21 @@ export function createArchPalette({
     emissiveIntensity: gp.emissiveIntensity,
   }, 'clean_matte');
   glassMatte.userData._archGlassPreset = gp.id;
+  glassMatte.userData._isWindowGlass = true;
   const glassMatteAlt = mk(0xffffff, 0.88, 0.0, {
     map: glassTexB,
     emissive: gp.emissive,
     emissiveIntensity: gp.emissiveIntensity,
   }, 'clean_matte');
   glassMatteAlt.userData._archGlassPreset = gp.id;
+  glassMatteAlt.userData._isWindowGlass = true;
   const glassDark = mk(0xffffff, 0.90, 0.0, {
     map: glassDarkTex,
     emissive: gp.emissive,
     emissiveIntensity: Math.max(0.06, gp.emissiveIntensity - 0.04),
   }, 'clean_matte');
   glassDark.userData._archGlassPreset = `${gp.id}_dark`;
+  glassDark.userData._isWindowGlass = true;
   // 精工护栏夹胶玻璃（清透淡青灰，不抢建筑主体的 1.5px 描边）
   const railGlass = _makeDisposableMat({
     color: 0x88b4cc,
@@ -665,11 +668,15 @@ export function createArchPalette({
     glassMatteAlt,
     glassDark,
     railGlass,
-    skylightGlass:  mk(0xffffff, 0.88, 0.0, {
-      map: glassTexA,
-      emissive: 0x122436,
-      emissiveIntensity: 0.10,
-    }, 'clean_matte'),
+    skylightGlass:  (() => {
+      const sm = mk(0xffffff, 0.88, 0.0, {
+        map: glassTexA,
+        emissive: 0x122436,
+        emissiveIntensity: 0.10,
+      }, 'clean_matte');
+      sm.userData._isSkylightGlass = true;
+      return sm;
+    })(),
     mullionDark:    mk(hex.mullionDark, 0.82, 0.04, null, 'clean_matte'),
     mullionSilver:  mk(hex.mullionSilver, 0.76, 0.06, null, 'clean_matte'),
     mullionWarmGray:mk(hex.mullionWarmGray, 0.80, 0.04, null, 'clean_matte'),

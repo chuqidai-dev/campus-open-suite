@@ -1,0 +1,64 @@
+{
+  "schemaVersion": "campus-blueprint/v1",
+  "id": "concrete_design_studio",
+  "name": "极简百叶创客工坊（样板）",
+  "style": "minimalist_concrete",
+  "glassPreset": "deep_slate",
+  "footprint": {
+    "cx": 36,
+    "cz": 24,
+    "width": 28,
+    "depth": 20,
+    "baseY": 0.16,
+    "plinthH": 3.8,
+    "floors": 3,
+    "floorH": 3.7
+  },
+  "facades": {
+    "south": {
+      "style": "colonnade_upper_bays",
+      "bays": 6,
+      "colonnadeDepth": 2.6,
+      "finCountPerBay": 2,
+      "evidenceTier": "L2",
+      "portal": { "span": 10.5, "height": 10.0, "overhang": 1.5 }
+    },
+    "north": {
+      "style": "recessed_bays",
+      "bays": 6,
+      "finCountPerBay": 2,
+      "evidenceTier": "L2"
+    },
+    "east": {
+      "style": "fluted_fins",
+      "ribPitch": 0.95,
+      "evidenceTier": "L2"
+    },
+    "west": {
+      "style": "fluted_fins",
+      "ribPitch": 0.95,
+      "evidenceTier": "L2"
+    }
+  },
+  "roof": {
+    "style": "hollow_parapet",
+    "parapetH": 0.9,
+    "skylights": [
+      { "cx": 0, "cz": 0, "length": 12, "width": 3.6, "h": 0.95, "axis": "x" }
+    ],
+    "serviceCores": [
+      { "cx": -7, "cz": -4, "w": 4.2, "d": 4.6, "h": 1.8 }
+    ]
+  },
+  "localLandscape": {
+    "restBays": [
+      { "x": -11, "z": 13.5, "rotY": 0, "benchCount": 2 }
+    ],
+    "flowerBeds": [
+      { "x": 8, "z": 13.0, "length": 6.0, "width": 1.35 }
+    ],
+    "hedges": [
+      { "x": 0, "z": -12.0, "w": 18.0, "d": 1.1, "h": 0.72 }
+    ]
+  }
+}

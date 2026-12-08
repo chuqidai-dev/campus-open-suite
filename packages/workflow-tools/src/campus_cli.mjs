@@ -1,24 +1,36 @@
 #!/usr/bin/env node
 /**
- * Cross-Platform Zero-Hardcoded Workflow v3.3 Unified CLI (campus_cli.mjs)
- * Works seamlessly in BOTH Monorepo (`campus-open-suite`) and Standalone (`campus-art-engine`) layouts!
+ * Cross-Platform Zero-Hardcoded Workflow v3.4 Unified CLI (campus_cli.mjs)
+ * Model-Agnostic (Claude / Gemini / GPT / DeepSeek / Qwen / Cursor / Cline) &
+ * Controllable Spatial State-Machine Toolchain.
  *
  * Subcommands:
- *   route        --task=tweak|zone|expand|parallel|new
- *   init-map     --id=<id> --name="<name>" [--dry-run] [--force]
- *   shard-zones  --map=<id> --zones="zoneA:L1,zoneB:L1,env:ENV" [--mode=full|incremental] [--dry-run|--apply]
- *   fast-gate    --campus=<id> [--stage=2|3a|3bc|review] [--files=...] [--skip-cad]
- *   iterate      --campus=<id> --round=<1|2|3> [--contact-sheet] [--out=<dir>]
- *   check        --campus=<id> [--all-gates] [--with-logic] [--with-flicker] [--with-review]
- *   hygiene      Run open-source security/privacy/brand hygiene scan
- *   devlog       --author=<name> --tag=<tag> --summary="..." --verified="..." --unverified="..."
- *   publish-git  --msg="..." [--apply] [--push]
+ *   route              --task=tweak|zone|expand|parallel|new
+ *   init-map           --id=<id> --name="<name>" [--dry-run] [--force]
+ *   scan-grid          --map=<id> [--grid=50] [--width=300 --depth=300] [--apply] [--format=json]
+ *   status             --map=<id> [--format=table|json] [--no-write]
+ *   shard-zones        --map=<id> --zones="zoneA:L1,zoneB:L1,env:ENV" [--mode=full|incremental] [--per-zone] [--dry-run|--apply]
+ *   validate-blueprint --file=<path> [--format=text|json]
+ *   fast-gate          --campus=<id> [--stage=2|3a|3bc|review] [--files=...] [--skip-cad] [--format=text|json]
+ *   iterate            --campus=<id> --round=<1|2|3> [--contact-sheet] [--out=<dir>]
+ *   check              --campus=<id> [--all-gates] [--with-logic] [--with-flicker] [--with-review]
+ *   hygiene            Run open-source security/privacy/brand hygiene scan
+ *   devlog             --author=<name> --tag=<tag> --summary="..." --verified="..." --unverified="..."
+ *   publish-git        --msg="..." [--apply] [--push]
  */
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 import { REPO_ROOT, TOOLS_DIR, MAPS_DIR, IS_MONOREPO, resolveMapFiles, loadZoneContracts } from './_env.mjs';
+import {
+  scanGrid,
+  computeWorldStatus,
+  REQUIRED_FACADE_FNS,
+  extractFunctionBody,
+  isFacadeBodySubstantive,
+} from './world_progress.mjs';
 
 const NODE_BIN = process.execPath;
 
@@ -47,84 +59,57 @@ function parseArgs(argv) {
   return { cmd, opts, passthrough };
 }
 
-function runNodeScript(scriptPath, args = [], timeoutMs = 240_000) {
-  const res = spawnSync(NODE_BIN, [scriptPath, ...args], { cwd: REPO_ROOT, stdio: 'inherit', timeout: timeoutMs });
+function runNodeScript(scriptPath, args = [], { timeoutMs = 240_000, quiet = false } = {}) {
+  const res = spawnSync(NODE_BIN, [scriptPath, ...args], {
+    cwd: REPO_ROOT,
+    encoding: 'utf8',
+    stdio: quiet ? ['ignore', 'pipe', 'pipe'] : 'inherit',
+    timeout: timeoutMs,
+  });
   if (res.error?.code === 'ETIMEDOUT') {
-    console.error(`COMMAND_TIMEOUT: ${path.basename(scriptPath)} exceeded ${timeoutMs / 1000}s`);
-    return 124;
+    if (!quiet) console.error(`COMMAND_TIMEOUT: ${path.basename(scriptPath)} exceeded ${timeoutMs / 1000}s`);
+    return { status: 124, output: `COMMAND_TIMEOUT: ${path.basename(scriptPath)}` };
   }
-  return res.status ?? 1;
+  return { status: res.status ?? 1, output: quiet ? `${res.stdout || ''}\n${res.stderr || ''}`.trim() : '' };
 }
 
 function gitOut(args) {
   return execFileSync('git', args, { cwd: REPO_ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 }
 
-function extractFunctionBody(src, fnName) {
-  const re = new RegExp(`function\\s+${fnName}\\s*\\([^)]*\\)\\s*\\{`);
-  const m = re.exec(src);
-  if (!m) return null;
-  let i = m.index + m[0].length, depth = 1, inStr = null, inLine = false, inBlock = false;
-  const start = i;
-  while (i < src.length && depth > 0) {
-    const ch = src[i], next = src[i + 1];
-    if (inLine) { if (ch === '\n') inLine = false; i++; continue; }
-    if (inBlock) { if (ch === '*' && next === '/') { inBlock = false; i += 2; continue; } i++; continue; }
-    if (inStr) { if (ch === '\\') { i += 2; continue; } if (ch === inStr) inStr = null; i++; continue; }
-    if (ch === '/' && next === '/') { inLine = true; i += 2; continue; }
-    if (ch === '/' && next === '*') { inBlock = true; i += 2; continue; }
-    if (ch === "'" || ch === '"' || ch === '`') { inStr = ch; i++; continue; }
-    if (ch === '{') depth++; else if (ch === '}') depth--;
-    i++;
-  }
-  return depth === 0 ? src.slice(start, i - 1) : null;
-}
-
-function isFacadeBodySubstantive(body) {
-  if (!body) return false;
-  const cleaned = body
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/\/\/[^\n]*/g, '')
-    .replace(/(?:const|let|var)\s+[A-Za-z_$][\w$]*\s*=\s*new\s+THREE\.Group\s*\(\s*\)\s*;?/g, '')
-    .replace(/[A-Za-z_$][\w$]*\.name\s*=\s*['"`][^'"`]*['"`]\s*;?/g, '')
-    .replace(/void\s+[A-Za-z_$][\w$.]*\s*;?/g, '')
-    .replace(/parent\.add\s*\([^)]*\)\s*;?/g, '')
-    .replace(/return\s+[A-Za-z_$][\w$]*\s*;?/g, '')
-    .replace(/[;\s{}]/g, '');
-  if (cleaned.length < 8) return false;
-  return /(\.\s*[A-Za-z_$][\w$]*\s*\(|new\s+[A-Za-z_$][\w$.]*\s*\(|[A-Za-z_$][\w$]*\s*\()/.test(cleaned);
-}
-
 function cmdHelp() {
-  console.log(`Open-Source 3D Campus Workflow CLI (campus_cli.mjs · v3.3 Cross-Platform)
+  console.log(`Open-Source 3D Campus Workflow CLI (campus_cli.mjs · v3.4 Model-Agnostic & Controllable)
 Usage: node ${path.relative(REPO_ROOT, path.join(TOOLS_DIR, 'campus_cli.mjs')).replace(/\\/g, '/')} <command> [options]
 
 Commands:
-  route        --task=tweak|zone|expand|parallel|new
-  init-map     --id=<id> --name="<name>" [--dry-run] [--force]
-  shard-zones  --map=<id> --zones="zoneA:L1,zoneB:L1,env:ENV" [--mode=full|incremental] [--dry-run|--apply]
-  fast-gate    --campus=<id> [--stage=2|3a|3bc|review] [--files=...] [--skip-cad]
-  iterate      --campus=<id> --round=<1|2|3> [--contact-sheet] [--out=<dir>]
-  check        --campus=<id> [--all-gates] [--with-logic] [--with-flicker] [--with-review]
-  hygiene      Open-source secret / privacy / hardcoded-path scanner
-  devlog       Append verified entry to docs/DEVLOG.md
-  publish-git  Pre-commit & pre-push safety guard (default dry-run)`);
+  route              --task=tweak|zone|expand|parallel|new
+  init-map           --id=<id> --name="<name>" [--dry-run] [--force]
+  scan-grid          --map=<id> [--grid=50] [--width=300 --depth=300] [--apply] [--format=json]
+  status             --map=<id> [--format=table|json] [--no-write]
+  shard-zones        --map=<id> --zones="zoneA:L1,zoneB:L1,env:ENV" [--mode=full|incremental] [--per-zone] [--dry-run|--apply]
+  validate-blueprint --file=<path> [--format=text|json]
+  fast-gate          --campus=<id> [--stage=2|3a|3bc|review] [--files=...] [--skip-cad] [--format=text|json]
+  iterate            --campus=<id> --round=<1|2|3> [--contact-sheet] [--out=<dir>]
+  check              --campus=<id> [--all-gates] [--with-logic] [--with-flicker] [--with-review]
+  hygiene            Open-source secret / privacy / hardcoded-path scanner
+  devlog             Append verified entry to docs/DEVLOG.md
+  publish-git        Pre-commit & pre-push safety guard (default dry-run)`);
 }
 
 function cmdRoute(opts) {
   const task = String(opts.task || 'parallel').trim().toLowerCase();
   const routes = {
     tweak: 'L0 Fast Tweak (<=1m): edit file -> fast-gate --files=<file> --skip-cad -> F5 inspect',
-    zone: 'L1 Single-Zone Refinement: shard-zones --mode=incremental -> fill 6-facade card -> fast-gate --stage=3bc -> verify_shot --zone=<id> --compare-ref -> fast-gate --stage=review -> flicker_gate',
-    expand: 'L2 District Expansion: audit(CP1) -> plan+shard-zones(--mode=incremental) -> fast-gate --stage=2 -> 3A skeleton(CP2) -> parallel 6-facade -> review(CP3) -> check --all-gates',
-    parallel: 'L2 Large-Area Parallel High-Precision (v3.3 Recommended): audit(CP1) -> shard-zones --mode=full(~1 shard/35,000m^2) -> 3A freeze(CP2) -> N parallel 6-facade Workers -> independent Reviewer verify_shot --zone/--compare-ref + fast-gate --stage=review(CP3) -> check --all-gates',
-    new: 'L2 Brand-New Map: init-map -> audit(CP1) -> shard-zones --mode=full -> 3A freeze(CP2) -> parallel 6-facade -> review(CP3) -> check --all-gates -> devlog',
+    zone: 'L1 Single-Zone Refinement: status -> shard-zones --mode=incremental -> blueprint or 6-facade card -> fast-gate --stage=3bc [--format=json] -> verify_shot --zone=<id> --compare-ref -> fast-gate --stage=review -> flicker_gate -> status',
+    expand: 'L2 District Expansion: scan-grid --apply -> status -> audit(CP1) -> plan+shard-zones(--mode=incremental) -> fast-gate --stage=2 -> 3A skeleton(CP2) -> parallel blueprint/6-facade -> review(CP3) -> check --all-gates -> status',
+    parallel: 'L2 Large-Area Parallel High-Precision (v3.4 Recommended): scan-grid --apply -> status -> audit(CP1) -> shard-zones --mode=full(~1 shard/35,000m^2) -> 3A freeze(CP2) -> N parallel blueprint/6-facade Workers -> independent Reviewer verify_shot --zone/--compare-ref + fast-gate --stage=review(CP3) -> check --all-gates -> status',
+    new: 'L2 Brand-New Map: init-map -> scan-grid --apply -> status -> audit(CP1) -> shard-zones --mode=full -> 3A freeze(CP2) -> parallel blueprint/6-facade -> review(CP3) -> check --all-gates -> status -> devlog',
   };
   if (!routes[task]) {
     console.error('INVALID_TASK: tweak | zone | expand | parallel | new');
     process.exit(1);
   }
-  console.log(`\n================ v3.3 任务路由 (${task}) ================`);
+  console.log(`\n================ v3.4 任务路由 (${task}) ================`);
   console.log(`  ${routes[task]}`);
   console.log('=========================================================\n');
 }
@@ -298,37 +283,152 @@ function cmdShardZones(opts) {
   }
 }
 
+async function cmdScanGrid(opts) {
+  const res = await scanGrid(opts);
+  const jsonMode = String(opts.format || '').toLowerCase() === 'json';
+  if (jsonMode) {
+    console.log(JSON.stringify({
+      command: 'scan-grid',
+      mapId: res.manifest.mapId,
+      applied: res.applied,
+      grid: res.manifest.grid,
+      buildingCount: res.buildingCount,
+      landscapeCount: res.landscapeCount,
+      manifestPath: path.relative(REPO_ROOT, res.manifestPath).replace(/\\/g, '/'),
+      svgPath: path.relative(REPO_ROOT, res.svgPath).replace(/\\/g, '/'),
+      entities: res.manifest.entities,
+    }, null, 2));
+    return;
+  }
+  const g = res.manifest.grid;
+  console.log(`\n================ [v3.4 scan-grid] map=${res.manifest.mapId} (${res.applied ? 'APPLY' : 'DRY-RUN'}) ================`);
+  console.log(`  Grid: X∈[${g.minX}, ${g.maxX}]m, Z∈[${g.minZ}, ${g.maxZ}]m | step=${g.stepM}m (${g.cols}×${g.rows} cells)`);
+  console.log(`  Discovered Entities: ${res.buildingCount} buildings + ${res.landscapeCount} landscapes = ${res.manifest.entities.length} total`);
+  if (res.applied) {
+    console.log(`  [WRITTEN] ${path.relative(REPO_ROOT, res.manifestPath).replace(/\\/g, '/')}`);
+    console.log(`  [WRITTEN] ${path.relative(REPO_ROOT, res.svgPath).replace(/\\/g, '/')}`);
+  } else {
+    console.log('  [DRY-RUN] Re-run with --apply to write specs/world_manifest.json & specs/GRID_OVERVIEW.svg');
+  }
+  console.log('========================================================================\n');
+}
+
+async function cmdStatus(opts) {
+  const res = await computeWorldStatus({
+    map: opts.map || opts.campus || 'starter-template',
+    writeMd: !opts['no-write'],
+  });
+  const jsonMode = String(opts.format || '').toLowerCase() === 'json';
+  if (jsonMode) {
+    console.log(JSON.stringify({
+      command: 'status',
+      mapId: res.mapId,
+      overallPct: res.overallPct,
+      buildingPct: res.buildingPct,
+      landscapePct: res.landscapePct,
+      totalEntities: res.totalEntities,
+      buildingCount: res.buildingCount,
+      landscapeCount: res.landscapeCount,
+      doneCount: res.doneCount,
+      nextRecommendedTarget: res.nextRecommendedTarget,
+      grid: res.grid,
+      statusMdPath: path.relative(REPO_ROOT, res.statusMdPath).replace(/\\/g, '/'),
+      rows: res.rows,
+    }, null, 2));
+    return;
+  }
+  console.log('\n' + res.markdown);
+  if (!opts['no-write']) {
+    console.log(`STATUS_WRITTEN: ${path.relative(REPO_ROOT, res.statusMdPath).replace(/\\/g, '/')}`);
+  }
+}
+
+async function cmdValidateBlueprint(opts) {
+  const fileArg = String(opts.file || '').trim();
+  const jsonMode = String(opts.format || '').toLowerCase() === 'json';
+  if (!fileArg) {
+    console.error('Usage: validate-blueprint --file=<path-to-blueprint.json> [--format=text|json]');
+    process.exit(1);
+  }
+  const abs = path.resolve(REPO_ROOT, fileArg);
+  const schemaPath = path.join(REPO_ROOT, 'packages', 'world-kits', 'src', 'blueprint-schema.js');
+  if (!fs.existsSync(schemaPath)) {
+    console.error('BLUEPRINT_SCHEMA_MISSING:', schemaPath);
+    process.exit(1);
+  }
+  const { validateBuildingBlueprint } = await import(pathToFileURL(schemaPath).href);
+  let data = null;
+  try {
+    data = JSON.parse(fs.readFileSync(abs, 'utf8'));
+  } catch (err) {
+    const out = { valid: false, file: fileArg, errors: [{ code: 'JSON_PARSE_ERROR', field: '$', message: err?.message || String(err), fixHint: 'Fix JSON syntax errors (trailing commas / unquoted keys).' }], warnings: [] };
+    if (jsonMode) console.log(JSON.stringify(out, null, 2));
+    else console.error('❌ [JSON_PARSE_ERROR]', out.errors[0].message);
+    process.exit(1);
+  }
+  const result = validateBuildingBlueprint(data);
+  if (jsonMode) {
+    console.log(JSON.stringify({ file: path.relative(REPO_ROOT, abs).replace(/\\/g, '/'), ...result }, null, 2));
+  } else {
+    console.log(`BLUEPRINT_VALIDATE [${path.relative(REPO_ROOT, abs).replace(/\\/g, '/')}]: ${result.valid ? 'PASS' : 'FAIL'} (errors=${result.errors.length}, warnings=${result.warnings.length})`);
+    for (const e of result.errors) console.error(`  ❌ [${e.code}] ${e.field}: ${e.message} -> Fix: ${e.fixHint}`);
+    for (const w of result.warnings) console.warn(`  ⚠️ [${w.code}] ${w.field}: ${w.message}`);
+  }
+  process.exit(result.valid ? 0 : 1);
+}
+
 function cmdFastGate(opts) {
   const campus = String(opts.campus || '').trim().toLowerCase();
   const stage = String(opts.stage || '').trim().toLowerCase();
   const files = opts.files ? String(opts.files) : '';
   const skipCad = !!opts['skip-cad'] || !campus || campus === 'none';
-  let fail = 0;
+  const jsonMode = String(opts.format || '').toLowerCase() === 'json';
+  const tickets = [];
+  const addTicket = (code, file, symbol, message, fixHint, severity = 'ERROR') => {
+    tickets.push({ code, severity, file, symbol, message, fixHint });
+    if (!jsonMode) console.error(`❌ [${code}] ${file}${symbol ? ':' + symbol : ''} — ${message}`);
+  };
 
-  console.log(`\n=== [v3.3 Fast Gate] campus=${campus || 'N/A'} stage=${stage || 'any'} ===`);
-  if (runNodeScript(path.join(TOOLS_DIR, 'verify_demo3d.mjs'), files ? [`--file=${files}`] : []) !== 0) fail++;
-  if (!skipCad && runNodeScript(path.join(TOOLS_DIR, 'logic_gate.mjs'), [`--campus=${campus}`, '--static-only']) !== 0) fail++;
+  if (!jsonMode) console.log(`\n=== [v3.4 Fast Gate] campus=${campus || 'N/A'} stage=${stage || 'any'} ===`);
+  const vr = runNodeScript(path.join(TOOLS_DIR, 'verify_demo3d.mjs'), files ? [`--file=${files}`] : [], { quiet: jsonMode });
+  if (vr.status !== 0) {
+    addTicket('STATIC_VERIFY_FAIL', files || 'all', 'verify_demo3d', 'Syntax, relative import, or static flicker rule failed.', 'Run `npm run verify` and fix reported syntax/import/material errors.');
+  }
+  let cadFailed = false;
+  if (!skipCad) {
+    const lr = runNodeScript(path.join(TOOLS_DIR, 'logic_gate.mjs'), [`--campus=${campus}`, '--static-only'], { quiet: jsonMode });
+    if (lr.status !== 0) {
+      cadFailed = true;
+      addTicket('CAD_LOGIC_FAIL', `maps/${campus}`, 'logic_gate', 'CAD topology / elevation stack / overlap gate failed.', `Run logic_gate.mjs --campus=${campus} --static-only and fix elevation/overlap issues.`);
+    }
+  }
 
   if (campus && campus !== 'none') {
     const mf = resolveMapFiles(campus);
-    const reqFns = ['buildFacade_South', 'buildFacade_North', 'buildFacade_East', 'buildFacade_West', 'buildRoof_And_Parapet', 'buildLocal_Landscape'];
+    const reqFns = REQUIRED_FACADE_FNS;
     const loaded = loadZoneContracts(campus);
     const contracts = loaded.zoneContracts;
-    for (const e of loaded.errors) { console.error('❌ [INVALID_ZONE_CONTRACT_JSON]', e); fail++; }
+    for (const e of loaded.errors) {
+      addTicket('INVALID_ZONE_CONTRACT_JSON', `maps/${campus}/specs`, 'zone_contracts', e, 'Fix malformed JSON in specs/zone_contracts.json or specs/zones/*.contract.json.');
+    }
     const strictBody = stage === '3bc' || stage === 'review';
     if (fs.existsSync(mf.zonesDir)) {
       for (const zf of fs.readdirSync(mf.zonesDir).filter((f) => f.endsWith('.js') && !/-env\.js$|-zone-registry\.js$/i.test(f))) {
+        const relZf = path.relative(REPO_ROOT, path.join(mf.zonesDir, zf)).replace(/\\/g, '/');
         const txt = fs.readFileSync(path.join(mf.zonesDir, zf), 'utf8');
         const missing = reqFns.filter((fn) => !txt.includes(fn));
-        if (missing.length) { console.error(`❌ [MISSING_FACADE_SUBBLOCK] ${zf}: ${missing.join(', ')}`); fail++; }
+        if (missing.length) {
+          addTicket('MISSING_FACADE_SUBBLOCK', relZf, missing.join(','), `Missing required 6-facade subblock(s): ${missing.join(', ')}`, 'Implement all 6 functions: buildFacade_South/North/East/West, buildRoof_And_Parapet, buildLocal_Landscape.');
+        }
         if (strictBody) {
-          if (/\/\/\s*TODO\(/.test(txt)) { console.error(`❌ [EMPTY_FACADE_STUB] ${zf} has unresolved TODO(...)`); fail++; }
+          if (/\/\/\s*TODO\(/.test(txt)) {
+            addTicket('EMPTY_FACADE_STUB', relZf, 'TODO', 'Unresolved TODO(...) stub left in zone file.', 'Replace TODO(...) with substantive 3D geometry or buildBuildingFromBlueprint() calls.');
+          }
           for (const fn of reqFns) {
             if (missing.includes(fn)) continue;
             const body = extractFunctionBody(txt, fn);
             if (body !== null && !isFacadeBodySubstantive(body)) {
-              console.error(`❌ [EMPTY_FACADE_BODY] ${zf}:${fn}() has no substantive geometry`);
-              fail++;
+              addTicket('EMPTY_FACADE_BODY', relZf, `${fn}()`, `${fn}() has no substantive geometry.`, `Add real 3D meshes / arch-kit calls / blueprint builder calls inside ${fn}().`);
             }
           }
         }
@@ -338,45 +438,80 @@ function cmdFastGate(opts) {
       for (const c of contracts) {
         if (!c || c.tier === 'ENV') continue;
         if (!Number.isFinite(c.minX) || !Number.isFinite(c.maxX) || !Number.isFinite(c.minZ) || !Number.isFinite(c.maxZ)) {
-          console.error(`❌ [UNFILLED_ZONE_CONTRACT] ${c.id} bounds are null`); fail++;
+          addTicket('UNFILLED_ZONE_CONTRACT', `maps/${campus}/specs/zone_contracts.json`, c.id, `${c.id} bounds (minX/maxX/minZ/maxZ) are null.`, `Fill numeric minX, maxX, minZ, maxZ for zone "${c.id}".`);
         } else {
           const span = Math.max(Math.abs(c.maxX - c.minX), Math.abs(c.maxZ - c.minZ));
-          if (span > (c.maxSpanM || (c.tier === 'L1' ? 180 : 220))) {
-            console.error(`❌ [ZONE_CONTRACT_TOO_COARSE] ${c.id} span=${span.toFixed(0)}m`); fail++;
+          const maxAllow = c.maxSpanM || (c.tier === 'L1' ? 180 : 220);
+          if (span > maxAllow) {
+            addTicket('ZONE_CONTRACT_TOO_COARSE', `maps/${campus}/specs/zone_contracts.json`, c.id, `${c.id} span=${span.toFixed(0)}m exceeds max ${maxAllow}m.`, `Subdivide zone "${c.id}" into smaller shards (<= ${maxAllow}m).`);
           }
         }
         if (strictBody && (!Array.isArray(c.buildingsOwned) || !c.buildingsOwned.length)) {
-          console.error(`❌ [UNFILLED_ZONE_CONTRACT] ${c.id} buildingsOwned is empty`); fail++;
+          addTicket('UNFILLED_ZONE_CONTRACT', `maps/${campus}/specs/zone_contracts.json`, c.id, `${c.id} buildingsOwned is empty.`, `Populate buildingsOwned array for zone "${c.id}".`);
         }
       }
     }
     if (strictBody && fs.existsSync(mf.specsDir)) {
       for (const bc of fs.readdirSync(mf.specsDir).filter((f) => f.endsWith('_breakdown.md'))) {
+        const relBc = `specs/${bc}`;
         const txt = fs.readFileSync(path.join(mf.specsDir, bc), 'utf8');
         const [sec1 = '', sec2 = ''] = txt.split(/^##\s+二、/m);
         if (/<待填[^>]*>/.test(sec1.replace(/^>[^\n]*/gm, ''))) {
-          console.error(`❌ [UNFILLED_FACADE_BREAKDOWN_CARD] specs/${bc}`); fail++;
+          addTicket('UNFILLED_FACADE_BREAKDOWN_CARD', relBc, 'Section1', `Unfilled <待填> placeholders in ${relBc} Section I.`, `Complete all 6 facade evidence rows in ${relBc} Section I.`);
         }
         if (stage === 'review') {
           const rev = sec2.match(/独立评审员\*{0,2}\s*[：:]\s*([^\r\n]+)/);
           if (!rev || !rev[1].trim() || /<待填/.test(rev[1])) {
-            console.error(`❌ [REVIEW_SIGN_OFF_INCOMPLETE] specs/${bc} missing reviewer signature`); fail++;
+            addTicket('REVIEW_SIGN_OFF_INCOMPLETE', relBc, 'Reviewer', `${relBc} missing independent reviewer signature.`, `Fill "独立评审员" in ${relBc} Section II.`);
           }
           for (const key of ['南立面', '北立面', '东立面', '西立面', '屋顶与紧邻景观']) {
             const line = sec2.split(/\r?\n/).find((ln) => ln.includes(`| **${key}`) || ln.includes(`| ${key}`));
             const verdict = line ? (line.split('|').map((s) => s.trim()).filter(Boolean)[3] || '') : '';
-            if (/FAIL/i.test(verdict)) { console.error(`❌ [REVIEW_HAS_FAIL] specs/${bc} ${key}`); fail++; }
-            else if (!/(PASS|L3待补拍)/i.test(verdict)) { console.error(`❌ [REVIEW_SIGN_OFF_INCOMPLETE] specs/${bc} ${key}`); fail++; }
+            if (/FAIL/i.test(verdict)) {
+              addTicket('REVIEW_HAS_FAIL', relBc, key, `${relBc} ${key} verdict is FAIL.`, `Fix the defects noted for ${key} and re-verify with verify_shot --compare-ref.`);
+            } else if (!/(PASS|L3待补拍)/i.test(verdict)) {
+              addTicket('REVIEW_SIGN_OFF_INCOMPLETE', relBc, key, `${relBc} ${key} verdict is not signed (PASS or L3待补拍).`, `Complete independent 5-dimension review for ${key}.`);
+            }
           }
           if (/L1实拍|L1/i.test(sec1.replace(/证据等级\s*\([^)]*\)/g, '')) && !/_compare\.png|compare_[^\s|]*\.png/i.test(sec2)) {
-            console.error(`❌ [REVIEW_MISSING_COMPARE_REF] specs/${bc}`); fail++;
+            addTicket('REVIEW_MISSING_COMPARE_REF', relBc, 'CompareImage', `${relBc} missing *_compare.png side-by-side evidence.`, `Run verify_shot.mjs --compare-ref and record the generated *_compare.png path in Section II.`);
           }
         }
       }
     }
+
+    // Persist machine-readable gate status for `campus_cli status`
+    if (fs.existsSync(mf.dir)) {
+      fs.mkdirSync(mf.specsDir, { recursive: true });
+      const prevGate = fs.existsSync(path.join(mf.specsDir, 'last_gate_report.json'))
+        ? (() => { try { return JSON.parse(fs.readFileSync(path.join(mf.specsDir, 'last_gate_report.json'), 'utf8')); } catch { return {}; } })()
+        : {};
+      fs.writeFileSync(path.join(mf.specsDir, 'last_gate_report.json'), JSON.stringify({
+        updatedAt: new Date().toISOString(),
+        campus,
+        stage: stage || 'any',
+        pass: tickets.length === 0,
+        logicPass: vr.status === 0 && !cadFailed && tickets.length === 0,
+        flickerPass: prevGate.flickerPass === true,
+        failedCount: tickets.length,
+        tickets,
+      }, null, 2) + '\n', 'utf8');
+    }
   }
-  console.log(`FAST_GATE_RESULT: ${fail === 0 ? 'PASS' : 'FAIL'}`);
-  return fail === 0 ? 0 : 1;
+
+  if (jsonMode) {
+    console.log(JSON.stringify({
+      command: 'fast-gate',
+      campus: campus || null,
+      stage: stage || 'any',
+      result: tickets.length === 0 ? 'PASS' : 'FAIL',
+      failedCount: tickets.length,
+      tickets,
+    }, null, 2));
+  } else {
+    console.log(`FAST_GATE_RESULT: ${tickets.length === 0 ? 'PASS' : 'FAIL'}`);
+  }
+  return tickets.length === 0 ? 0 : 1;
 }
 
 function cmdIterate(opts) {
@@ -386,26 +521,44 @@ function cmdIterate(opts) {
   if (round >= 4) console.warn('⚡ [3-ROUND CIRCUIT BREAKER] Stop hand-patching and audit Stage 2/3A upstream!');
   if (cmdFastGate({ campus, stage: '3bc' }) !== 0 && !opts['force-shot']) process.exit(1);
   const shotArgs = [`--campus=${campus}`, '--no-hud', round === 1 ? '--audit-top' : '--audit-4d', '--contact-sheet', `--out=${outDir}`];
-  process.exit(runNodeScript(path.join(TOOLS_DIR, 'verify_shot.mjs'), shotArgs));
+  process.exit(runNodeScript(path.join(TOOLS_DIR, 'verify_shot.mjs'), shotArgs).status);
 }
 
 function cmdCheck(opts) {
   const campus = String(opts.campus || 'starter-template').toLowerCase();
   const all = !!opts['all-gates'];
   let fail = 0;
-  if (runNodeScript(path.join(TOOLS_DIR, 'verify_demo3d.mjs'), []) !== 0) fail++;
+  let logicPass = true;
+  let flickerPass = false;
+  if (runNodeScript(path.join(TOOLS_DIR, 'verify_demo3d.mjs'), []).status !== 0) { fail++; logicPass = false; }
   const lgArgs = [`--campus=${campus}`, ...((all || opts['with-logic']) ? [] : ['--static-only'])];
-  if (runNodeScript(path.join(TOOLS_DIR, 'logic_gate.mjs'), lgArgs) !== 0) fail++;
-  if ((all || opts['with-flicker']) && runNodeScript(path.join(TOOLS_DIR, 'flicker_gate.mjs'), [`--campus=${campus}`]) !== 0) fail++;
+  if (runNodeScript(path.join(TOOLS_DIR, 'logic_gate.mjs'), lgArgs).status !== 0) { fail++; logicPass = false; }
+  if (all || opts['with-flicker']) {
+    if (runNodeScript(path.join(TOOLS_DIR, 'flicker_gate.mjs'), [`--campus=${campus}`]).status !== 0) fail++;
+    else flickerPass = true;
+  }
   if (all && fs.existsSync(path.join(TOOLS_DIR, 'hygiene_scan.mjs'))) {
-    if (runNodeScript(path.join(TOOLS_DIR, 'hygiene_scan.mjs'), []) !== 0) fail++;
+    if (runNodeScript(path.join(TOOLS_DIR, 'hygiene_scan.mjs'), []).status !== 0) fail++;
   }
   if (all && fs.existsSync(path.join(TOOLS_DIR, 'validate_dropins.mjs'))) {
-    if (runNodeScript(path.join(TOOLS_DIR, 'validate_dropins.mjs'), []) !== 0) fail++;
+    if (runNodeScript(path.join(TOOLS_DIR, 'validate_dropins.mjs'), []).status !== 0) fail++;
   }
   const mf = resolveMapFiles(campus);
   if ((all || opts['with-review']) && !opts['skip-review'] && fs.existsSync(mf.specsDir) && fs.readdirSync(mf.specsDir).some((f) => f.endsWith('_breakdown.md'))) {
     if (cmdFastGate({ campus, stage: 'review', 'skip-cad': true }) !== 0) fail++;
+  }
+  if (fs.existsSync(mf.dir)) {
+    fs.mkdirSync(mf.specsDir, { recursive: true });
+    fs.writeFileSync(path.join(mf.specsDir, 'last_gate_report.json'), JSON.stringify({
+      updatedAt: new Date().toISOString(),
+      campus,
+      stage: all ? 'all-gates' : 'check',
+      pass: fail === 0,
+      logicPass,
+      flickerPass,
+      failedCount: fail,
+      tickets: [],
+    }, null, 2) + '\n', 'utf8');
   }
   console.log(`\nCHECK_OVERALL: ${fail === 0 ? 'PASS' : 'FAIL'}`);
   process.exit(fail === 0 ? 0 : 1);
@@ -442,12 +595,15 @@ const { cmd, opts, passthrough } = parseArgs(process.argv.slice(2));
 if (cmd === 'help' || opts.help) cmdHelp();
 else if (cmd === 'route') cmdRoute(opts);
 else if (cmd === 'init-map') cmdInitMap(opts);
+else if (cmd === 'scan-grid') await cmdScanGrid(opts);
+else if (cmd === 'status') await cmdStatus(opts);
 else if (cmd === 'shard-zones') cmdShardZones(opts);
+else if (cmd === 'validate-blueprint') await cmdValidateBlueprint(opts);
 else if (cmd === 'fast-gate') process.exit(cmdFastGate(opts));
 else if (cmd === 'iterate') cmdIterate(opts);
 else if (cmd === 'check') cmdCheck(opts);
-else if (cmd === 'hygiene') process.exit(runNodeScript(path.join(TOOLS_DIR, 'hygiene_scan.mjs'), []));
-else if (cmd === 'audit') process.exit(runNodeScript(path.join(TOOLS_DIR, 'audit_assets.mjs'), passthrough));
+else if (cmd === 'hygiene') process.exit(runNodeScript(path.join(TOOLS_DIR, 'hygiene_scan.mjs'), []).status);
+else if (cmd === 'audit') process.exit(runNodeScript(path.join(TOOLS_DIR, 'audit_assets.mjs'), passthrough).status);
 else if (cmd === 'devlog') cmdDevlog(opts);
 else if (cmd === 'publish-git') cmdPublishGit(opts);
 else { console.error('UNKNOWN_COMMAND:', cmd); cmdHelp(); process.exit(1); }

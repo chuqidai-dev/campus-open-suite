@@ -85,13 +85,13 @@
 |---|---|---|---|
 | `packages/contracts/` | `@campus-suite/contracts` | 跨模块零耦合契约：`CampusWorldBridge` / `AuthAdapter` / `ActivityFeedProvider` / `CommunityPlugin` | [README](packages/contracts/README.md) |
 | `packages/art-engine/` | `@campus-suite/art-engine` | 3D 水彩像素着色、`#768` 物理建筑玻璃（上方映天×下方映景、分帧烘焙、夜景零倒影纯发光）、1px 描边、吉卜力天空、合批、抗遮挡透视、雪景 | [README](packages/art-engine/README.md) |
-| `packages/world-kits/` | `@campus-suite/world-kits` | 建筑、水体、园林、运动场、预制微场景、零闪雕塑树（CozyTrees）、单车/车辆/闸机/帐篷等 17 套通用程序化组件库 | [README](packages/world-kits/README.md) |
+| `packages/world-kits/` | `@campus-suite/world-kits` | 建筑、水体、园林、运动场、预制微场景、零闪雕塑树（CozyTrees）、单车/车辆等 17 套组件 + **声明式建筑蓝图编译器（`campus-blueprint/v1` + 4 套黄金 JSON 样板）** | [README](packages/world-kits/README.md) |
 | `packages/avatar-studio/` | `@campus-suite/avatar-studio` | `128×128` Q 版体素角色、14 套内置服饰 + **社区插卡 JSON 服饰自动发现**（`outfits/*.json`）、30 色和谐色盘、3D 表情、行人/NPC 与云端工坊 | [README](packages/avatar-studio/README.md) |
 | `packages/map-system/` | `@campus-suite/map-system` | **插卡地图自动发现**（`maps/*/manifest.json`）、热切换与完整 GPU `dispose()` 回收、2D/3D 导览大地图与开箱即用 `starter-template` 示范园 | [README](packages/map-system/README.md) |
 | `packages/activities-system/` | `@campus-suite/activities-system` | 实体活动 CRUD 与审核 API、3D 建筑悬浮活动信标（`ActivityPinLayer`）、飞书/Webhook/ICS 无密钥通知适配器 | [README](packages/activities-system/README.md) |
 | `packages/community-system/` | `@campus-suite/community-system` | 清晰分离 `client/`（社团大礼堂/社员小屋四面编辑器、AI 社团建筑师、论坛、好友、AI 导览、三语）与 `server/`（认证、WebSocket 实时联机、云审/敏感词适配器） | [README](packages/community-system/README.md) |
 | `packages/minigames-system/` | `@campus-suite/minigames-system` | 3 个独立子目录校园小游戏：`brawler/`（HD-2D 格斗）、`shooter/`（3D 双端射击）、`patrol-qte/`（巡逻与走廊 QTE） | [README](packages/minigames-system/README.md) |
-| `packages/workflow-tools/` | `@campus-suite/workflow-tools` | 跨平台零硬编码 **Workflow v3.3** CLI：渐进拆楼、一区一契约防冲突、6 立面防空壳与评审签字门禁、插卡格式校验、`hygiene_scan` 与 12 项自测 | [README](packages/workflow-tools/README.md) |
+| `packages/workflow-tools/` | `@campus-suite/workflow-tools` | 跨平台零硬编码 **Workflow v3.4** CLI：区域拉网格（`scan-grid`）、全区建筑/景观完成度状态总表（`status`）、蓝图校验、`--format=json` 修复工单、渐进拆楼、6 立面防空壳与评审签字门禁 | [README](packages/workflow-tools/README.md) |
 | `apps/demo-campus/` | `@campus-suite/demo-campus` | 零外部 CDN 演示应用：自动扫描 `/api/maps` 与 `/api/outfits`，实时拼装 3D 校园 + 换装 + 活动光柱 | [README](apps/demo-campus/README.md) |
 
 ---
@@ -112,10 +112,14 @@ npm run hygiene
 # 4. 插卡地图 manifest.json 与社区服饰 JSON 格式校验
 npm run validate:dropins
 
-# 5. Workflow v3.3 12 项正反回归自测（含一区一契约防冲突）
+# 5. Workflow v3.4 全量正反回归自测（网格扫描 + 进度总表 + 蓝图编译 + JSON 工单 + 一区一契约）
 npm run test:workflow
 
-# 6. 实机 Chrome 3D 全套终检（静态 + CAD + Live 3D + 治闪 + 脱敏 + 插卡校验）
+# 6. 区域拉网格 & 自动生成全区建筑/景观完成度进度总表（DeepSeek / Cursor / Claude / Gemini 通用可控闭环）
+npm run scan-grid -- --map=starter-template --grid=50 --apply
+npm run status
+
+# 7. 实机 Chrome 3D 全套终检（静态 + CAD + Live 3D + 治闪 + 脱敏 + 插卡校验）
 npm run check:starter
 ```
 
@@ -146,6 +150,7 @@ npm run check:starter
 ## 六、配套权威文档索引
 - 跨包零耦合架构说明：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - 全栈美术与 `#768` 物理玻璃 / 像素角色规范：[docs/ART_STYLE_GUIDE.md](docs/ART_STYLE_GUIDE.md)
-- Workflow v3.3 工业化建图方法与四禁铁律：[WORKFLOW.md](WORKFLOW.md) · [AGENTS.md](AGENTS.md)
+- Workflow v3.4 全模型普适建图方法与四禁铁律：[WORKFLOW.md](WORKFLOW.md) · [AGENTS.md](AGENTS.md)
+- 全模型原子分步指令包（适配 DeepSeek / Qwen / GPT / Cursor / Claude / Gemini）：[docs/prompts/README.md](docs/prompts/README.md) · [建筑蓝图样板库](packages/world-kits/blueprints/README.md)
 - 共创操作与门禁指引：[CONTRIBUTING.md](CONTRIBUTING.md)
 - 开源许可与共创治理：[LICENSE](LICENSE) · [CLA.md](CLA.md) · [REWARDS.md](REWARDS.md)

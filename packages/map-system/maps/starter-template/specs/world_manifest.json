@@ -1,0 +1,184 @@
+{
+  "schemaVersion": "world-manifest/v1",
+  "workflowVersion": "v3.4",
+  "mapId": "starter-template",
+  "mapName": "Open Watercolor Campus",
+  "updatedAt": "2026-12-08T01:28:56.728Z",
+  "grid": {
+    "minX": -100,
+    "maxX": 100,
+    "minZ": -100,
+    "maxZ": 100,
+    "stepM": 50,
+    "cols": 4,
+    "rows": 4
+  },
+  "entities": [
+    {
+      "id": "main_hall",
+      "name": "Academic Library",
+      "kind": "building",
+      "subtype": "building",
+      "tier": "L1",
+      "priority": "P0",
+      "bbox": {
+        "minX": -22,
+        "maxX": 22,
+        "minZ": -34,
+        "maxZ": -10
+      },
+      "heightM": 18,
+      "ownerFile": "starter-buildings.js",
+      "blueprintFile": null,
+      "locked": false,
+      "manualSignOff": false,
+      "evidenceNote": "",
+      "gridCells": [
+        "B2",
+        "C2"
+      ]
+    },
+    {
+      "id": "east_pavilion",
+      "name": "Cultural Pavilion",
+      "kind": "building",
+      "subtype": "building",
+      "tier": "L1",
+      "priority": "P0",
+      "bbox": {
+        "minX": 28,
+        "maxX": 46,
+        "minZ": -28,
+        "maxZ": -12
+      },
+      "heightM": 10.8,
+      "ownerFile": "starter-buildings.js",
+      "blueprintFile": null,
+      "locked": false,
+      "manualSignOff": false,
+      "evidenceNote": "",
+      "gridCells": [
+        "C2"
+      ]
+    },
+    {
+      "id": "central_pond",
+      "name": "水体 · central_pond",
+      "kind": "landscape",
+      "subtype": "water",
+      "tier": "L2",
+      "priority": "P1",
+      "bbox": {
+        "minX": -55.6,
+        "maxX": -22,
+        "minZ": 5.2,
+        "maxZ": 38.4
+      },
+      "heightM": null,
+      "ownerFile": "starter-surroundings.js",
+      "blueprintFile": null,
+      "locked": false,
+      "manualSignOff": false,
+      "evidenceNote": "",
+      "gridCells": [
+        "A3",
+        "B3"
+      ]
+    },
+    {
+      "id": "east_curved_garden",
+      "name": "绿地 · east_curved_garden",
+      "kind": "landscape",
+      "subtype": "lawn",
+      "tier": "L2",
+      "priority": "P1",
+      "bbox": {
+        "minX": 21.8,
+        "maxX": 50.4,
+        "minZ": 3.6,
+        "maxZ": 40.4
+      },
+      "heightM": null,
+      "ownerFile": "starter-surroundings.js",
+      "blueprintFile": null,
+      "locked": false,
+      "manualSignOff": false,
+      "evidenceNote": "",
+      "gridCells": [
+        "C3",
+        "D3"
+      ]
+    },
+    {
+      "id": "west_meadow",
+      "name": "绿地 · west_meadow",
+      "kind": "landscape",
+      "subtype": "lawn",
+      "tier": "L2",
+      "priority": "P1",
+      "bbox": {
+        "minX": -81,
+        "maxX": -56.5,
+        "minZ": 4.5,
+        "maxZ": 41.2
+      },
+      "heightM": null,
+      "ownerFile": "starter-surroundings.js",
+      "blueprintFile": null,
+      "locked": false,
+      "manualSignOff": false,
+      "evidenceNote": "",
+      "gridCells": [
+        "A3"
+      ]
+    },
+    {
+      "id": "road_network",
+      "name": "路网与路口 (2 条主次干道)",
+      "kind": "landscape",
+      "subtype": "road",
+      "tier": "ENV",
+      "priority": "P0",
+      "bbox": {
+        "minX": -89,
+        "maxX": 89,
+        "minZ": -39,
+        "maxZ": 63
+      },
+      "heightM": null,
+      "ownerFile": "starter-surroundings.js",
+      "blueprintFile": null,
+      "locked": false,
+      "manualSignOff": false,
+      "evidenceNote": "",
+      "gridCells": [
+        "A2",
+        "…",
+        "D4"
+      ]
+    },
+    {
+      "id": "west_pond_deck",
+      "name": "亲水平台 · west_pond_deck",
+      "kind": "landscape",
+      "subtype": "deck",
+      "tier": "L2",
+      "priority": "P2",
+      "bbox": {
+        "minX": -24.2,
+        "maxX": -19.400000000000002,
+        "minZ": 18.4,
+        "maxZ": 25.6
+      },
+      "heightM": null,
+      "ownerFile": "starter-surroundings.js",
+      "blueprintFile": null,
+      "locked": false,
+      "manualSignOff": false,
+      "evidenceNote": "",
+      "gridCells": [
+        "B3"
+      ]
+    }
+  ]
+}

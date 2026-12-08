@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="936" viewBox="0 0 920 936" font-family="ui-sans-serif, system-ui, sans-serif">
+  <rect width="920" height="936" fill="#0f1722" />
+  <rect x="44" y="44" width="832" height="820" fill="#172434" stroke="#365374" stroke-width="1.5" />
+  <text x="44" y="24" fill="#e6f1ff" font-size="14" font-weight="700">Spatial Grid Overview · starter-template (200m × 200m · step=50m)</text>
+  <line x1="44.0" y1="44" x2="44.0" y2="864" stroke="#27405c" stroke-width="1" stroke-dasharray="4 4" />
+  <text x="148.0" y="36" fill="#7db3e8" font-size="11" text-anchor="middle">A</text>
+  <text x="44.0" y="878" fill="#6c8aa8" font-size="9" text-anchor="middle">-100m</text>
+  <line x1="252.0" y1="44" x2="252.0" y2="864" stroke="#27405c" stroke-width="1" stroke-dasharray="4 4" />
+  <text x="356.0" y="36" fill="#7db3e8" font-size="11" text-anchor="middle">B</text>
+  <text x="252.0" y="878" fill="#6c8aa8" font-size="9" text-anchor="middle">-50m</text>
+  <line x1="460.0" y1="44" x2="460.0" y2="864" stroke="#27405c" stroke-width="1" stroke-dasharray="4 4" />
+  <text x="564.0" y="36" fill="#7db3e8" font-size="11" text-anchor="middle">C</text>
+  <text x="460.0" y="878" fill="#6c8aa8" font-size="9" text-anchor="middle">0m</text>
+  <line x1="668.0" y1="44" x2="668.0" y2="864" stroke="#27405c" stroke-width="1" stroke-dasharray="4 4" />
+  <text x="772.0" y="36" fill="#7db3e8" font-size="11" text-anchor="middle">D</text>
+  <text x="668.0" y="878" fill="#6c8aa8" font-size="9" text-anchor="middle">50m</text>
+  <line x1="876.0" y1="44" x2="876.0" y2="864" stroke="#27405c" stroke-width="1" stroke-dasharray="4 4" />
+  <text x="876.0" y="878" fill="#6c8aa8" font-size="9" text-anchor="middle">100m</text>
+  <line x1="44" y1="44.0" x2="876" y2="44.0" stroke="#27405c" stroke-width="1" stroke-dasharray="4 4" />
+  <text x="32" y="148.0" fill="#7db3e8" font-size="11" text-anchor="middle" dominant-baseline="middle">1</text>
+  <line x1="44" y1="252.0" x2="876" y2="252.0" stroke="#27405c" stroke-width="1" stroke-dasharray="4 4" />
+  <text x="32" y="356.0" fill="#7db3e8" font-size="11" text-anchor="middle" dominant-baseline="middle">2</text>
+  <line x1="44" y1="460.0" x2="876" y2="460.0" stroke="#27405c" stroke-width="1" stroke-dasharray="4 4" />
+  <text x="32" y="564.0" fill="#7db3e8" font-size="11" text-anchor="middle" dominant-baseline="middle">3</text>
+  <line x1="44" y1="668.0" x2="876" y2="668.0" stroke="#27405c" stroke-width="1" stroke-dasharray="4 4" />
+  <text x="32" y="772.0" fill="#7db3e8" font-size="11" text-anchor="middle" dominant-baseline="middle">4</text>
+  <line x1="44" y1="876.0" x2="876" y2="876.0" stroke="#27405c" stroke-width="1" stroke-dasharray="4 4" />
+  <polygon points="557.8,480.8 595.2,475.0 634.7,481.6 660.5,504.1 669.7,537.0 667.2,576.5 649.7,610.6 618.1,628.1 582.7,627.2 559.0,604.8 550.7,564.8 551.5,519.1" fill="#285943" fill-opacity="0.65" stroke="#57b887" stroke-width="1.2" />
+  <polygon points="210.4,485.0 177.1,478.7 143.8,494.1 125.1,526.6 123.0,566.1 134.7,603.5 162.6,627.2 197.9,631.4 225.0,617.2 219.6,580.6 216.6,543.2 220.8,510.8" fill="#285943" fill-opacity="0.65" stroke="#57b887" stroke-width="1.2" />
+  <polygon points="366.4,541.1 356.8,512.4 337.7,490.8 307.7,481.6 273.6,485.0 246.2,502.4 231.2,529.9 228.7,561.9 242.0,592.3 267.8,613.1 300.3,619.7 335.2,610.6 359.3,588.1 368.5,564.0" fill="#1f6ea8" fill-opacity="0.72" stroke="#6ec5ff" stroke-width="1.4" />
+  <polyline points="110.6,701.3 809.4,701.3" fill="none" stroke="#46515e" stroke-width="41.6" stroke-linecap="round" />
+  <polyline points="701.3,680.5 701.3,318.6" fill="none" stroke="#46515e" stroke-width="33.3" stroke-linecap="round" />
+  <rect x="368.5" y="318.6" width="183.0" height="99.8" fill="#d9914b" fill-opacity="0.72" stroke="#ffd59c" stroke-width="1.6" />
+  <text x="460.0" y="368.5" fill="#ffffff" font-size="10" font-weight="600" text-anchor="middle" dominant-baseline="middle">main_hall</text>
+  <rect x="576.5" y="343.5" width="74.9" height="66.6" fill="#d9914b" fill-opacity="0.72" stroke="#ffd59c" stroke-width="1.6" />
+  <text x="613.9" y="376.8" fill="#ffffff" font-size="10" font-weight="600" text-anchor="middle" dominant-baseline="middle">east_pavilion</text>
+  <rect x="228.7" y="481.6" width="139.8" height="138.1" fill="#2c82c9" fill-opacity="0.28" stroke="#9ee5be" stroke-width="1" />
+  <text x="298.6" y="550.7" fill="#ffffff" font-size="10" font-weight="600" text-anchor="middle" dominant-baseline="middle">central_pond</text>
+  <rect x="550.7" y="475.0" width="119.0" height="153.1" fill="#3a8c5c" fill-opacity="0.28" stroke="#9ee5be" stroke-width="1" />
+  <text x="610.2" y="551.5" fill="#ffffff" font-size="10" font-weight="600" text-anchor="middle" dominant-baseline="middle">east_curved_garden</text>
+  <rect x="123.0" y="478.7" width="101.9" height="152.7" fill="#3a8c5c" fill-opacity="0.28" stroke="#9ee5be" stroke-width="1" />
+  <text x="174.0" y="555.0" fill="#ffffff" font-size="10" font-weight="600" text-anchor="middle" dominant-baseline="middle">west_meadow</text>
+  <rect x="89.8" y="297.8" width="740.5" height="424.3" fill="#586575" fill-opacity="0.28" stroke="#9ee5be" stroke-width="1" />
+  <text x="460.0" y="510.0" fill="#ffffff" font-size="10" font-weight="600" text-anchor="middle" dominant-baseline="middle">road_network</text>
+  <rect x="359.3" y="536.5" width="20.0" height="30.0" fill="#3a8c5c" fill-opacity="0.28" stroke="#9ee5be" stroke-width="1" />
+  <text x="369.3" y="551.5" fill="#ffffff" font-size="10" font-weight="600" text-anchor="middle" dominant-baseline="middle">west_pond_deck</text>
+  <text x="44" y="928" fill="#9ab5d1" font-size="10">Legend: Orange = Buildings · Blue = Water · Green = Lawns/Gardens · Gray = Roads · Run campus_cli status --map=starter-template for live completion %</text>
+</svg>

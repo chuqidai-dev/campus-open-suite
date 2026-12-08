@@ -1,7 +1,7 @@
-# 开源 3D 校园 / 虚拟地图建模方法路径（WORKFLOW.md · v3.3 并行/渐进分块 × 6 立面防空壳 × 独立评审签字闭环版）
+# 开源 3D 校园 / 虚拟地图建模方法路径（WORKFLOW.md · v3.4 全模型普适化 × 网格扫描进度看板 × 6 立面防空壳闭环版）
 
-> 本项目是一套**完全开源、零硬编码路径**的大面积 1:1 3D 校园与虚拟地图全生命周期方法论与工具包。
-> **v3.3 核心理念**：**「分层冻结 × 量化分块（支持新建 `--mode=full` 与存量单栋 `--mode=incremental` 渐进拆楼，自动维护 `zones/<id>-zone-registry.js` 与单一真源 `specs/zone_contracts.json`）× 逐立面 6 子区块（防遗漏 + 防删 TODO 交空壳 `EMPTY_FACADE_BODY`）× 编审分离（`verify_shot --zone` 自动四立面无透视拍图 + `--compare-ref` 并排找茬 + `fast-gate --stage=review` 签字硬门禁）× Chrome 串行互斥锁」**。
+> 本项目是一套**完全开源、零硬编码路径、全模型普适（DeepSeek / Qwen / GPT / Claude / Gemini / Cursor / Cline）**的大面积 1:1 3D 校园与虚拟地图全生命周期方法论与工具包。
+> **v3.4 核心理念**：**「先扫描拉网格（`scan-grid` → `specs/world_manifest.json` + `GRID_OVERVIEW.svg`）× 每轮自动刷新机器进度总表（`status` → `specs/WORLD_STATUS.md`，真实计算每栋建筑与每片景观的 `S0–S5` 0%–100% 完成度）× 声明式蓝图编译器（`campus-blueprint/v1` JSON 保底 85 分，让 DeepSeek 等纯文本/中小模型也稳定出图）× 结构化 JSON 修复工单（`fast-gate --format=json`）× 原子分步指令包（`docs/prompts/`）× 量化分块 + 6 立面防空壳 + 编审分离签字闭环」**。
 >
 > **★ 四禁最高执行铁律（Zero-Deviation Lock，全流程零容忍）**：
 > 1. **不幻想**：无实拍照片的立面/盲区绝不脑补造型，必须明确标 `L3-缺图禁脑补` 并列入《缺图补采清单》；`logic_gate` 绿灯仅是零硬伤下限，绝不代表 L1 精雕达标；
