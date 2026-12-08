@@ -446,6 +446,7 @@ function inspectEntityCode(ent, mf, validateBlueprintFn) {
     facadesSubstantive: 0,
     usesBlueprint: false,
     blueprintValid: false,
+    isWhitebox3A: false,
     hasGlassTag: false,
     substantiveGeometry: false,
   };
@@ -462,8 +463,17 @@ function inspectEntityCode(ent, mf, validateBlueprintFn) {
       const vr = validateBlueprintFn(bpData);
       res.usesBlueprint = true;
       res.blueprintValid = vr.valid;
+      res.isWhitebox3A = bpData.draftStage === 'whitebox_3a';
       if (vr.valid) {
         res.fileExists = true;
+        if (res.isWhitebox3A) {
+          // Honest Stage 3A whitebox: massing only, NOT refined facades!
+          res.facadesFound = 0;
+          res.facadesSubstantive = 0;
+          res.hasGlassTag = false;
+          res.substantiveGeometry = true;
+          return res;
+        }
         res.facadesFound = 6;
         res.facadesSubstantive = 6;
         res.hasGlassTag = true;
@@ -572,21 +582,29 @@ export async function computeWorldStatus(opts = {}) {
 
     if (code.fileExists && (code.substantiveGeometry || code.hasTodo)) {
       if (ent.kind === 'building') {
-        detailCol = code.usesBlueprint
-          ? (code.blueprintValid ? '蓝图 6/6 ✅' : '蓝图待修 ❌')
-          : `${code.facadesSubstantive}/6 立面${code.hasTodo ? ' (含TODO)' : ''}`;
-        if (code.facadesSubstantive === 6 && !code.hasTodo && (!card.exists || card.sec1Filled)) {
-          stageCode = 'S3';
-          stageLabel = 'S3 精雕成型';
-          pct = 70;
-          nextStep = '跑 fast-gate / check 验收门禁';
-        } else if (code.substantiveGeometry) {
+        if (code.usesBlueprint && code.isWhitebox3A) {
+          detailCol = '3A 纯白模 (待绑实拍)';
           stageCode = 'S2';
-          stageLabel = code.facadesSubstantive >= 3 ? 'S2 精雕中' : 'S2 白模骨架';
-          pct = Math.min(65, 40 + Math.round((code.facadesSubstantive / 6) * 25));
-          nextStep = code.hasTodo
-            ? '清零 TODO 并补齐 6 立面实体'
-            : (card.exists && !card.sec1Filled ? '填完拆解卡第一部分' : `补齐剩余 ${6 - code.facadesSubstantive} 个立面子区块`);
+          stageLabel = 'S2 3A白模';
+          pct = 40;
+          nextStep = '绑定实拍照片 (evidenceRef) 并升级 refined 精雕';
+        } else {
+          detailCol = code.usesBlueprint
+            ? (code.blueprintValid ? '蓝图 6/6 ✅' : '蓝图待修 ❌')
+            : `${code.facadesSubstantive}/6 立面${code.hasTodo ? ' (含TODO)' : ''}`;
+          if (code.facadesSubstantive === 6 && !code.hasTodo && (!card.exists || card.sec1Filled)) {
+            stageCode = 'S3';
+            stageLabel = 'S3 精雕成型';
+            pct = 70;
+            nextStep = '跑 fast-gate / check 验收门禁';
+          } else if (code.substantiveGeometry) {
+            stageCode = 'S2';
+            stageLabel = code.facadesSubstantive >= 3 ? 'S2 精雕中' : 'S2 白模骨架';
+            pct = Math.min(65, 40 + Math.round((code.facadesSubstantive / 6) * 25));
+            nextStep = code.hasTodo
+              ? '清零 TODO 并补齐 6 立面实体'
+              : (card.exists && !card.sec1Filled ? '填完拆解卡第一部分' : `补齐剩余 ${6 - code.facadesSubstantive} 个立面子区块`);
+          }
         }
       } else {
         detailCol = code.substantiveGeometry ? '景观已成型 ✅' : '骨架/TODO 🚧';

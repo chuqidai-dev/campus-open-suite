@@ -21,7 +21,11 @@
       "colonnadeDepth": 2.6,
       "finCountPerBay": 2,
       "evidenceTier": "L2",
-      "portal": { "span": 10.5, "height": 10.0, "overhang": 1.5 }
+      "portal": {
+        "span": 10.5,
+        "height": 10,
+        "overhang": 1.5
+      }
     },
     "north": {
       "style": "recessed_bays",
@@ -44,21 +48,50 @@
     "style": "hollow_parapet",
     "parapetH": 0.9,
     "skylights": [
-      { "cx": 0, "cz": 0, "length": 12, "width": 3.6, "h": 0.95, "axis": "x" }
+      {
+        "cx": 0,
+        "cz": 0,
+        "length": 12,
+        "width": 3.6,
+        "h": 0.95,
+        "axis": "x"
+      }
     ],
     "serviceCores": [
-      { "cx": -7, "cz": -4, "w": 4.2, "d": 4.6, "h": 1.8 }
+      {
+        "cx": -7,
+        "cz": -4,
+        "w": 4.2,
+        "d": 4.6,
+        "h": 1.8
+      }
     ]
   },
   "localLandscape": {
     "restBays": [
-      { "x": -11, "z": 13.5, "rotY": 0, "benchCount": 2 }
+      {
+        "x": -11,
+        "z": 13.5,
+        "rotY": 0,
+        "benchCount": 2
+      }
     ],
     "flowerBeds": [
-      { "x": 8, "z": 13.0, "length": 6.0, "width": 1.35 }
+      {
+        "x": 8,
+        "z": 13,
+        "length": 6,
+        "width": 1.35
+      }
     ],
     "hedges": [
-      { "x": 0, "z": -12.0, "w": 18.0, "d": 1.1, "h": 0.72 }
+      {
+        "x": 0,
+        "z": -12,
+        "w": 18,
+        "d": 1.1,
+        "h": 0.72
+      }
     ]
   }
 }

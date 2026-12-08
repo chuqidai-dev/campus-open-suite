@@ -25,20 +25,66 @@
           "bays": 12,
           "mullionsPerBay": 3,
           "evidenceTier": "L1",
-          "portal": { "span": 16.0, "height": 14.5, "overhang": 2.0 },
-          "entranceCanopy": { "span": 10.0, "canopyY": 3.9, "overhang": 3.0, "withColumns": true }
+          "portal": {
+            "span": 16,
+            "height": 14.5,
+            "overhang": 2
+          },
+          "entranceCanopy": {
+            "span": 10,
+            "canopyY": 3.9,
+            "overhang": 3,
+            "withColumns": true
+          },
+          "evidenceRef": "template://golden-recipe/v2_courtyard_teaching_complex_south.jpg"
         },
-        "north": { "style": "recessed_bays", "bays": 12, "mullionsPerBay": 3, "evidenceTier": "L2" },
-        "east": { "style": "recessed_bays", "bays": 4, "mullionsPerBay": 2, "evidenceTier": "L2" },
-        "west": { "style": "recessed_bays", "bays": 4, "mullionsPerBay": 2, "evidenceTier": "L2" }
+        "north": {
+          "style": "recessed_bays",
+          "bays": 12,
+          "mullionsPerBay": 3,
+          "evidenceTier": "L2"
+        },
+        "east": {
+          "style": "recessed_bays",
+          "bays": 4,
+          "mullionsPerBay": 2,
+          "evidenceTier": "L2"
+        },
+        "west": {
+          "style": "recessed_bays",
+          "bays": 4,
+          "mullionsPerBay": 2,
+          "evidenceTier": "L2"
+        }
       },
       "roof": {
         "style": "hollow_parapet",
         "parapetH": 0.9,
-        "skylights": [{ "cx": 0, "cz": 0, "length": 28, "width": 4.5, "h": 1.1, "axis": "x" }],
+        "skylights": [
+          {
+            "cx": 0,
+            "cz": 0,
+            "length": 28,
+            "width": 4.5,
+            "h": 1.1,
+            "axis": "x"
+          }
+        ],
         "serviceCores": [
-          { "cx": -22, "cz": -2, "w": 5.2, "d": 5.6, "h": 2.1 },
-          { "cx": 22, "cz": -2, "w": 5.2, "d": 5.6, "h": 2.1 }
+          {
+            "cx": -22,
+            "cz": -2,
+            "w": 5.2,
+            "d": 5.6,
+            "h": 2.1
+          },
+          {
+            "cx": 22,
+            "cz": -2,
+            "w": 5.2,
+            "d": 5.6,
+            "h": 2.1
+          }
         ]
       }
     },
@@ -51,12 +97,32 @@
       "floors": 4,
       "floorH": 3.6,
       "facades": {
-        "south": { "style": "recessed_bays", "bays": 3, "evidenceTier": "L2" },
-        "north": { "style": "recessed_bays", "bays": 3, "evidenceTier": "L2" },
-        "east": { "style": "recessed_bays", "bays": 8, "evidenceTier": "L1" },
-        "west": { "style": "recessed_bays", "bays": 8, "evidenceTier": "L2" }
+        "south": {
+          "style": "recessed_bays",
+          "bays": 3,
+          "evidenceTier": "L2"
+        },
+        "north": {
+          "style": "recessed_bays",
+          "bays": 3,
+          "evidenceTier": "L2"
+        },
+        "east": {
+          "style": "recessed_bays",
+          "bays": 8,
+          "evidenceTier": "L1",
+          "evidenceRef": "template://golden-recipe/v2_courtyard_teaching_complex_east.jpg"
+        },
+        "west": {
+          "style": "recessed_bays",
+          "bays": 8,
+          "evidenceTier": "L2"
+        }
       },
-      "roof": { "style": "hollow_parapet", "parapetH": 0.85 }
+      "roof": {
+        "style": "hollow_parapet",
+        "parapetH": 0.85
+      }
     },
     {
       "id": "east_academic_wing",
@@ -67,17 +133,55 @@
       "floors": 4,
       "floorH": 3.6,
       "facades": {
-        "south": { "style": "recessed_bays", "bays": 3, "evidenceTier": "L2" },
-        "north": { "style": "recessed_bays", "bays": 3, "evidenceTier": "L2" },
-        "east": { "style": "recessed_bays", "bays": 8, "evidenceTier": "L2" },
-        "west": { "style": "recessed_bays", "bays": 8, "evidenceTier": "L1" }
+        "south": {
+          "style": "recessed_bays",
+          "bays": 3,
+          "evidenceTier": "L2"
+        },
+        "north": {
+          "style": "recessed_bays",
+          "bays": 3,
+          "evidenceTier": "L2"
+        },
+        "east": {
+          "style": "recessed_bays",
+          "bays": 8,
+          "evidenceTier": "L2"
+        },
+        "west": {
+          "style": "recessed_bays",
+          "bays": 8,
+          "evidenceTier": "L1",
+          "evidenceRef": "template://golden-recipe/v2_courtyard_teaching_complex_west.jpg"
+        }
       },
-      "roof": { "style": "hollow_parapet", "parapetH": 0.85 }
+      "roof": {
+        "style": "hollow_parapet",
+        "parapetH": 0.85
+      }
     }
   ],
   "bridges": [
-    { "x": 0, "z": 2, "length": 36, "width": 4.4, "y": 7.6, "height": 3.6, "axis": "x", "glassCurtain": true },
-    { "x": 0, "z": 18, "length": 36, "width": 4.4, "y": 11.2, "height": 3.6, "axis": "x", "glassCurtain": true }
+    {
+      "x": 0,
+      "z": 2,
+      "length": 36,
+      "width": 4.4,
+      "y": 7.6,
+      "height": 3.6,
+      "axis": "x",
+      "glassCurtain": true
+    },
+    {
+      "x": 0,
+      "z": 18,
+      "length": 36,
+      "width": 4.4,
+      "y": 11.2,
+      "height": 3.6,
+      "axis": "x",
+      "glassCurtain": true
+    }
   ],
   "courtyard": {
     "cx": 0,
@@ -87,18 +191,53 @@
     "y": 0.24
   },
   "localLandscape": {
-    "forecourt": { "cx": 0, "cz": 33, "width": 66, "depth": 11 },
+    "forecourt": {
+      "cx": 0,
+      "cz": 33,
+      "width": 66,
+      "depth": 11
+    },
     "flowerBeds": [
-      { "x": -11, "z": 14, "length": 6.4, "width": 1.35 },
-      { "x": 11, "z": 14, "length": 6.4, "width": 1.35 }
+      {
+        "x": -11,
+        "z": 14,
+        "length": 6.4,
+        "width": 1.35
+      },
+      {
+        "x": 11,
+        "z": 14,
+        "length": 6.4,
+        "width": 1.35
+      }
     ],
     "hedges": [
-      { "x": -11, "z": 4, "w": 8.0, "d": 1.2, "h": 0.72 },
-      { "x": 11, "z": 4, "w": 8.0, "d": 1.2, "h": 0.72 }
+      {
+        "x": -11,
+        "z": 4,
+        "w": 8,
+        "d": 1.2,
+        "h": 0.72
+      },
+      {
+        "x": 11,
+        "z": 4,
+        "w": 8,
+        "d": 1.2,
+        "h": 0.72
+      }
     ],
     "treePits": [
-      { "x": -14, "z": 31, "size": 1.8 },
-      { "x": 14, "z": 31, "size": 1.8 }
+      {
+        "x": -14,
+        "z": 31,
+        "size": 1.8
+      },
+      {
+        "x": 14,
+        "z": 31,
+        "size": 1.8
+      }
     ]
   }
 }

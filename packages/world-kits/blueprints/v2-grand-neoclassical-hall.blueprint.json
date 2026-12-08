@@ -25,13 +25,34 @@
           "bays": 3,
           "recess": 0.55,
           "evidenceTier": "L1",
-          "pediment": { "span": 22.0, "height": 4.2, "depth": 1.25 }
+          "pediment": {
+            "span": 22,
+            "height": 4.2,
+            "depth": 1.25
+          },
+          "evidenceRef": "template://golden-recipe/v2_grand_neoclassical_hall_south.jpg"
         },
-        "north": { "style": "arched_bays", "bays": 3, "evidenceTier": "L2" },
-        "east": { "style": "recessed_bays", "bays": 5, "evidenceTier": "L2" },
-        "west": { "style": "recessed_bays", "bays": 5, "evidenceTier": "L2" }
+        "north": {
+          "style": "arched_bays",
+          "bays": 3,
+          "evidenceTier": "L2"
+        },
+        "east": {
+          "style": "recessed_bays",
+          "bays": 5,
+          "evidenceTier": "L2"
+        },
+        "west": {
+          "style": "recessed_bays",
+          "bays": 5,
+          "evidenceTier": "L2"
+        }
       },
-      "roof": { "style": "hollow_parapet", "parapetH": 1.05, "parapetT": 0.65 }
+      "roof": {
+        "style": "hollow_parapet",
+        "parapetH": 1.05,
+        "parapetT": 0.65
+      }
     },
     {
       "id": "west_classical_wing",
@@ -42,12 +63,34 @@
       "floors": 2,
       "floorH": 4.4,
       "facades": {
-        "south": { "style": "arched_bays", "bays": 5, "evidenceTier": "L1" },
-        "north": { "style": "recessed_bays", "bays": 5, "evidenceTier": "L2" },
-        "east": { "style": "recessed_bays", "bays": 4, "evidenceTier": "L2" },
-        "west": { "style": "arched_bays", "bays": 5, "evidenceTier": "L1" }
+        "south": {
+          "style": "arched_bays",
+          "bays": 5,
+          "evidenceTier": "L1",
+          "evidenceRef": "template://golden-recipe/v2_grand_neoclassical_hall_south.jpg"
+        },
+        "north": {
+          "style": "recessed_bays",
+          "bays": 5,
+          "evidenceTier": "L2"
+        },
+        "east": {
+          "style": "recessed_bays",
+          "bays": 4,
+          "evidenceTier": "L2"
+        },
+        "west": {
+          "style": "arched_bays",
+          "bays": 5,
+          "evidenceTier": "L1",
+          "evidenceRef": "template://golden-recipe/v2_grand_neoclassical_hall_west.jpg"
+        }
       },
-      "roof": { "style": "hollow_parapet", "parapetH": 0.95, "parapetT": 0.56 }
+      "roof": {
+        "style": "hollow_parapet",
+        "parapetH": 0.95,
+        "parapetT": 0.56
+      }
     },
     {
       "id": "east_classical_wing",
@@ -58,27 +101,83 @@
       "floors": 2,
       "floorH": 4.4,
       "facades": {
-        "south": { "style": "arched_bays", "bays": 5, "evidenceTier": "L1" },
-        "north": { "style": "recessed_bays", "bays": 5, "evidenceTier": "L2" },
-        "east": { "style": "arched_bays", "bays": 5, "evidenceTier": "L2" },
-        "west": { "style": "recessed_bays", "bays": 4, "evidenceTier": "L2" }
+        "south": {
+          "style": "arched_bays",
+          "bays": 5,
+          "evidenceTier": "L1",
+          "evidenceRef": "template://golden-recipe/v2_grand_neoclassical_hall_south.jpg"
+        },
+        "north": {
+          "style": "recessed_bays",
+          "bays": 5,
+          "evidenceTier": "L2"
+        },
+        "east": {
+          "style": "arched_bays",
+          "bays": 5,
+          "evidenceTier": "L2"
+        },
+        "west": {
+          "style": "recessed_bays",
+          "bays": 4,
+          "evidenceTier": "L2"
+        }
       },
-      "roof": { "style": "hollow_parapet", "parapetH": 0.95, "parapetT": 0.56 }
+      "roof": {
+        "style": "hollow_parapet",
+        "parapetH": 0.95,
+        "parapetT": 0.56
+      }
     }
   ],
   "localLandscape": {
-    "forecourt": { "cx": 0, "cz": 23, "width": 58, "depth": 10 },
+    "forecourt": {
+      "cx": 0,
+      "cz": 23,
+      "width": 58,
+      "depth": 10
+    },
     "flowerBeds": [
-      { "x": -18, "z": 16, "length": 8.0, "width": 1.4 },
-      { "x": 18, "z": 16, "length": 8.0, "width": 1.4 }
+      {
+        "x": -18,
+        "z": 16,
+        "length": 8,
+        "width": 1.4
+      },
+      {
+        "x": 18,
+        "z": 16,
+        "length": 8,
+        "width": 1.4
+      }
     ],
     "hedges": [
-      { "x": -26, "z": 14, "w": 6.0, "d": 1.15, "h": 0.7 },
-      { "x": 26, "z": 14, "w": 6.0, "d": 1.15, "h": 0.7 }
+      {
+        "x": -26,
+        "z": 14,
+        "w": 6,
+        "d": 1.15,
+        "h": 0.7
+      },
+      {
+        "x": 26,
+        "z": 14,
+        "w": 6,
+        "d": 1.15,
+        "h": 0.7
+      }
     ],
     "treePits": [
-      { "x": -24, "z": 22, "size": 1.75 },
-      { "x": 24, "z": 22, "size": 1.75 }
+      {
+        "x": -24,
+        "z": 22,
+        "size": 1.75
+      },
+      {
+        "x": 24,
+        "z": 22,
+        "size": 1.75
+      }
     ]
   }
 }

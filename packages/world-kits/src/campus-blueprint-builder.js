@@ -245,6 +245,33 @@ export function buildBuildingFromBlueprint(parent, blueprint, { addCollider = nu
   roofLocal.position.set(cx, 0, cz);
   subGroups.Sub_Roof.add(roofLocal);
 
+  // Honest Stage 3A Pure Whitebox Massing Mode (ZERO hallucinated windows/pediments/props until photos are bound!)
+  if (blueprint.draftStage === 'whitebox_3a') {
+    const wbMat = new THREE.MeshStandardMaterial({ color: 0xdedbd2, roughness: 0.90, metalness: 0.0 });
+    wbMat.userData._isWhitebox3A = true;
+    const w = fp.width || 24;
+    const d = fp.depth || 16;
+    const totalH = (Number.isFinite(fp.plinthH) ? fp.plinthH : 3.6) + (fp.floors || 3) * (fp.floorH || 3.5);
+    const box = new THREE.Mesh(new THREE.BoxGeometry(w, totalH, d), wbMat);
+    box.name = `Whitebox3A_${blueprint.id}`;
+    box.position.set(cx, defaultBaseY + totalH * 0.5, cz);
+    box.castShadow = true;
+    box.receiveShadow = true;
+    box.userData._isWhitebox3A = true;
+    root.add(box);
+    root.userData._isWhitebox3A = true;
+    if (typeof addCollider === 'function') {
+      addCollider(cx - w * 0.5, cx + w * 0.5, cz - d * 0.5, cz + d * 0.5);
+    }
+    return {
+      group: root,
+      subGroups,
+      stats: { meshes: 1, wings: 1, bridges: 0, whitebox3A: true },
+      audit: { whitebox3A: true },
+      validation,
+    };
+  }
+
   // Normalize single-footprint (v1) OR multi-wing array (v2)
   const wings = (Array.isArray(blueprint.wings) && blueprint.wings.length > 0)
     ? blueprint.wings.map((w, idx) => ({

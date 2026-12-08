@@ -115,7 +115,7 @@ function parseHeightMeters(props = {}) {
   return 14.4;
 }
 
-function buildStarterBlueprintForBuilding(b, style, baseY = 0.16) {
+function buildStarterBlueprintForBuilding(b, _styleHint, baseY = 0.16) {
   const w = round1(Math.max(8, Math.min(150, b.maxX - b.minX)));
   const d = round1(Math.max(8, Math.min(150, b.maxZ - b.minZ)));
   const cx = round1((b.minX + b.maxX) * 0.5);
@@ -125,41 +125,28 @@ function buildStarterBlueprintForBuilding(b, style, baseY = 0.16) {
   const floors = Math.max(1, Math.min(12, Math.round((b.height - plinthH) / floorH)));
   const baysNS = Math.max(2, Math.min(24, Math.round(w / 4.6)));
   const baysEW = Math.max(2, Math.min(24, Math.round(d / 4.6)));
-  const fStyle = style === 'neoclassical_stone' ? 'arched_bays' : 'recessed_bays';
 
+  // STRICT ANTI-HALLUCINATION RULE (Stage 3A Honest Whitebox):
+  // GeoJSON/OSM only provides 2D footprint & height — NEVER real facade photos!
+  // Therefore `import-osm` ALWAYS outputs `draftStage: "whitebox_3a"` + `evidenceTier: "L3"`
+  // with ZERO speculative pediments, canopies, arched windows, or invented flowerbeds.
+  // Only after real reference photos are attached (`evidenceRef`) may an agent upgrade
+  // `draftStage` to `"refined"` and sculpt facades.
   return {
     schemaVersion: 'campus-blueprint/v2',
+    draftStage: 'whitebox_3a',
     id: b.id,
     name: b.name,
-    style,
-    glassPreset: style === 'red_brick_heritage' || style === 'minimalist_concrete' ? 'deep_slate' : 'sky_blue',
+    style: 'modern_glass',
     footprint: { cx, cz, width: w, depth: d, baseY, plinthH, floors, floorH },
     facades: {
-      south: {
-        style: fStyle,
-        bays: baysNS,
-        evidenceTier: 'L2',
-        ...(style === 'neoclassical_stone'
-          ? { pediment: { span: Math.min(w * 0.65, 20), height: 3.6 } }
-          : { entranceCanopy: { span: Math.min(w * 0.45, 8.2), canopyY: 3.8, overhang: 2.6 } }),
-      },
-      north: { style: fStyle, bays: baysNS, evidenceTier: 'L2' },
-      east: { style: fStyle, bays: baysEW, evidenceTier: 'L2' },
-      west: { style: fStyle, bays: baysEW, evidenceTier: 'L2' },
+      south: { style: 'recessed_bays', bays: baysNS, evidenceTier: 'L3', evidenceRef: '' },
+      north: { style: 'recessed_bays', bays: baysNS, evidenceTier: 'L3', evidenceRef: '' },
+      east:  { style: 'recessed_bays', bays: baysEW, evidenceTier: 'L3', evidenceRef: '' },
+      west:  { style: 'recessed_bays', bays: baysEW, evidenceTier: 'L3', evidenceRef: '' },
     },
-    roof: style === 'red_brick_heritage'
-      ? { style: 'pitched_gable', ridgeH: Math.min(4.0, Math.min(w, d) * 0.2), overhang: 0.85 }
-      : { style: 'hollow_parapet', parapetH: 0.85, serviceCores: [{ cx: 0, cz: 0, w: Math.min(5.2, w * 0.25), d: Math.min(5.6, d * 0.25), h: 1.9 }] },
-    localLandscape: {
-      hedges: [
-        { x: round1(-w * 0.25), z: round1(d * 0.5 + 1.8), w: round1(Math.max(3.5, w * 0.28)), d: 1.15, h: 0.72 },
-        { x: round1( w * 0.25), z: round1(d * 0.5 + 1.8), w: round1(Math.max(3.5, w * 0.28)), d: 1.15, h: 0.72 },
-      ],
-      treePits: [
-        { x: round1(-w * 0.42), z: round1(d * 0.5 + 3.4), size: 1.65 },
-        { x: round1( w * 0.42), z: round1(d * 0.5 + 3.4), size: 1.65 },
-      ],
-    },
+    roof: { style: 'hollow_parapet', parapetH: 0.85 },
+    localLandscape: {},
   };
 }
 

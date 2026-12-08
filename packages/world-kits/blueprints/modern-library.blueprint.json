@@ -23,10 +23,11 @@
       "entranceCanopy": {
         "span": 9.2,
         "canopyY": 3.9,
-        "overhang": 3.0,
+        "overhang": 3,
         "withColumns": true,
         "withSteps": true
-      }
+      },
+      "evidenceRef": "template://golden-recipe/modern_library_south.jpg"
     },
     "north": {
       "style": "recessed_bays",
@@ -52,26 +53,81 @@
     "parapetH": 0.85,
     "parapetT": 0.52,
     "skylights": [
-      { "cx": 0, "cz": 0, "length": 18, "width": 4.4, "h": 1.1, "axis": "x" }
+      {
+        "cx": 0,
+        "cz": 0,
+        "length": 18,
+        "width": 4.4,
+        "h": 1.1,
+        "axis": "x"
+      }
     ],
     "serviceCores": [
-      { "cx": -12, "cz": -4, "w": 5.2, "d": 5.8, "h": 2.1 },
-      { "cx": 12, "cz": -4, "w": 4.6, "d": 5.0, "h": 1.9, "withVents": false }
+      {
+        "cx": -12,
+        "cz": -4,
+        "w": 5.2,
+        "d": 5.8,
+        "h": 2.1
+      },
+      {
+        "cx": 12,
+        "cz": -4,
+        "w": 4.6,
+        "d": 5,
+        "h": 1.9,
+        "withVents": false
+      }
     ]
   },
   "localLandscape": {
-    "forecourt": { "cx": 0, "cz": 17.2, "width": 46, "depth": 10 },
+    "forecourt": {
+      "cx": 0,
+      "cz": 17.2,
+      "width": 46,
+      "depth": 10
+    },
     "hedges": [
-      { "x": -14, "z": 13.8, "w": 11, "d": 1.2, "h": 0.72 },
-      { "x": 14, "z": 13.8, "w": 11, "d": 1.2, "h": 0.72 }
+      {
+        "x": -14,
+        "z": 13.8,
+        "w": 11,
+        "d": 1.2,
+        "h": 0.72
+      },
+      {
+        "x": 14,
+        "z": 13.8,
+        "w": 11,
+        "d": 1.2,
+        "h": 0.72
+      }
     ],
     "flowerBeds": [
-      { "x": -11, "z": 16.5, "length": 6.4, "width": 1.35 },
-      { "x": 11, "z": 16.5, "length": 6.4, "width": 1.35 }
+      {
+        "x": -11,
+        "z": 16.5,
+        "length": 6.4,
+        "width": 1.35
+      },
+      {
+        "x": 11,
+        "z": 16.5,
+        "length": 6.4,
+        "width": 1.35
+      }
     ],
     "treePits": [
-      { "x": -19, "z": 18.5, "size": 1.8 },
-      { "x": 19, "z": 18.5, "size": 1.8 }
+      {
+        "x": -19,
+        "z": 18.5,
+        "size": 1.8
+      },
+      {
+        "x": 19,
+        "z": 18.5,
+        "size": 1.8
+      }
     ]
   }
 }

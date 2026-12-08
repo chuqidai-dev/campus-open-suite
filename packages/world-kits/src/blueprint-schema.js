@@ -112,8 +112,26 @@ function validateFacadeSet(facades, fieldPrefix, addErr, addWarn) {
         addErr('BLUEPRINT_BAD_PEDIMENT', `${fp}.pediment.height`, `pediment.height=${f.pediment.height} out of [1.0, 10.0]m.`, 'Set pediment.height between 1.5 and 6.0 meters.');
       }
     }
-    if (f.evidenceTier === 'L3' && (f.entranceCanopy || f.portal || f.pediment)) {
-      addWarn('BLUEPRINT_L3_COMPLEX_WARN', fp, 'L3 facade includes complex canopy/portal/pediment; verify you are not hallucinating unphotographed details.');
+    // Anti-hallucination hard locks (Zero-Imagination iron rule!)
+    const hasOrnateFeatures = !!(f.entranceCanopy || f.portal || f.pediment || f.style === 'arched_bays' || f.style === 'fluted_fins');
+    if (f.evidenceTier === 'L3' && hasOrnateFeatures) {
+      addErr(
+        'BLUEPRINT_L3_HALLUCINATION_BLOCKED',
+        fp,
+        `L3 (no-photo blind spot) facade "${dir}" must NOT fabricate ornate style/pediment/portal/canopy.`,
+        `Remove pediment/portal/entranceCanopy and use plain "recessed_bays" (or draftStage: "whitebox_3a"), OR provide a real photo in evidenceRef and upgrade to L1.`
+      );
+    }
+    if (f.evidenceTier === 'L1') {
+      const ref = String(f.evidenceRef || '').trim();
+      if (!ref || /<待填|todo|placeholder/i.test(ref)) {
+        addErr(
+          'BLUEPRINT_L1_MISSING_EVIDENCE_REF',
+          `${fp}.evidenceRef`,
+          `L1 facade "${dir}" claims real-photo sculpting but lacks a bound evidenceRef photo path.`,
+          `Attach the real photo path (e.g. "evidenceRef": "raw_assets/<map>/south.jpg") or downgrade evidenceTier to "L2"/"L3".`
+        );
+      }
     }
   }
 }
@@ -185,8 +203,22 @@ export function validateBuildingBlueprint(bp) {
     }
   }
 
+  const isWhitebox3A = bp.draftStage === 'whitebox_3a';
+  if (bp.draftStage !== undefined && bp.draftStage !== 'whitebox_3a' && bp.draftStage !== 'refined') {
+    addErr('BLUEPRINT_BAD_DRAFT_STAGE', 'draftStage', `Invalid draftStage "${bp.draftStage}".`, 'Use "whitebox_3a" (unphotographed massing only) or "refined".');
+  }
+
   // Validate either single-footprint facades+roof OR multi-wing `wings[]`
-  if (hasWings) {
+  if (isWhitebox3A) {
+    // 3A pure whitebox massing: zero speculative facades/ornaments allowed!
+    if (bp.facades) {
+      for (const [dir, f] of Object.entries(bp.facades)) {
+        if (f && (f.pediment || f.portal || f.entranceCanopy)) {
+          addErr('BLUEPRINT_WHITEBOX_NO_ORNAMENT', `facades.${dir}`, 'whitebox_3a draftStage must NOT fabricate pediment/portal/canopy.', 'Keep whitebox_3a as pure massing until photos are attached.');
+        }
+      }
+    }
+  } else if (hasWings) {
     if (bp.wings.length > 16) {
       addErr('BLUEPRINT_TOO_MANY_WINGS', 'wings', `wings.length=${bp.wings.length} exceeds max 16 per shard.`, 'Split into multiple L1 zone shards if complex has >16 wings.');
     }
@@ -238,11 +270,11 @@ export function validateBuildingBlueprint(bp) {
     }
   }
 
-  // Local Landscape checks (Subblock #6)
+  // Local Landscape checks (Subblock #6 — optional in whitebox_3a since 3A forbids props/trees/flowerbeds!)
   const land = bp.localLandscape;
-  if (!land || typeof land !== 'object') {
+  if (!isWhitebox3A && (!land || typeof land !== 'object')) {
     addErr('BLUEPRINT_MISSING_LANDSCAPE', 'localLandscape', 'Missing localLandscape specification (Subblock 6).', 'Add "localLandscape": { "flowerBeds": [], "hedges": [], "treePits": [] }.');
-  } else if (Array.isArray(land.hedges)) {
+  } else if (land && Array.isArray(land.hedges)) {
     land.hedges.forEach((h, idx) => {
       if (!isFiniteNum(h?.x) || !isFiniteNum(h?.z) || !isFiniteNum(h?.w) || !isFiniteNum(h?.d)) {
         addErr('BLUEPRINT_BAD_HEDGE', `localLandscape.hedges[${idx}]`, 'Hedge requires numeric x, z, w, d.', 'Provide { "x": 0, "z": 12, "w": 6, "d": 1.2, "h": 0.72 }.');
@@ -253,6 +285,7 @@ export function validateBuildingBlueprint(bp) {
   return {
     valid: errors.length === 0,
     schemaVersion: bp.schemaVersion || BLUEPRINT_SCHEMA_VERSION,
+    draftStage: isWhitebox3A ? 'whitebox_3a' : 'refined',
     wingCount: hasWings ? bp.wings.length : 1,
     bridgeCount: Array.isArray(bp.bridges) ? bp.bridges.length : 0,
     errors,

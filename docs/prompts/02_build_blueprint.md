@@ -10,7 +10,7 @@
    `packages/map-system/maps/<mapId>/specs/blueprints/<entityId>.blueprint.json`
 2. 确保 JSON 完整填写 6 个核心区块：
    - `footprint`（精确对齐 `world_manifest.json` 的中心 `cx, cz` 与宽高）
-   - `facades.south / north / east / west`（四面全填，缺实拍照的面标 `"evidenceTier": "L3"` 且不脑补复杂门头）
+   - `facades.south / north / east / west`（四面全填；**反臆测铁律**：凡标 `"evidenceTier": "L1"` 必须填写实拍原图路径 `"evidenceRef": "raw_assets/<map>/..."`，缺照片的面必须标 `"L3"` 且**禁止脑补山花/门洞/雨棚/拱窗**；尚无照片时保持 `"draftStage": "whitebox_3a"` 纯白模占位）
    - `roof`（`hollow_parapet` 或 `pitched_gable`）
    - `localLandscape`（前广场、标准矩形绿篱 `hedges`、花坛、树池）
 3. 跑离线毫秒级 Schema 校验（报错就按 JSON `fixHint` 修到 `valid: true`）：

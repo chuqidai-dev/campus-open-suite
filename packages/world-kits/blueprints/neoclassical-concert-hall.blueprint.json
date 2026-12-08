@@ -18,9 +18,14 @@
     "south": {
       "style": "arched_bays",
       "bays": 5,
-      "recess": 0.50,
+      "recess": 0.5,
       "evidenceTier": "L1",
-      "portal": { "span": 14.0, "height": 11.5, "overhang": 1.6 }
+      "portal": {
+        "span": 14,
+        "height": 11.5,
+        "overhang": 1.6
+      },
+      "evidenceRef": "template://golden-recipe/neoclassical_concert_hall_south.jpg"
     },
     "north": {
       "style": "arched_bays",
@@ -43,22 +48,63 @@
     "parapetH": 1.05,
     "parapetT": 0.62,
     "serviceCores": [
-      { "cx": 0, "cz": -4, "w": 6.0, "d": 7.0, "h": 2.2 }
+      {
+        "cx": 0,
+        "cz": -4,
+        "w": 6,
+        "d": 7,
+        "h": 2.2
+      }
     ]
   },
   "localLandscape": {
-    "forecourt": { "cx": 0, "cz": 19.0, "width": 42, "depth": 9.5 },
+    "forecourt": {
+      "cx": 0,
+      "cz": 19,
+      "width": 42,
+      "depth": 9.5
+    },
     "flowerBeds": [
-      { "x": -12, "z": 16.2, "length": 7.2, "width": 1.4 },
-      { "x": 12, "z": 16.2, "length": 7.2, "width": 1.4 }
+      {
+        "x": -12,
+        "z": 16.2,
+        "length": 7.2,
+        "width": 1.4
+      },
+      {
+        "x": 12,
+        "z": 16.2,
+        "length": 7.2,
+        "width": 1.4
+      }
     ],
     "hedges": [
-      { "x": -16, "z": 15.2, "w": 5.5, "d": 1.1, "h": 0.68 },
-      { "x": 16, "z": 15.2, "w": 5.5, "d": 1.1, "h": 0.68 }
+      {
+        "x": -16,
+        "z": 15.2,
+        "w": 5.5,
+        "d": 1.1,
+        "h": 0.68
+      },
+      {
+        "x": 16,
+        "z": 15.2,
+        "w": 5.5,
+        "d": 1.1,
+        "h": 0.68
+      }
     ],
     "treePits": [
-      { "x": -18, "z": 20.5, "size": 1.75 },
-      { "x": 18, "z": 20.5, "size": 1.75 }
+      {
+        "x": -18,
+        "z": 20.5,
+        "size": 1.75
+      },
+      {
+        "x": 18,
+        "z": 20.5,
+        "size": 1.75
+      }
     ]
   }
 }

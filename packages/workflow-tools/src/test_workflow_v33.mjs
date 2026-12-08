@@ -31,7 +31,7 @@ const assertCase = (name, cond, detail = '') => {
 };
 
 try {
-  console.log('\n================ [Workflow v3.5 20-Case Productivity & Controllable Selftest] ================');
+  console.log('\n================ [Workflow v3.5 21-Case Anti-Hallucination & Productivity Selftest] ================');
   fs.rmSync(TMP_MAP_DIR, { recursive: true, force: true });
   fs.rmSync(TMP_OSM_DIR, { recursive: true, force: true });
 
@@ -289,15 +289,44 @@ try {
     const built = wMod.buildWfOsmTmpWorld();
     built.root.traverse((o) => { if (o.isMesh) osmMeshes++; });
     osmColliders = built.colliders?.length || 0;
-    osmWorldBuilt = osmMeshes > 40 && osmColliders >= 4;
+    osmWorldBuilt = osmMeshes >= 8 && osmColliders >= 4;
   }
   assertCase(
-    'T19 import-osm GeoJSON generates valid drop-in map, blueprints, grid, status & runnable 3D world',
+    'T19 import-osm GeoJSON generates valid drop-in map, honest 3A whiteboxes, grid, status & runnable 3D world',
     t19.code === 0 && t19Obj?.counts?.buildings === 4 && t19Obj?.counts?.waterBodies === 1 && t19Obj?.counts?.roads === 2
       && t19Logic.code === 0 && t19Dropin.code === 0 && osmWorldBuilt
       && fs.existsSync(path.join(TMP_OSM_DIR, 'specs', 'GRID_OVERVIEW.svg'))
       && fs.existsSync(path.join(TMP_OSM_DIR, 'specs', 'WORLD_STATUS.md')),
     `code=${t19.code} logic=${t19Logic.code} dropin=${t19Dropin.code} meshes=${osmMeshes} cols=${osmColliders}`
+  );
+
+  // T21: Anti-hallucination hard locks (import-osm stays at S2 40% whitebox_3a; L3 ornate blocked; L1 missing evidenceRef blocked)
+  const osmBp0 = JSON.parse(fs.readFileSync(path.join(TMP_OSM_DIR, 'specs', 'blueprints', 'central_library.blueprint.json'), 'utf8'));
+  const osmStatusRes = runCli(['status', `--map=${TMP_OSM_ID}`, '--format=json']);
+  let osmStatusObj = null; try { osmStatusObj = JSON.parse(osmStatusRes.out.trim()); } catch {}
+  const osmBldgRow = osmStatusObj?.rows?.find((r) => r.id === 'central_library');
+  const l3HallucPath = path.join(sDir, 'l3_halluc.blueprint.json');
+  fs.writeFileSync(l3HallucPath, JSON.stringify({
+    schemaVersion: 'campus-blueprint/v2', id: 'l3_halluc', name: 'Hallucinated Hall', style: 'neoclassical_stone',
+    footprint: { cx: 0, cz: 0, width: 30, depth: 20, floors: 3, floorH: 3.6 },
+    facades: {
+      south: { style: 'arched_bays', bays: 5, evidenceTier: 'L3', pediment: { span: 18, height: 3.5 } },
+      north: { style: 'recessed_bays', bays: 5, evidenceTier: 'L1' }, // missing evidenceRef!
+      east: { style: 'recessed_bays', bays: 3, evidenceTier: 'L2' },
+      west: { style: 'recessed_bays', bays: 3, evidenceTier: 'L2' },
+    },
+    roof: { style: 'hollow_parapet' },
+    localLandscape: {},
+  }, null, 2), 'utf8');
+  const t21Bad = runCli(['validate-blueprint', `--file=${path.relative(REPO_ROOT, l3HallucPath).replace(/\\/g, '/')}`, '--format=json']);
+  let t21BadObj = null; try { t21BadObj = JSON.parse(t21Bad.out.trim()); } catch {}
+  const hasL3Block = t21BadObj?.errors?.some((e) => e.code === 'BLUEPRINT_L3_HALLUCINATION_BLOCKED');
+  const hasL1RefBlock = t21BadObj?.errors?.some((e) => e.code === 'BLUEPRINT_L1_MISSING_EVIDENCE_REF');
+  assertCase(
+    'T21 anti-hallucination hard locks: import-osm stays S2 40% whitebox_3a; L3 ornate & L1 missing evidenceRef blocked',
+    osmBp0.draftStage === 'whitebox_3a' && osmBldgRow?.stageCode === 'S2' && osmBldgRow?.pct === 40
+      && t21Bad.code !== 0 && hasL3Block && hasL1RefBlock,
+    `stage=${osmBldgRow?.stageCode}/${osmBldgRow?.pct} l3Blk=${hasL3Block} l1Blk=${hasL1RefBlock}`
   );
 
   // T20: v3.5 campus-blueprint/v2 multi-wing complex + neoclassical pediment + skybridges + negative v2 validation
