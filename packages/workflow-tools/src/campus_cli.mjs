@@ -31,6 +31,7 @@ import {
   extractFunctionBody,
   isFacadeBodySubstantive,
 } from './world_progress.mjs';
+import { importOsmGeoJson } from './osm_importer.mjs';
 
 const NODE_BIN = process.execPath;
 
@@ -84,6 +85,7 @@ Usage: node ${path.relative(REPO_ROOT, path.join(TOOLS_DIR, 'campus_cli.mjs')).r
 Commands:
   route              --task=tweak|zone|expand|parallel|new
   init-map           --id=<id> --name="<name>" [--dry-run] [--force]
+  import-osm         --file=<campus.geojson> --map=<id> [--name="<name>"] [--grid=50] [--apply] [--format=json]
   scan-grid          --map=<id> [--grid=50] [--width=300 --depth=300] [--apply] [--format=json]
   status             --map=<id> [--format=table|json] [--no-write]
   shard-zones        --map=<id> --zones="zoneA:L1,zoneB:L1,env:ENV" [--mode=full|incremental] [--per-zone] [--dry-run|--apply]
@@ -281,6 +283,24 @@ function cmdShardZones(opts) {
   } else {
     writeOrPreview(contractsPath, JSON.stringify({ mapId, workflowVersion: 'v3.3', mode: modeRaw, zoneContracts: contracts }, null, 2) + '\n', true);
   }
+}
+
+async function cmdImportOsm(opts) {
+  const res = await importOsmGeoJson(opts);
+  const jsonMode = String(opts.format || '').toLowerCase() === 'json';
+  if (jsonMode) {
+    console.log(JSON.stringify({ command: 'import-osm', ...res }, null, 2));
+    return;
+  }
+  console.log(`\n================ [v3.5 import-osm] map=${res.mapId} (${res.applied ? 'APPLY' : 'DRY-RUN'}) ================`);
+  console.log(`  Projection: ${res.projectionMode} | Bounds: X∈[${res.bounds.minX}, ${res.bounds.maxX}]m, Z∈[${res.bounds.minZ}, ${res.bounds.maxZ}]m`);
+  console.log(`  Imported: ${res.counts.buildings} buildings (${res.counts.blueprints} blueprints), ${res.counts.waterBodies} water, ${res.counts.complexLawns} lawns, ${res.counts.roads} roads, ${res.counts.paths} paths`);
+  if (res.applied) {
+    console.log(`  [GENERATED] ${res.mapDir}/ (runnable drop-in map + specs/blueprints/ + GRID_OVERVIEW.svg + WORLD_STATUS.md [${res.overallPct}%])`);
+  } else {
+    console.log('  [DRY-RUN] Re-run with --apply to write full drop-in map, blueprints, spatial grid & progress ledger.');
+  }
+  console.log('=========================================================================\n');
 }
 
 async function cmdScanGrid(opts) {
@@ -595,6 +615,7 @@ const { cmd, opts, passthrough } = parseArgs(process.argv.slice(2));
 if (cmd === 'help' || opts.help) cmdHelp();
 else if (cmd === 'route') cmdRoute(opts);
 else if (cmd === 'init-map') cmdInitMap(opts);
+else if (cmd === 'import-osm') await cmdImportOsm(opts);
 else if (cmd === 'scan-grid') await cmdScanGrid(opts);
 else if (cmd === 'status') await cmdStatus(opts);
 else if (cmd === 'shard-zones') cmdShardZones(opts);

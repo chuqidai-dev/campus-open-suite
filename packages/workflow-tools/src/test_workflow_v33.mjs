@@ -15,6 +15,8 @@ const LOGIC_GATE = path.join(TOOLS_DIR, 'logic_gate.mjs');
 const NODE = process.execPath;
 const TMP_ID = 'wf_selftest_tmp';
 const TMP_MAP_DIR = path.join(MAPS_DIR, TMP_ID);
+const TMP_OSM_ID = 'wf_osm_tmp';
+const TMP_OSM_DIR = path.join(MAPS_DIR, TMP_OSM_ID);
 
 const runScript = (script, args) => {
   const r = spawnSync(NODE, [script, ...args], { cwd: REPO_ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
@@ -29,8 +31,9 @@ const assertCase = (name, cond, detail = '') => {
 };
 
 try {
-  console.log('\n================ [Workflow v3.4 18-Case Model-Agnostic & Controllable Selftest] ================');
+  console.log('\n================ [Workflow v3.5 20-Case Productivity & Controllable Selftest] ================');
   fs.rmSync(TMP_MAP_DIR, { recursive: true, force: true });
+  fs.rmSync(TMP_OSM_DIR, { recursive: true, force: true });
 
   // T1: init-map + full mode coarse shard blocked
   const t1Init = runCli(['init-map', `--id=${TMP_ID}`, '--name=SelfTest Park']);
@@ -265,8 +268,67 @@ try {
     `dec1=${dec1?.uid} dec2=${dec2} hyg=${hygRes.code}`
   );
 
-  console.log(`\nWORKFLOW_V34_SELFTEST_SUMMARY: PASSED=${passed}, FAILED=${failed}`);
+  // T19: v3.5 import-osm end-to-end GeoJSON -> runnable drop-in map + CAD logic_gate + blueprints + grid + status + 3D world build
+  const t19 = runCli([
+    'import-osm',
+    '--file=packages/workflow-tools/examples/sample-campus.geojson',
+    `--map=${TMP_OSM_ID}`,
+    '--name=OSM Demo Campus',
+    '--grid=50',
+    '--apply',
+    '--force',
+    '--format=json',
+  ]);
+  let t19Obj = null; try { t19Obj = JSON.parse(t19.out.trim()); } catch {}
+  const t19Logic = runScript(LOGIC_GATE, [`--campus=${TMP_OSM_ID}`, '--static-only']);
+  const t19Dropin = runScript(path.join(TOOLS_DIR, 'validate_dropins.mjs'), []);
+  let osmWorldBuilt = false;
+  let osmMeshes = 0, osmColliders = 0;
+  if (fs.existsSync(path.join(TMP_OSM_DIR, `${TMP_OSM_ID}-world.js`))) {
+    const wMod = await import(`${pathToFileURL(path.join(TMP_OSM_DIR, `${TMP_OSM_ID}-world.js`)).href}?t=${Date.now()}`);
+    const built = wMod.buildWfOsmTmpWorld();
+    built.root.traverse((o) => { if (o.isMesh) osmMeshes++; });
+    osmColliders = built.colliders?.length || 0;
+    osmWorldBuilt = osmMeshes > 40 && osmColliders >= 4;
+  }
+  assertCase(
+    'T19 import-osm GeoJSON generates valid drop-in map, blueprints, grid, status & runnable 3D world',
+    t19.code === 0 && t19Obj?.counts?.buildings === 4 && t19Obj?.counts?.waterBodies === 1 && t19Obj?.counts?.roads === 2
+      && t19Logic.code === 0 && t19Dropin.code === 0 && osmWorldBuilt
+      && fs.existsSync(path.join(TMP_OSM_DIR, 'specs', 'GRID_OVERVIEW.svg'))
+      && fs.existsSync(path.join(TMP_OSM_DIR, 'specs', 'WORLD_STATUS.md')),
+    `code=${t19.code} logic=${t19Logic.code} dropin=${t19Dropin.code} meshes=${osmMeshes} cols=${osmColliders}`
+  );
+
+  // T20: v3.5 campus-blueprint/v2 multi-wing complex + neoclassical pediment + skybridges + negative v2 validation
+  const v2Complex = JSON.parse(fs.readFileSync(path.join(bpDir, 'v2-courtyard-teaching-complex.blueprint.json'), 'utf8'));
+  const v2Hall = JSON.parse(fs.readFileSync(path.join(bpDir, 'v2-grand-neoclassical-hall.blueprint.json'), 'utf8'));
+  const cCols = [], hCols = [];
+  const builtComplex = buildBuildingFromBlueprint(new THREE.Group(), v2Complex, { addCollider: (...a) => cCols.push(a) });
+  const builtHall = buildBuildingFromBlueprint(new THREE.Group(), v2Hall, { addCollider: (...a) => hCols.push(a) });
+  let hasPediment = false;
+  builtHall.group.traverse((o) => { if (o.name === 'Neoclassical_Pediment') hasPediment = true; });
+  const badV2Path = path.join(sDir, 'bad_v2.blueprint.json');
+  fs.writeFileSync(badV2Path, JSON.stringify({
+    schemaVersion: 'campus-blueprint/v2', id: 'bad_v2', name: 'Bad V2', style: 'modern_glass',
+    footprint: { cx: 0, cz: 0 },
+    wings: [{ id: 'w1', offsetX: 0, offsetZ: 0, width: 20, depth: 12, floors: 3, floorH: 3.5, facades: { south: { style: 'recessed_bays', bays: 4 } }, roof: { style: 'hollow_parapet' } }],
+    bridges: [{ x: 0, z: 0, length: 10, width: 4, y: 5, axis: 'diag' }],
+    localLandscape: {},
+  }, null, 2), 'utf8');
+  const t20Bad = runCli(['validate-blueprint', `--file=${path.relative(REPO_ROOT, badV2Path).replace(/\\/g, '/')}`, '--format=json']);
+  let t20BadObj = null; try { t20BadObj = JSON.parse(t20Bad.out.trim()); } catch {}
+  assertCase(
+    'T20 campus-blueprint/v2 compiles multi-wing complex (3 wings, 2 skybridges) & pediment hall + blocks invalid v2',
+    builtComplex.stats.wings === 3 && builtComplex.stats.bridges === 2 && cCols.length >= 3
+      && builtHall.stats.wings === 3 && hasPediment && hCols.length >= 3
+      && t20Bad.code !== 0 && t20BadObj?.errors?.some((e) => e.code === 'BLUEPRINT_BAD_BRIDGE_AXIS'),
+    `cWings=${builtComplex.stats.wings} cBridges=${builtComplex.stats.bridges} ped=${hasPediment} bad=${t20Bad.code}`
+  );
+
+  console.log(`\nWORKFLOW_V35_SELFTEST_SUMMARY: PASSED=${passed}, FAILED=${failed}`);
   process.exitCode = failed === 0 ? 0 : 1;
 } finally {
   try { fs.rmSync(TMP_MAP_DIR, { recursive: true, force: true }); } catch {}
+  try { fs.rmSync(TMP_OSM_DIR, { recursive: true, force: true }); } catch {}
 }

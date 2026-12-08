@@ -21,6 +21,7 @@
     "test:workflow": "node packages/workflow-tools/src/test_workflow_v33.mjs",
     "route": "node packages/workflow-tools/src/campus_cli.mjs route",
     "init-map": "node packages/workflow-tools/src/campus_cli.mjs init-map",
+    "import-osm": "node packages/workflow-tools/src/campus_cli.mjs import-osm",
     "scan-grid": "node packages/workflow-tools/src/campus_cli.mjs scan-grid",
     "status": "node packages/workflow-tools/src/campus_cli.mjs status --map=starter-template",
     "shard-zones": "node packages/workflow-tools/src/campus_cli.mjs shard-zones",

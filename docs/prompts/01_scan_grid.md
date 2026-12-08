@@ -6,12 +6,13 @@
 针对目标地图 `<mapId>`，完成空间边界与全区实体扫描，拉出 `50m` 标准坐标网格，列出所有**建筑**与**景观**，并输出初始进度总表。**本步严禁写任何 3D 渲染代码。**
 
 ## 必做 3 步
-1. 若为全新地图，先创建骨架：
+1. **【最快路径 · 强烈推荐】直接从 GeoJSON / OpenStreetMap 2 秒导入真实建筑轮廓、路网、湖泊并自动拉网格 + 生成单楼蓝图 + 初始进度总表**：
    ```bash
-   node packages/workflow-tools/src/campus_cli.mjs init-map --id=<mapId> --name="<区域名称>"
+   node packages/workflow-tools/src/campus_cli.mjs import-osm --file=<campus.geojson> --map=<mapId> --name="<区域名称>" --grid=50 --apply
    ```
-2. 在 `packages/map-system/maps/<mapId>/<mapId>-plan.js` 中补全区域内所有建筑底坪（`buildings[]`）与道路/水体/绿地/平台（`roads[]` / `waterBodies[]` / `complexLawns[]` / `decks[]`），严格遵守相邻高程差 `>= 0.03m`。
-3. 执行网格扫描与状态看板生成：
+   > 若无 GeoJSON，也可手工建骨架：`init-map --id=<mapId> --name="<区域名称>"`，再在 `<mapId>-plan.js` 补全坐标后执行下方第 3 步。
+2. 核对生成的 `specs/GRID_OVERVIEW.svg` 与 `specs/blueprints/*.blueprint.json` 边界无明显偏差。
+3. 刷新并打印全区进度总表：
    ```bash
    node packages/workflow-tools/src/campus_cli.mjs scan-grid --map=<mapId> --grid=50 --apply
    node packages/workflow-tools/src/campus_cli.mjs status --map=<mapId>

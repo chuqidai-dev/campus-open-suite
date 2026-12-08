@@ -115,9 +115,9 @@ npm run validate:dropins
 # 5. Workflow v3.4 全量正反回归自测（网格扫描 + 进度总表 + 蓝图编译 + JSON 工单 + 一区一契约）
 npm run test:workflow
 
-# 6. 区域拉网格 & 自动生成全区建筑/景观完成度进度总表（DeepSeek / Cursor / Claude / Gemini 通用可控闭环）
-npm run scan-grid -- --map=starter-template --grid=50 --apply
-npm run status
+# 6. 2 秒从真实地图 GeoJSON/OSM 一键建底图 + 自动生成 50m 网格与进度总表
+npm run import-osm -- --file=packages/workflow-tools/examples/sample-campus.geojson --map=my-school --name="我的校园" --grid=50 --apply
+npm run status -- --map=my-school
 
 # 7. 实机 Chrome 3D 全套终检（静态 + CAD + Live 3D + 治闪 + 脱敏 + 插卡校验）
 npm run check:starter

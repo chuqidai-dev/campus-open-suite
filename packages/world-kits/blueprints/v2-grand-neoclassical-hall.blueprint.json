@@ -1,0 +1,84 @@
+{
+  "schemaVersion": "campus-blueprint/v2",
+  "id": "v2_grand_neoclassical_hall",
+  "name": "三翼新古典音乐厅与三角山花（v2 旗舰样板）",
+  "style": "neoclassical_stone",
+  "glassPreset": "sky_blue",
+  "footprint": {
+    "cx": 0,
+    "cz": 0,
+    "baseY": 0.16,
+    "plinthH": 4.2
+  },
+  "wings": [
+    {
+      "id": "central_temple_hall",
+      "offsetX": 0,
+      "offsetZ": 2,
+      "width": 22,
+      "depth": 32,
+      "floors": 3,
+      "floorH": 4.5,
+      "facades": {
+        "south": {
+          "style": "arched_bays",
+          "bays": 3,
+          "recess": 0.55,
+          "evidenceTier": "L1",
+          "pediment": { "span": 22.0, "height": 4.2, "depth": 1.25 }
+        },
+        "north": { "style": "arched_bays", "bays": 3, "evidenceTier": "L2" },
+        "east": { "style": "recessed_bays", "bays": 5, "evidenceTier": "L2" },
+        "west": { "style": "recessed_bays", "bays": 5, "evidenceTier": "L2" }
+      },
+      "roof": { "style": "hollow_parapet", "parapetH": 1.05, "parapetT": 0.65 }
+    },
+    {
+      "id": "west_classical_wing",
+      "offsetX": -20,
+      "offsetZ": -2,
+      "width": 18,
+      "depth": 26,
+      "floors": 2,
+      "floorH": 4.4,
+      "facades": {
+        "south": { "style": "arched_bays", "bays": 5, "evidenceTier": "L1" },
+        "north": { "style": "recessed_bays", "bays": 5, "evidenceTier": "L2" },
+        "east": { "style": "recessed_bays", "bays": 4, "evidenceTier": "L2" },
+        "west": { "style": "arched_bays", "bays": 5, "evidenceTier": "L1" }
+      },
+      "roof": { "style": "hollow_parapet", "parapetH": 0.95, "parapetT": 0.56 }
+    },
+    {
+      "id": "east_classical_wing",
+      "offsetX": 20,
+      "offsetZ": -2,
+      "width": 18,
+      "depth": 26,
+      "floors": 2,
+      "floorH": 4.4,
+      "facades": {
+        "south": { "style": "arched_bays", "bays": 5, "evidenceTier": "L1" },
+        "north": { "style": "recessed_bays", "bays": 5, "evidenceTier": "L2" },
+        "east": { "style": "arched_bays", "bays": 5, "evidenceTier": "L2" },
+        "west": { "style": "recessed_bays", "bays": 4, "evidenceTier": "L2" }
+      },
+      "roof": { "style": "hollow_parapet", "parapetH": 0.95, "parapetT": 0.56 }
+    }
+  ],
+  "localLandscape": {
+    "forecourt": { "cx": 0, "cz": 23, "width": 58, "depth": 10 },
+    "flowerBeds": [
+      { "x": -18, "z": 16, "length": 8.0, "width": 1.4 },
+      { "x": 18, "z": 16, "length": 8.0, "width": 1.4 }
+    ],
+    "hedges": [
+      { "x": -26, "z": 14, "w": 6.0, "d": 1.15, "h": 0.7 },
+      { "x": 26, "z": 14, "w": 6.0, "d": 1.15, "h": 0.7 }
+    ],
+    "treePits": [
+      { "x": -24, "z": 22, "size": 1.75 },
+      { "x": 24, "z": 22, "size": 1.75 }
+    ]
+  }
+}

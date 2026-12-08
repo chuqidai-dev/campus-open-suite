@@ -1,14 +1,13 @@
 /**
- * Model-Agnostic Declarative Building Blueprint Compiler (campus-blueprint-builder.js · v1.0)
+ * Model-Agnostic Declarative Building Blueprint Compiler (campus-blueprint-builder.js · v2.0)
  *
- * Compiles a validated JSON blueprint (`campus-blueprint/v1`) into a deterministic,
- * zero-flicker, #768-glass-compliant 3D building with explicit 6-subblock hierarchy:
- *   - Sub_Facade_South / Sub_Facade_North / Sub_Facade_East / Sub_Facade_West
- *   - Sub_Roof
- *   - Sub_LocalLandscape (standard BoxGeometry hedges with receiveShadow=false, flowerbeds, tree pits, bike/rest bays)
- *
- * Designed so ANY AI model (DeepSeek, Qwen, GPT, Claude, Gemini) achieves consistent
- * studio-grade watercolor-pixel architecture without manual coordinate arithmetic.
+ * Compiles validated `campus-blueprint/v1` and `campus-blueprint/v2` JSON blueprints into
+ * deterministic, zero-flicker, #768-glass-compliant 3D architectural complexes:
+ *   - Multi-wing composition (`wings[]`: L-shape, U-shape, H-shape, courtyard, neoclassical temple + side wings)
+ *   - Neoclassical extruded triangular pediments (`pediment` with raking cornice & central medallion)
+ *   - Elevated glass-and-stone skybridges (`bridges[]`) & raised courtyard decks (`courtyard`)
+ *   - Explicit 6-subblock hierarchy (`Sub_Facade_South/North/East/West`, `Sub_Roof`, `Sub_LocalLandscape`)
+ *   - Standard zero-shadow BoxGeometry hedges (`CAMPUS_HEDGE_MAT`, `receiveShadow=false`), flowerbeds & tree pits
  */
 import * as THREE from '../../../vendor/three/build/three.module.js';
 import { createArchPalette, createArchKitBuilder } from './campus-arch-kit.js';
@@ -26,13 +25,65 @@ function parseHexColor(val) {
   return undefined;
 }
 
-function buildOneFacade(arch, dir, spec, { width, depth, baseY, plinthH, floors, floorH, roofY }) {
+/**
+ * Build a crisp classical extruded triangular stone pediment with raking cornice & central medallion.
+ */
+function addNeoclassicalPediment(parent, { x, y, z, span, height, depth = 1.1, axis = 'x', facing = 1, palette }) {
+  const g = new THREE.Group();
+  g.name = 'Neoclassical_Pediment';
+  const half = span * 0.5;
+  const sh = new THREE.Shape();
+  sh.moveTo(-half, 0);
+  sh.lineTo(half, 0);
+  sh.lineTo(0, height);
+  sh.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(sh, { depth, bevelEnabled: false });
+  geo.translate(0, 0, -depth * 0.5);
+  const tymp = new THREE.Mesh(geo, palette.stoneWarm);
+  tymp.castShadow = true;
+  tymp.receiveShadow = true;
+  g.add(tymp);
+
+  // Horizontal base cornice & two sloped raking cornice beams
+  const baseBeam = new THREE.Mesh(new THREE.BoxGeometry(span + 0.9, 0.36, depth + 0.45), palette.stoneWhite);
+  baseBeam.position.set(0, 0.14, 0);
+  baseBeam.castShadow = true;
+  baseBeam.receiveShadow = true;
+  g.add(baseBeam);
+
+  const slopeLen = Math.hypot(half + 0.55, height + 0.25);
+  const slopeAngle = Math.atan2(height, half);
+  for (const side of [-1, 1]) {
+    const rake = new THREE.Mesh(new THREE.BoxGeometry(slopeLen, 0.34, depth + 0.52), palette.stoneWhite);
+    rake.position.set(side * (half * 0.5), height * 0.5 + 0.12, 0);
+    rake.rotation.z = -side * slopeAngle;
+    rake.castShadow = true;
+    rake.receiveShadow = true;
+    g.add(rake);
+  }
+
+  // Subtle classical relief medallion disc on front face of tympanum
+  const medR = Math.min(height * 0.26, 0.95);
+  const med = new THREE.Mesh(new THREE.CylinderGeometry(medR, medR, 0.16, 16), palette.stoneWhite);
+  med.rotation.x = Math.PI * 0.5;
+  med.position.set(0, height * 0.38, facing * (depth * 0.5 + 0.08));
+  med.castShadow = true;
+  g.add(med);
+
+  if (axis === 'z') g.rotation.y = Math.PI * 0.5;
+  g.position.set(x, y, z);
+  parent.add(g);
+  return g;
+}
+
+function buildOneFacade(arch, roofParent, dir, spec, { ox, oz, width, depth, baseY, plinthH, floors, floorH, roofY, parapetH }) {
   const isNS = dir === 'south' || dir === 'north';
   const length = isNS ? width : depth;
   const axis = isNS ? 'x' : 'z';
   const facing = (dir === 'south' || dir === 'east') ? 1 : -1;
-  const x = isNS ? 0 : facing * (width * 0.5);
-  const z = isNS ? facing * (depth * 0.5) : 0;
+  const x = ox + (isNS ? 0 : facing * (width * 0.5));
+  const z = oz + (isNS ? facing * (depth * 0.5) : 0);
   const upperY0 = baseY + plinthH;
   const upperH = Math.max(3.0, roofY - upperY0);
   const bays = Math.max(1, spec.bays || Math.max(2, Math.round(length / 4.4)));
@@ -45,7 +96,6 @@ function buildOneFacade(arch, dir, spec, { width, depth, baseY, plinthH, floors,
       ribDepth: spec.ribDepth || 0.24,
     });
   } else if (spec.style === 'arched_bays') {
-    // Ground-floor arched colonnade + upper tall arched bays
     if (plinthH >= 3.0) {
       arch.addArchedBayWall({
         x, z, length, y0: baseY, h: plinthH, axis, facing,
@@ -82,7 +132,6 @@ function buildOneFacade(arch, dir, spec, { width, depth, baseY, plinthH, floors,
       finCountPerBay: spec.finCountPerBay || 0,
     });
   } else {
-    // Default: 'recessed_bays' (modern high-depth recessed bays with #768 glass)
     arch.addRecessedBayWall({
       x, z, length, y0: upperY0, floors, floorH, axis, facing, bays,
       recess: spec.recess || 0.50,
@@ -91,9 +140,8 @@ function buildOneFacade(arch, dir, spec, { width, depth, baseY, plinthH, floors,
     });
   }
 
-  // Optional monumental portal frame
   if (spec.portal && typeof spec.portal === 'object') {
-    const pSpan = Math.min(length * 0.7, spec.portal.span || 10.0);
+    const pSpan = Math.min(length * 0.72, spec.portal.span || 10.0);
     arch.addPortalFrame({
       x, z, span: pSpan,
       y0: upperY0,
@@ -103,7 +151,6 @@ function buildOneFacade(arch, dir, spec, { width, depth, baseY, plinthH, floors,
     });
   }
 
-  // Optional cantilevered entrance canopy & steps
   if (spec.entranceCanopy) {
     const cfg = typeof spec.entranceCanopy === 'object' ? spec.entranceCanopy : {};
     arch.addEntranceCanopy({
@@ -118,10 +165,29 @@ function buildOneFacade(arch, dir, spec, { width, depth, baseY, plinthH, floors,
       withColumns: !!cfg.withColumns,
     });
   }
+
+  // v2: Neoclassical triangular pediment atop the cornice
+  if (spec.pediment && typeof spec.pediment === 'object') {
+    const pSpan = Math.min(length + 0.4, spec.pediment.span || length);
+    const pH = spec.pediment.height || Math.min(4.6, pSpan * 0.19);
+    const pedX = isNS ? x : x - facing * 0.45;
+    const pedZ = isNS ? z - facing * 0.45 : z;
+    addNeoclassicalPediment(roofParent, {
+      x: pedX,
+      y: roofY + (parapetH || 0.85),
+      z: pedZ,
+      span: pSpan,
+      height: pH,
+      depth: spec.pediment.depth || 1.15,
+      axis,
+      facing,
+      palette: arch.palette,
+    });
+  }
 }
 
 /**
- * Compile a JSON blueprint (`campus-blueprint/v1`) into a complete Three.js building group.
+ * Compile a JSON blueprint (`campus-blueprint/v1` or `v2`) into a complete Three.js building complex.
  */
 export function buildBuildingFromBlueprint(parent, blueprint, { addCollider = null, disposable = true } = {}) {
   const validation = validateBuildingBlueprint(blueprint);
@@ -147,18 +213,13 @@ export function buildBuildingFromBlueprint(parent, blueprint, { addCollider = nu
   const fp = blueprint.footprint;
   const cx = fp.cx;
   const cz = fp.cz;
-  const width = fp.width;
-  const depth = fp.depth;
-  const baseY = Number.isFinite(fp.baseY) ? fp.baseY : 0.16;
-  const plinthH = Number.isFinite(fp.plinthH) ? fp.plinthH : 3.6;
-  const floors = fp.floors;
-  const floorH = fp.floorH;
-  const roofY = baseY + plinthH + floors * floorH;
+  const defaultBaseY = Number.isFinite(fp.baseY) ? fp.baseY : 0.16;
 
   const root = new THREE.Group();
   root.name = `Blueprint_${blueprint.id}`;
   root.userData._blueprintId = blueprint.id;
   root.userData._blueprintStyle = blueprint.style;
+  root.userData._blueprintVersion = blueprint.schemaVersion;
   if (parent) parent.add(root);
 
   const arch = createArchKitBuilder(root, {
@@ -169,20 +230,7 @@ export function buildBuildingFromBlueprint(parent, blueprint, { addCollider = nu
     addCollider,
   });
 
-  // Structural plinth & inner light-tight backing core (zero see-through cracks!)
-  if (plinthH > 0.2) {
-    arch.addPlinthBand({ cx: 0, cz: 0, w: width, d: depth, y0: baseY - 0.04, y1: baseY + plinthH });
-  }
-  const parapetH = blueprint.roof.parapetH ?? 0.85;
-  arch.registerWingMass({
-    id: blueprint.id,
-    cx: 0, cz: 0, w: width, d: depth,
-    y0: baseY, plinthH, y1: roofY, parapetH,
-  });
-  const coreH = Math.max(1.0, roofY - (baseY + plinthH) - 0.30);
-  arch.addBox(0, baseY + plinthH + coreH * 0.5, 0, Math.max(2, width - 1.35), coreH, Math.max(2, depth - 1.35), palette.stoneDarkTrim);
-
-  // Explicit 6-subblock marker groups (mirrors v3.3/v3.4 structural contract)
+  // Explicit 6-subblock marker groups
   const subLabels = ['Sub_Facade_South', 'Sub_Facade_North', 'Sub_Facade_East', 'Sub_Facade_West', 'Sub_Roof', 'Sub_LocalLandscape'];
   const subGroups = {};
   for (const label of subLabels) {
@@ -191,70 +239,159 @@ export function buildBuildingFromBlueprint(parent, blueprint, { addCollider = nu
     root.add(g);
     subGroups[label] = g;
   }
+  // Sub_Roof placed in building-local origin for pediments/bridges
+  const roofLocal = new THREE.Group();
+  roofLocal.name = 'Sub_Roof_Details';
+  roofLocal.position.set(cx, 0, cz);
+  subGroups.Sub_Roof.add(roofLocal);
 
-  // 1-4) Directional Facades
-  for (const dir of ['south', 'north', 'east', 'west']) {
-    buildOneFacade(arch, dir, blueprint.facades[dir], { width, depth, baseY, plinthH, floors, floorH, roofY });
-  }
+  // Normalize single-footprint (v1) OR multi-wing array (v2)
+  const wings = (Array.isArray(blueprint.wings) && blueprint.wings.length > 0)
+    ? blueprint.wings.map((w, idx) => ({
+        id: w.id || `${blueprint.id}_wing_${idx + 1}`,
+        ox: w.offsetX,
+        oz: w.offsetZ,
+        width: w.width,
+        depth: w.depth,
+        baseY: Number.isFinite(w.baseY) ? w.baseY : defaultBaseY,
+        plinthH: Number.isFinite(w.plinthH) ? w.plinthH : (Number.isFinite(fp.plinthH) ? fp.plinthH : 3.6),
+        floors: w.floors,
+        floorH: w.floorH,
+        facades: w.facades ? { ...(blueprint.facades || {}), ...w.facades } : blueprint.facades,
+        roof: w.roof || blueprint.roof,
+      }))
+    : [{
+        id: blueprint.id,
+        ox: 0,
+        oz: 0,
+        width: fp.width,
+        depth: fp.depth,
+        baseY: defaultBaseY,
+        plinthH: Number.isFinite(fp.plinthH) ? fp.plinthH : 3.6,
+        floors: fp.floors,
+        floorH: fp.floorH,
+        facades: blueprint.facades,
+        roof: blueprint.roof,
+      }];
 
-  // 5) Roof & Parapet
-  const roof = blueprint.roof;
-  if (roof.style === 'pitched_gable') {
-    arch.addPitchedRoof({
-      cx: 0, cz: 0, w: width, d: depth, y: roofY,
-      ridgeH: roof.ridgeH || Math.min(4.8, Math.min(width, depth) * 0.22),
-      overhang: roof.overhang || 0.85,
-      axis: roof.ridgeAxis || (width >= depth ? 'x' : 'z'),
+  let maxSpanW = 0, maxSpanD = 0;
+
+  for (const w of wings) {
+    const roofY = w.baseY + w.plinthH + w.floors * w.floorH;
+    const parapetH = w.roof?.parapetH ?? 0.85;
+    maxSpanW = Math.max(maxSpanW, Math.abs(w.ox) * 2 + w.width);
+    maxSpanD = Math.max(maxSpanD, Math.abs(w.oz) * 2 + w.depth);
+
+    if (w.plinthH > 0.2) {
+      arch.addPlinthBand({ cx: w.ox, cz: w.oz, w: w.width, d: w.depth, y0: w.baseY - 0.04, y1: w.baseY + w.plinthH });
+    }
+    arch.registerWingMass({
+      id: w.id,
+      cx: w.ox, cz: w.oz, w: w.width, d: w.depth,
+      y0: w.baseY, plinthH: w.plinthH, y1: roofY, parapetH,
     });
-  } else {
-    arch.addHollowParapetRoof({
-      cx: 0, cz: 0, w: width, d: depth, y: roofY,
-      parapetH,
-      parapetT: roof.parapetT || 0.52,
-    });
-    for (const sk of roof.skylights || []) {
-      arch.addSkylightRidge({
-        cx: sk.cx || 0,
-        cz: sk.cz || 0,
-        length: Math.min(width - 4, sk.length || width * 0.45),
-        width: Math.min(depth - 4, sk.width || 4.2),
-        y: roofY,
-        h: sk.h || 1.05,
-        axis: sk.axis || 'x',
+    const coreH = Math.max(1.0, roofY - (w.baseY + w.plinthH) - 0.30);
+    arch.addBox(w.ox, w.baseY + w.plinthH + coreH * 0.5, w.oz, Math.max(2, w.width - 1.35), coreH, Math.max(2, w.depth - 1.35), palette.stoneDarkTrim);
+
+    // 4 directional facades per wing
+    for (const dir of ['south', 'north', 'east', 'west']) {
+      buildOneFacade(arch, roofLocal, dir, w.facades[dir], {
+        ox: w.ox, oz: w.oz, width: w.width, depth: w.depth,
+        baseY: w.baseY, plinthH: w.plinthH, floors: w.floors, floorH: w.floorH, roofY, parapetH,
       });
     }
-    for (const sc of roof.serviceCores || []) {
-      arch.addRooftopServiceCore({
-        cx: sc.cx || 0,
-        cz: sc.cz || 0,
-        w: sc.w || 4.8,
-        d: sc.d || 5.6,
-        y: roofY,
-        h: sc.h || 2.0,
-        withVents: sc.withVents !== false,
+
+    // Roof per wing
+    const roof = w.roof;
+    if (roof.style === 'pitched_gable') {
+      arch.addPitchedRoof({
+        cx: w.ox, cz: w.oz, w: w.width, d: w.depth, y: roofY,
+        ridgeH: roof.ridgeH || Math.min(4.8, Math.min(w.width, w.depth) * 0.22),
+        overhang: roof.overhang || 0.85,
+        axis: roof.ridgeAxis || (w.width >= w.depth ? 'x' : 'z'),
       });
+    } else {
+      arch.addHollowParapetRoof({
+        cx: w.ox, cz: w.oz, w: w.width, d: w.depth, y: roofY,
+        parapetH,
+        parapetT: roof.parapetT || 0.52,
+      });
+      for (const sk of roof.skylights || []) {
+        arch.addSkylightRidge({
+          cx: w.ox + (sk.cx || 0),
+          cz: w.oz + (sk.cz || 0),
+          length: Math.min(w.width - 4, sk.length || w.width * 0.45),
+          width: Math.min(w.depth - 4, sk.width || 4.2),
+          y: roofY,
+          h: sk.h || 1.05,
+          axis: sk.axis || 'x',
+        });
+      }
+      for (const sc of roof.serviceCores || []) {
+        arch.addRooftopServiceCore({
+          cx: w.ox + (sc.cx || 0),
+          cz: w.oz + (sc.cz || 0),
+          w: sc.w || 4.8,
+          d: sc.d || 5.6,
+          y: roofY,
+          h: sc.h || 2.0,
+          withVents: sc.withVents !== false,
+        });
+      }
+    }
+
+    arch.addLocalCollider(w.ox - w.width * 0.5, w.ox + w.width * 0.5, w.oz - w.depth * 0.5, w.oz + w.depth * 0.5);
+  }
+
+  // v2: Elevated skybridges connecting wings (with #768 glass ribbon sides & crisp roof/soffit slabs)
+  for (const br of blueprint.bridges || []) {
+    const isX = (br.axis || 'x') === 'x';
+    const bw = isX ? br.length : br.width;
+    const bd = isX ? br.width : br.length;
+    const bh = Number.isFinite(br.height) ? br.height : 3.6;
+    const deckThick = 0.46;
+    // Bottom soffit + top roof slab
+    arch.addBox(br.x, br.y + deckThick * 0.5, br.z, bw, deckThick, bd, palette.concreteSoffit);
+    arch.addBox(br.x, br.y + bh - 0.24, br.z, bw, 0.48, bd, palette.stoneWhite);
+    // Side #768 glass curtain walls
+    const glassH = Math.max(1.4, bh - deckThick - 0.52);
+    const glassY = br.y + deckThick + glassH * 0.5;
+    if (br.glassCurtain !== false) {
+      if (isX) {
+        arch.addBox(br.x, glassY, br.z + bd * 0.5 - 0.08, bw - 0.4, glassH, 0.14, palette.glassMatte);
+        arch.addBox(br.x, glassY, br.z - bd * 0.5 + 0.08, bw - 0.4, glassH, 0.14, palette.glassMatte);
+      } else {
+        arch.addBox(br.x + bw * 0.5 - 0.08, glassY, br.z, 0.14, glassH, bd - 0.4, palette.glassMatte);
+        arch.addBox(br.x - bw * 0.5 + 0.08, glassY, br.z, 0.14, glassH, bd - 0.4, palette.glassMatte);
+      }
     }
   }
 
-  // 6) Local Landscape (15-30m apron, forecourt, standard BoxGeometry hedges, flowerbeds, tree pits)
+  // v2: Raised or ground central courtyard deck
+  if (blueprint.courtyard && typeof blueprint.courtyard === 'object') {
+    const ct = blueprint.courtyard;
+    const ctY = Number.isFinite(ct.y) ? ct.y : defaultBaseY + 0.06;
+    const ctThick = Math.max(0.28, ctY - defaultBaseY + 0.14);
+    arch.addBox(ct.cx || 0, ctY - ctThick * 0.5, ct.cz || 0, ct.width, ctThick, ct.depth, palette.plazaLight);
+  }
+
+  // Local Landscape (Subblock #6)
   const land = blueprint.localLandscape || {};
   if (land.forecourt && typeof land.forecourt === 'object') {
     const fc = land.forecourt;
     arch.addStripedForecourt({
       id: `${blueprint.id}_forecourt`,
       cx: fc.cx || 0,
-      cz: fc.cz ?? (depth * 0.5 + (fc.depth || 9) * 0.5 + 0.2),
-      w: fc.width || width + 4,
+      cz: fc.cz ?? (maxSpanD * 0.5 + (fc.depth || 9) * 0.5 + 0.2),
+      w: fc.width || maxSpanW + 4,
       d: fc.depth || 9,
-      baseY: baseY - 0.03,
-      stripeY: baseY - 0.008,
+      baseY: defaultBaseY - 0.03,
+      stripeY: defaultBaseY - 0.008,
     });
   }
 
-  arch.addLocalCollider(-width * 0.5, width * 0.5, -depth * 0.5, depth * 0.5);
   const archResult = arch.flush();
 
-  // Landscape micro-scenes (placed in world coordinates inside Sub_LocalLandscape)
   const landGroup = subGroups.Sub_LocalLandscape;
   const prefab = createPrefabKitBuilder(landGroup, {
     name: `Prefab_${blueprint.id}`,
@@ -262,21 +399,20 @@ export function buildBuildingFromBlueprint(parent, blueprint, { addCollider = nu
     addCollider,
   });
 
-  // Standard Campus Rectangular Hedges (STRICT BoxGeometry + CAMPUS_HEDGE_MAT + receiveShadow=false!)
   if (Array.isArray(land.hedges) && land.hedges.length) {
     for (const h of land.hedges) {
       const hh = Number.isFinite(h.h) ? h.h : 0.72;
       const mesh = new THREE.Mesh(new THREE.BoxGeometry(h.w, hh, h.d), CAMPUS_HEDGE_MAT);
-      mesh.position.set(cx + h.x, baseY + hh * 0.5, cz + h.z);
+      mesh.position.set(cx + h.x, defaultBaseY + hh * 0.5, cz + h.z);
       mesh.castShadow = true;
-      mesh.receiveShadow = false; // Zero vegetation self-shadowing (Art Style Guide iron rule!)
+      mesh.receiveShadow = false; // Zero vegetation self-shadowing!
       mesh.userData._isCampusHedge = true;
       landGroup.add(mesh);
     }
   }
 
   for (const fb of land.flowerBeds || []) {
-    prefab.placeFormalFlowerBed(cx + (fb.x || 0), baseY, cz + (fb.z || 0), {
+    prefab.placeFormalFlowerBed(cx + (fb.x || 0), defaultBaseY, cz + (fb.z || 0), {
       rotY: fb.rotY || 0,
       length: fb.length || 6.0,
       width: fb.width || 1.35,
@@ -284,20 +420,20 @@ export function buildBuildingFromBlueprint(parent, blueprint, { addCollider = nu
     });
   }
   for (const tp of land.treePits || []) {
-    prefab.placeTreePit(cx + (tp.x || 0), baseY, cz + (tp.z || 0), {
+    prefab.placeTreePit(cx + (tp.x || 0), defaultBaseY, cz + (tp.z || 0), {
       size: tp.size || 1.65,
       withGrate: tp.withGrate !== false,
     });
   }
   for (const rb of land.restBays || []) {
-    prefab.placeRestBay(cx + (rb.x || 0), baseY, cz + (rb.z || 0), {
+    prefab.placeRestBay(cx + (rb.x || 0), defaultBaseY, cz + (rb.z || 0), {
       rotY: rb.rotY || 0,
       withTree: rb.withTree !== false,
       benchCount: rb.benchCount ?? 2,
     });
   }
   for (const bb of land.bikeBays || []) {
-    prefab.placeBikeParkingBay(cx + (bb.x || 0), baseY, cz + (bb.z || 0), {
+    prefab.placeBikeParkingBay(cx + (bb.x || 0), defaultBaseY, cz + (bb.z || 0), {
       rotY: bb.rotY || 0,
       length: bb.length || 8.0,
       rackCount: bb.rackCount ?? 4,
@@ -308,7 +444,11 @@ export function buildBuildingFromBlueprint(parent, blueprint, { addCollider = nu
   return {
     group: root,
     subGroups,
-    stats: archResult.stats,
+    stats: {
+      ...(archResult.stats || {}),
+      wings: wings.length,
+      bridges: (blueprint.bridges || []).length,
+    },
     audit: archResult.audit,
     validation,
   };

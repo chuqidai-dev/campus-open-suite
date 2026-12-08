@@ -1,0 +1,97 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": { "id": "central_library", "name": "Central Library", "building": "university", "building:levels": 5 },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [[
+          [116.00000, 40.00040], [116.00056, 40.00040],
+          [116.00056, 40.00018], [116.00000, 40.00018], [116.00000, 40.00040]
+        ]]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": { "id": "music_hall", "name": "Symphony Concert Hall", "building": "civic", "height": "19m" },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [[
+          [116.00078, 40.00045], [116.00124, 40.00045],
+          [116.00124, 40.00018], [116.00078, 40.00018], [116.00078, 40.00045]
+        ]]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": { "id": "heritage_brick", "name": "West Heritage Brick Hall", "building": "university", "building:levels": 3 },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [[
+          [115.99935, 40.00042], [115.99976, 40.00042],
+          [115.99976, 40.00022], [115.99935, 40.00022], [115.99935, 40.00042]
+        ]]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": { "id": "maker_studio", "name": "Innovation Lab Studio", "building": "university", "building:levels": 4 },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [[
+          [116.00076, 39.99990], [116.00116, 39.99990],
+          [116.00116, 39.99968], [116.00076, 39.99968], [116.00076, 39.99990]
+        ]]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": { "id": "mirror_lake", "name": "Mirror Lotus Lake", "natural": "water" },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [[
+          [115.99950, 39.99992], [115.99975, 39.99998],
+          [116.00005, 39.99994], [116.00012, 39.99974],
+          [115.99992, 39.99960], [115.99958, 39.99964],
+          [115.99942, 39.99978], [115.99950, 39.99992]
+        ]]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": { "id": "south_park", "name": "East Lawn Park", "leisure": "park" },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [[
+          [116.00025, 39.99994], [116.00060, 39.99995],
+          [116.00064, 39.99966], [116.00024, 39.99965], [116.00025, 39.99994]
+        ]]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": { "id": "campus_south_ave", "name": "Campus South Avenue", "highway": "secondary" },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [[115.99920, 39.99948], [116.00140, 39.99948]]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": { "id": "campus_east_rd", "name": "Campus East Road", "highway": "tertiary" },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [[116.00136, 39.99948], [116.00136, 40.00055]]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": { "id": "lakeside_walk", "name": "Lakeside Stroll Path", "highway": "footway" },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [[116.00014, 39.99980], [116.00040, 39.99980], [116.00072, 39.99980]]
+      }
+    }
+  ]
+}
