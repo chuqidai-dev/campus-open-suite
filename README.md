@@ -3,11 +3,7 @@
 > **一套零外部 CDN 依赖、模块洁净解耦、原生支持“插卡式零冲突共创”的 3D 水彩像素风校园开源全栈平台。**
 > 覆盖 **3D 水彩像素渲染与 `#768` 真实物理建筑玻璃引擎** · **17 套程序化校园建模原语库** · **`128×128` 像素角色与插卡服饰工坊** · **即插即用多校区导览地图** · **实体活动 3D 光柱通知** · **虚拟社团社区 / AI 社团建筑师 / 实时联机** · **3 大校园互动小游戏** · **Workflow v3.3 工业化 AI 建图与自动化质量门禁**。
 
-![Campus Open Suite — 晴空全校 3D 水彩像素大鸟瞰全景（绿园荷花池 · 图书馆 · 航博馆 · 晨兴音乐厅 · 新主楼与完整 FF-Flat UI）](docs/images/showcase_00_hero_aerial_day.png)
-
-| 同机位 · 黄金黄昏全校大鸟瞰（暖金晚霞漫射与大气透视） | 同机位 · 万家灯火全校夜景大鸟瞰（全校逐窗暖光与静谧月色） |
-|---|---|
-| ![Grand Campus Aerial Panorama - Golden Sunset](docs/images/showcase_00b_aerial_sunset.png) | ![Grand Campus Aerial Panorama - Starry Night](docs/images/showcase_00c_aerial_night.png) |
+![Campus Open Suite — 晴空 × 黄昏 × 夜晚同机位三时段全校大鸟瞰无缝融合首图（纯 3D 无 UI 实机直出）](docs/images/showcase_00_hero_tri_time.png)
 
 ---
 
