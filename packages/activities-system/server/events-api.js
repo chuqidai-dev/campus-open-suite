@@ -6,7 +6,22 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { detectAttackInFields } = require('../../community-system/server/content-filter');
+// Built-in lightweight XSS / SQLi / path-traversal probe guard (keeps activities-system 100% decoupled from community-system)
+const _ATTACK_RULES = [
+  ['XSS', /<\s*script\b|javascript\s*:|on(?:error|load|click|mouseover)\s*=/i],
+  ['SQLi', /\b(?:union\s+select|drop\s+table|insert\s+into|delete\s+from)\b|--\s*$/i],
+  ['PathTraversal', /(?:\.\.[\\/]){2,}|\/etc\/passwd/i],
+];
+function detectAttackInFields(fields = []) {
+  for (const f of fields) {
+    const t = String(f?.text || '');
+    if (!t) continue;
+    for (const [label, re] of _ATTACK_RULES) {
+      if (re.test(t)) return { label, subject: f.subject || 'field', snippet: t.slice(0, 80) };
+    }
+  }
+  return null;
+}
 
 // 初始 9 条真实北航校内活动（仅首次初始化幂等写入，后续管理修改/增删持久化在 SQLite）
 const INITIAL_REAL_EVENTS = [

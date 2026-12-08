@@ -1,3 +1,4 @@
+export * from './campus-uniforms.js';
 export * from './pixel-shading.js';
 export * from './pixel-pass.js';
 export * from './campus-ghibli-sky.js';

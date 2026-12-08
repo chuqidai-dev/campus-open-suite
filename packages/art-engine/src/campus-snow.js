@@ -1,5 +1,5 @@
 import * as THREE from '../../../vendor/three/build/three.module.js';
-import { CAMPUS_3TO2_UNIFORMS } from '../../world-kits/src/campus-foliage-3to2.js';
+import { CAMPUS_3TO2_UNIFORMS } from './campus-uniforms.js';
 import { applyCampusPixelShading } from './pixel-shading.js';
 
 /**

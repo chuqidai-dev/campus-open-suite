@@ -23,7 +23,7 @@ import { CampusPixelPass } from '/packages/art-engine/src/pixel-pass.js';
 import { CampusGhibliSky } from '/packages/art-engine/src/campus-ghibli-sky.js';
 import { batchAndFreezeStaticCampus, dedupeCampusMaterials } from '/packages/art-engine/src/campus-perf.js';
 import { initCampusBuildingOcclusion } from '/packages/art-engine/src/campus-occlusion.js';
-import { syncCampus3to2Uniforms } from '/packages/world-kits/src/campus-foliage-3to2.js';
+import { syncCampus3to2Uniforms } from '/packages/art-engine/src/campus-uniforms.js';
 import { PlayerController } from '/packages/avatar-studio/src/character.js';
 import { discoverCommunityOutfits, listAllOutfits } from '/packages/avatar-studio/src/outfit-registry.js';
 import { discoverCampusMaps } from '/packages/map-system/src/map-registry.js';

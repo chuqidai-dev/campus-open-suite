@@ -7,10 +7,19 @@
  *   - 0 private school domains or personal contact groups
  *   - 0 hardcoded OS drive paths (`F:\claude`, `D:\node`, `C:\Users\...`)
  *   - 0 forbidden binary artifacts (`.db`, `.sqlite`, `.mp4`, files > 8 MB, private logos)
+ *   - 0 upward/forbidden cross-package architecture violations (`contracts` / `art-engine` / `world-kits` / `activities-system`)
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { REPO_ROOT } from './_env.mjs';
+
+// Strict layered package import rules (prevents core packages from creeping upward into higher layers)
+const ALLOWED_CROSS_PKG_DEPS = {
+  'contracts':         new Set([]),
+  'art-engine':        new Set(['contracts']),
+  'world-kits':        new Set(['contracts', 'art-engine']),
+  'activities-system': new Set(['contracts', 'art-engine', 'world-kits']),
+};
 
 const FORBIDDEN_FILE_RE = [
   /(^|\/)(ai|mail|oss)-config\.json$/i,
@@ -59,6 +68,27 @@ function walk(dir) {
       const m = txt.match(re);
       if (m) {
         violations.push(`${code} [${rel}]: ${[...new Set(m)].slice(0, 3).join(', ')}`);
+      }
+    }
+
+    // Enforce layered cross-package architecture boundaries on JS/MJS/CJS files
+    if (rel.startsWith('packages/') && /\.(m?js|cjs)$/i.test(e.name)) {
+      const fromPkg = rel.split('/')[1];
+      const allowed = ALLOWED_CROSS_PKG_DEPS[fromPkg];
+      if (allowed) {
+        const importSpecs = [
+          ...[...txt.matchAll(/(?:import|export)\s+(?:[^'"]*?\s+from\s+)?['"]([^'"]+)['"]/g)].map((m) => m[1]),
+          ...[...txt.matchAll(/\brequire\s*\(\s*['"]([^'"]+)['"]\s*\)/g)].map((m) => m[1]),
+        ];
+        for (const spec of importSpecs) {
+          if (!spec.startsWith('.')) continue;
+          const targetRel = path.relative(REPO_ROOT, path.resolve(path.dirname(fp), spec)).replace(/\\/g, '/');
+          if (!targetRel.startsWith('packages/')) continue;
+          const toPkg = targetRel.split('/')[1];
+          if (toPkg && toPkg !== fromPkg && !allowed.has(toPkg)) {
+            violations.push(`ARCH_LAYER_VIOLATION [${rel}]: "${fromPkg}" must not import "${toPkg}" (${spec})`);
+          }
+        }
       }
     }
   }

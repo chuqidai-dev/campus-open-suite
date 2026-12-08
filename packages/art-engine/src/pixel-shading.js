@@ -1,5 +1,5 @@
 import * as THREE from '../../../vendor/three/build/three.module.js';
-import { CAMPUS_3TO2_UNIFORMS } from '../../world-kits/src/campus-foliage-3to2.js';
+import { CAMPUS_3TO2_UNIFORMS } from './campus-uniforms.js';
 
 /**
  * 北航校园 · 全场统一像素光照（阶段 2，Claude 方案 §4.2）

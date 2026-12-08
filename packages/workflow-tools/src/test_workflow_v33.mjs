@@ -29,7 +29,7 @@ const assertCase = (name, cond, detail = '') => {
 };
 
 try {
-  console.log('\n================ [Workflow v3.4 17-Case Model-Agnostic & Controllable Selftest] ================');
+  console.log('\n================ [Workflow v3.4 18-Case Model-Agnostic & Controllable Selftest] ================');
   fs.rmSync(TMP_MAP_DIR, { recursive: true, force: true });
 
   // T1: init-map + full mode coarse shard blocked
@@ -245,6 +245,25 @@ try {
     }
   }
   assertCase('T17 buildBuildingFromBlueprint compiles all 4 golden recipes with 6 subblocks, #768 glass & zero-shadow hedges', allCompiledOk, compileDetail);
+
+  // T18: Clean purified feishu-adapter runtime contract + art-engine zero-upward-dep hygiene gate
+  const { createRequire } = await import('node:module');
+  const reqCjs = createRequire(import.meta.url);
+  const { createFeishuBridge, parseBitableRecord } = reqCjs(path.join(REPO_ROOT, 'packages', 'activities-system', 'server', 'adapters', 'feishu-adapter.js'));
+  const fb = createFeishuBridge({ webhookUrl: '', adminSecret: 'test-secret-0123456789abcdef' });
+  const tok = fb.signToken({ uid: 'u1', role: 'reviewer' }, 120);
+  const dec1 = fb.verifyToken(tok);
+  fb.revokeAllTokens();
+  const dec2 = fb.verifyToken(tok);
+  const parsedRec = parseBitableRecord({ record_id: 'rec_1', fields: { '标题': '春季音乐会', '分类': '演出', '地点': '大礼堂', '关键词': '音乐, 演出' } });
+  const skipCard = await fb.sendWebhookCard({ title: 'Test' });
+  const hygRes = runScript(path.join(TOOLS_DIR, 'hygiene_scan.mjs'), []);
+  assertCase(
+    'T18 purified feishu-adapter token/bitable contract + hygiene_scan layered arch gate PASS',
+    dec1?.uid === 'u1' && dec2 === null && parsedRec.title === '春季音乐会' && parsedRec.keywords.length === 2
+      && skipCard.skipped === true && hygRes.code === 0,
+    `dec1=${dec1?.uid} dec2=${dec2} hyg=${hygRes.code}`
+  );
 
   console.log(`\nWORKFLOW_V34_SELFTEST_SUMMARY: PASSED=${passed}, FAILED=${failed}`);
   process.exitCode = failed === 0 ? 0 : 1;
