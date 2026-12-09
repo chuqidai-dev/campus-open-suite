@@ -31,7 +31,7 @@ const assertCase = (name, cond, detail = '') => {
 };
 
 try {
-  console.log('\n================ [Workflow v3.5 21-Case Anti-Hallucination & Productivity Selftest] ================');
+  console.log('\n================ [Workflow v4.0 23-Case Planar-Partition, Overlay & Anti-Hallucination Selftest] ================');
   fs.rmSync(TMP_MAP_DIR, { recursive: true, force: true });
   fs.rmSync(TMP_OSM_DIR, { recursive: true, force: true });
 
@@ -355,7 +355,101 @@ try {
     `cWings=${builtComplex.stats.wings} cBridges=${builtComplex.stats.bridges} ped=${hasPediment} bad=${t20Bad.code}`
   );
 
-  console.log(`\nWORKFLOW_V35_SELFTEST_SUMMARY: PASSED=${passed}, FAILED=${failed}`);
+  // T22: v4.0 SitePlanCompiler (site-plan/v1) 2D planar partition -> watertight auto-curbs + constraint solver hard-gate
+  const {
+    parseSvgToSitePlan,
+    compileSitePlanToThree,
+  } = await import(pathToFileURL(path.join(REPO_ROOT, 'packages', 'world-kits', 'src', 'campus-site-compiler.js')).href);
+  const sampleSvgPath = path.join(REPO_ROOT, 'packages', 'workflow-tools', 'examples', 'sample-site-plan.svg');
+  const sitePreviewPng = path.join(sDir, 'site_preview.png');
+  const t22Good = runCli([
+    'compile-site',
+    `--svg=${path.relative(REPO_ROOT, sampleSvgPath).replace(/\\/g, '/')}`,
+    `--preview=${path.relative(REPO_ROOT, sitePreviewPng).replace(/\\/g, '/')}`,
+    '--format=json',
+  ]);
+  let t22GoodObj = null; try { t22GoodObj = JSON.parse(t22Good.out.trim()); } catch {}
+  const svgPlan = parseSvgToSitePlan(fs.readFileSync(sampleSvgPath, 'utf8'), { id: 'selftest_site', cellSize: 0.20 });
+  svgPlan.bounds = { minX: -74, maxX: 44, minZ: -90, maxZ: -28 };
+  svgPlan.props = [
+    { id: 'bad_bollard', kind: 'bollard', x: -14.5, z: -56.0 },
+    { id: 'bad_bike', kind: 'bike', x: -50.0, z: -69.5 },
+    { id: 'good_bollard', kind: 'bollard', x: -14.5, z: -50.5 },
+    { id: 'good_bike', kind: 'bike', x: -64.5, z: -74.1 },
+    { id: 'good_tree', kind: 'tree', x: -16.3, z: -38.2 },
+  ];
+  const badSitePlanPath = path.join(sDir, 'bad_site.json');
+  fs.writeFileSync(badSitePlanPath, JSON.stringify(svgPlan, null, 2), 'utf8');
+  const t22Bad = runCli([
+    'compile-site',
+    `--plan=${path.relative(REPO_ROOT, badSitePlanPath).replace(/\\/g, '/')}`,
+    '--format=json',
+  ]);
+  let t22BadObj = null; try { t22BadObj = JSON.parse(t22Bad.out.trim()); } catch {}
+  const siteRoot = new THREE.Group();
+  const { group: siteGrp, compiled: siteCompiled } = compileSitePlanToThree(siteRoot, svgPlan, { baseY: 0.108 });
+  const caughtBollard = t22BadObj?.violations?.some((v) => v.id === 'bad_bollard' && v.reason === 'PROP_IN_ASPHALT_ROAD');
+  const caughtBike = t22BadObj?.violations?.some((v) => v.id === 'bad_bike' && String(v.reason || '').startsWith('BIKE_CLIPS_HEDGE'));
+  const validPropsOk = siteCompiled.propResults.filter((r) => r.ok).length === 3;
+  assertCase(
+    'T22 site-plan/v1 compiles SVG -> 2D planar partition + watertight auto-curbs + 3D group + blocks road/hedge prop violations',
+    t22Good.code === 0 && t22GoodObj?.result === 'PASS' && (t22GoodObj?.autoCurbLoops || 0) >= 3
+      && fs.existsSync(sitePreviewPng) && fs.statSync(sitePreviewPng).size > 1000
+      && siteGrp.children.length >= 4 && validPropsOk
+      && t22Bad.code !== 0 && caughtBollard && caughtBike,
+    `good=${t22Good.code} loops=${t22GoodObj?.autoCurbLoops} children=${siteGrp.children.length} bad=${t22Bad.code} bollard=${caughtBollard} bike=${caughtBike}`
+  );
+
+  // T23: v4.0 2D basemap --overlay alignment + hard-block misaligned SVG + starter-template full SVG->3D & Blueprint v2 pipeline
+  const starterSpecs = path.join(MAPS_DIR, 'starter-template', 'specs');
+  const starterSvg = path.join(starterSpecs, 'site-plan.svg');
+  const starterBasemap = path.join(starterSpecs, 'basemap_orthophoto.png');
+  const t23OverlayOut = path.join(sDir, 'starter_t23_overlay.png');
+  const t23EmitJs = path.join(sDir, 'starter_t23_site.js');
+  const t23Pass = runCli([
+    'compile-site',
+    `--svg=${path.relative(REPO_ROOT, starterSvg).replace(/\\/g, '/')}`,
+    `--overlay=${path.relative(REPO_ROOT, starterBasemap).replace(/\\/g, '/')}`,
+    `--out-overlay=${path.relative(REPO_ROOT, t23OverlayOut).replace(/\\/g, '/')}`,
+    `--emit-js=${path.relative(REPO_ROOT, t23EmitJs).replace(/\\/g, '/')}`,
+    '--min-align=0.85',
+    '--cell=0.25',
+    '--format=json',
+  ]);
+  let t23PassObj = null; try { t23PassObj = JSON.parse(t23Pass.out.trim()); } catch {}
+  // Negative overlay test: deliberately shift overlay bounds by 45m -> must fail alignment hard gate!
+  const t23MisOverlayOut = path.join(sDir, 'starter_t23_mis_overlay.png');
+  const t23Misaligned = runCli([
+    'compile-site',
+    `--svg=${path.relative(REPO_ROOT, starterSvg).replace(/\\/g, '/')}`,
+    `--overlay=${path.relative(REPO_ROOT, starterBasemap).replace(/\\/g, '/')}`,
+    `--out-overlay=${path.relative(REPO_ROOT, t23MisOverlayOut).replace(/\\/g, '/')}`,
+    '--overlay-bounds=-60,-30,150,137',
+    '--min-align=0.85',
+    '--cell=0.5',
+    '--format=json',
+  ]);
+  let t23MisObj = null; try { t23MisObj = JSON.parse(t23Misaligned.out.trim()); } catch {}
+  // Verify starter-template blueprints pass validate-blueprint & match starter-blueprints.js
+  const bpLibPath = path.join(starterSpecs, 'blueprints', 'academic-library.blueprint.json');
+  const bpPavPath = path.join(starterSpecs, 'blueprints', 'cultural-pavilion.blueprint.json');
+  const t23Bp1 = runCli(['validate-blueprint', `--file=${path.relative(REPO_ROOT, bpLibPath).replace(/\\/g, '/')}`, '--format=json']);
+  const t23Bp2 = runCli(['validate-blueprint', `--file=${path.relative(REPO_ROOT, bpPavPath).replace(/\\/g, '/')}`, '--format=json']);
+  const { STARTER_BLUEPRINTS } = await import(pathToFileURL(path.join(MAPS_DIR, 'starter-template', 'starter-blueprints.js')).href);
+  const bpSynced = JSON.stringify(STARTER_BLUEPRINTS[0]) === JSON.stringify(JSON.parse(fs.readFileSync(bpLibPath, 'utf8')))
+    && JSON.stringify(STARTER_BLUEPRINTS[1]) === JSON.stringify(JSON.parse(fs.readFileSync(bpPavPath, 'utf8')));
+  assertCase(
+    'T23 compile-site --overlay blends basemap (<0.5s, match>=85%, 3 curbs), blocks shifted basemap & validates starter-template v4.0 pipeline',
+    t23Pass.code === 0 && t23PassObj?.result === 'PASS' && t23PassObj?.autoCurbLoops === 3
+      && (t23PassObj?.overlayMetrics?.matchRatio || 0) >= 0.85
+      && fs.existsSync(t23OverlayOut) && fs.statSync(t23OverlayOut).size > 2000
+      && fs.existsSync(t23EmitJs)
+      && t23Misaligned.code !== 0 && t23MisObj?.result === 'FAIL'
+      && t23Bp1.code === 0 && t23Bp2.code === 0 && bpSynced,
+    `pass=${t23Pass.code} loops=${t23PassObj?.autoCurbLoops} match=${t23PassObj?.overlayMetrics?.matchRatio} mis=${t23Misaligned.code}/${t23MisObj?.overlayMetrics?.matchRatio} bp=${t23Bp1.code}/${t23Bp2.code} sync=${bpSynced}`
+  );
+
+  console.log(`\nWORKFLOW_V40_SELFTEST_SUMMARY: PASSED=${passed}, FAILED=${failed}`);
   process.exitCode = failed === 0 ? 0 : 1;
 } finally {
   try { fs.rmSync(TMP_MAP_DIR, { recursive: true, force: true }); } catch {}

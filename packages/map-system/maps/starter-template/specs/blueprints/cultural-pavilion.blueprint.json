@@ -1,0 +1,76 @@
+{
+  "schemaVersion": "campus-blueprint/v2",
+  "id": "east_pavilion",
+  "name": "Cultural Pavilion",
+  "style": "red_brick_heritage",
+  "glassPreset": "deep_slate",
+  "paletteOverrides": {
+    "stoneWhite": "0xc2775a",
+    "stoneWarm": "0xdcd4c4",
+    "stoneDarkTrim": "0x4d5159"
+  },
+  "footprint": {
+    "cx": 37,
+    "cz": -20,
+    "baseY": 0.04,
+    "plinthH": 3.2
+  },
+  "wings": [
+    {
+      "id": "pavilion_main_wing",
+      "offsetX": 0,
+      "offsetZ": 0,
+      "width": 18,
+      "depth": 16,
+      "floors": 2,
+      "floorH": 3.8,
+      "facades": {
+        "south": {
+          "style": "recessed_bays",
+          "bays": 4,
+          "mullionsPerBay": 2,
+          "evidenceTier": "L1",
+          "evidenceRef": "starter-template://specs/basemap_orthophoto.png#east_pavilion_south",
+          "entranceCanopy": {
+            "span": 6.2,
+            "canopyY": 3.35,
+            "overhang": 2.4,
+            "withColumns": true
+          }
+        },
+        "north": {
+          "style": "recessed_bays",
+          "bays": 4,
+          "mullionsPerBay": 2,
+          "evidenceTier": "L2"
+        },
+        "east": {
+          "style": "recessed_bays",
+          "bays": 3,
+          "mullionsPerBay": 2,
+          "evidenceTier": "L2"
+        },
+        "west": {
+          "style": "recessed_bays",
+          "bays": 3,
+          "mullionsPerBay": 2,
+          "evidenceTier": "L2"
+        }
+      },
+      "roof": {
+        "style": "hollow_parapet",
+        "parapetH": 0.65,
+        "serviceCores": [
+          {
+            "cx": 0,
+            "cz": -1.5,
+            "w": 4.2,
+            "d": 4.8,
+            "h": 1.75
+          }
+        ]
+      }
+    }
+  ],
+  "localLandscape": {}
+}

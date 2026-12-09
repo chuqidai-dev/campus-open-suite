@@ -25,6 +25,7 @@
     "scan-grid": "node packages/workflow-tools/src/campus_cli.mjs scan-grid",
     "status": "node packages/workflow-tools/src/campus_cli.mjs status --map=starter-template",
     "shard-zones": "node packages/workflow-tools/src/campus_cli.mjs shard-zones",
+    "compile-site": "node packages/workflow-tools/src/campus_cli.mjs compile-site",
     "validate:blueprint": "node packages/workflow-tools/src/campus_cli.mjs validate-blueprint",
     "fast-gate": "node packages/workflow-tools/src/campus_cli.mjs fast-gate --campus=starter-template",
     "check:starter": "node packages/workflow-tools/src/campus_cli.mjs check --campus=starter-template --all-gates"

@@ -25,7 +25,7 @@ export const MAP_MINIMAP_BOUNDS = {
 
 export const DEFAULT_SPAWN = {
   x: 0,
-  y: 0.16,
+  y: 0.04,
   z: 44.5,
   yaw: Math.PI,
   camOff: [0, 14, 28],

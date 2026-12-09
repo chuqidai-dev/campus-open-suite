@@ -10,6 +10,7 @@
  *   scan-grid          --map=<id> [--grid=50] [--width=300 --depth=300] [--apply] [--format=json]
  *   status             --map=<id> [--format=table|json] [--no-write]
  *   shard-zones        --map=<id> --zones="zoneA:L1,zoneB:L1,env:ENV" [--mode=full|incremental] [--per-zone] [--dry-run|--apply]
+ *   compile-site       --svg=<site.svg> | --plan=<site.json> [--overlay=<basemap.png|jpg>] [--out-overlay=<out.png>] [--min-align=0.75] [--emit-js=<out.js>] [--preview=<out.png>] [--format=text|json]
  *   validate-blueprint --file=<path> [--format=text|json]
  *   fast-gate          --campus=<id> [--stage=2|3a|3bc|review] [--files=...] [--skip-cad] [--format=text|json]
  *   iterate            --campus=<id> --round=<1|2|3> [--contact-sheet] [--out=<dir>]
@@ -89,6 +90,7 @@ Commands:
   scan-grid          --map=<id> [--grid=50] [--width=300 --depth=300] [--apply] [--format=json]
   status             --map=<id> [--format=table|json] [--no-write]
   shard-zones        --map=<id> --zones="zoneA:L1,zoneB:L1,env:ENV" [--mode=full|incremental] [--per-zone] [--dry-run|--apply]
+  compile-site       --svg=<site.svg> | --plan=<site.json> [--overlay=<basemap.png|jpg>] [--out-overlay=<out.png>] [--min-align=0.75] [--emit-js=<out.js>] [--preview=<out.png>] [--format=text|json]
   validate-blueprint --file=<path> [--format=text|json]
   fast-gate          --campus=<id> [--stage=2|3a|3bc|review] [--files=...] [--skip-cad] [--format=text|json]
   iterate            --campus=<id> --round=<1|2|3> [--contact-sheet] [--out=<dir>]
@@ -619,6 +621,7 @@ else if (cmd === 'import-osm') await cmdImportOsm(opts);
 else if (cmd === 'scan-grid') await cmdScanGrid(opts);
 else if (cmd === 'status') await cmdStatus(opts);
 else if (cmd === 'shard-zones') cmdShardZones(opts);
+else if (cmd === 'compile-site') process.exit(runNodeScript(path.join(TOOLS_DIR, 'site_compiler_cli.mjs'), passthrough).status);
 else if (cmd === 'validate-blueprint') await cmdValidateBlueprint(opts);
 else if (cmd === 'fast-gate') process.exit(cmdFastGate(opts));
 else if (cmd === 'iterate') cmdIterate(opts);

@@ -1,0 +1,126 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-105 -75 210 167">
+  <!-- Starter Campus Single-Source Site Plan (site-plan/v1 · Workflow v4.0) -->
+  <!-- World bounds: X in [-105, 105], Z in [-75, 92] (210m x 167m, 1 SVG unit = 1 meter). -->
+  <!-- Layer order defines strict mutually-exclusive 2D planar partition: zero gaps, zero Z-fighting, automatic watertight 3D curbs! -->
+
+  <!-- 1) Continuous road sidewalks extending cleanly to the compact diorama borders -->
+  <g id="sidewalk">
+    <rect x="-105" y="50.8" width="210" height="14.4" />
+    <rect x="52.0" y="-75.0" width="12.0" height="133.0" />
+    <!-- Outer flare envelope for concentric R=2.3m sidewalk arcs around the T-junction -->
+    <rect x="49.5" y="48.5" width="17.0" height="5.5" />
+  </g>
+
+  <!-- 2) Unified vehicle asphalt road network extending cleanly to compact diorama edges (zero cross-lane end curbs!) -->
+  <g id="asphalt">
+    <rect x="-105" y="53.0" width="210" height="10.0" />
+    <rect x="54.0" y="-75.0" width="8.0" height="133.0" />
+    <!-- T-junction flare pocket carved into exact R=4.5m quarter-circle curb arcs below -->
+    <rect x="49.5" y="48.5" width="17.0" height="5.0" />
+  </g>
+
+  <!-- 3) Exact mathematical R=4.5m rounded T-junction curb arcs + concentric R=2.3m curved sidewalks (zero horns, zero trig!) -->
+  <g id="sidewalk">
+    <circle cx="49.5" cy="48.5" r="4.5" data-smooth-segs="40" />
+    <circle cx="66.5" cy="48.5" r="4.5" data-smooth-segs="40" />
+  </g>
+  <g id="lawn">
+    <circle cx="49.5" cy="48.5" r="2.3" data-smooth-segs="36" />
+    <circle cx="66.5" cy="48.5" r="2.3" data-smooth-segs="36" />
+    <rect x="44.5" y="43.5" width="5.0" height="7.3" />
+    <rect x="66.5" y="43.5" width="5.0" height="7.3" />
+    <rect x="47.0" y="43.5" width="5.0" height="5.0" />
+    <rect x="64.0" y="43.5" width="5.0" height="5.0" />
+  </g>
+
+  <!-- 4) Crisp baked road markings (0mm flush on asphalt — zero raised Z-fighting boxes!) -->
+  <g id="marking_yellow">
+    <rect x="-98" y="57.86" width="3.8" height="0.28" />
+    <rect x="-90" y="57.86" width="3.8" height="0.28" />
+    <rect x="-82" y="57.86" width="3.8" height="0.28" />
+    <rect x="-74" y="57.86" width="3.8" height="0.28" />
+    <rect x="-66" y="57.86" width="3.8" height="0.28" />
+    <rect x="-58" y="57.86" width="3.8" height="0.28" />
+    <rect x="-50" y="57.86" width="3.8" height="0.28" />
+    <rect x="-42" y="57.86" width="3.8" height="0.28" />
+    <rect x="-34" y="57.86" width="3.8" height="0.28" />
+    <rect x="-26" y="57.86" width="3.8" height="0.28" />
+    <rect x="-18" y="57.86" width="3.8" height="0.28" />
+    <rect x="-10" y="57.86" width="3.8" height="0.28" />
+    <rect x="6.2" y="57.86" width="3.8" height="0.28" />
+    <rect x="14.2" y="57.86" width="3.8" height="0.28" />
+    <rect x="22.2" y="57.86" width="3.8" height="0.28" />
+    <rect x="30.2" y="57.86" width="3.8" height="0.28" />
+    <rect x="38.2" y="57.86" width="3.8" height="0.28" />
+    <rect x="46.2" y="57.86" width="3.8" height="0.28" />
+    <rect x="69.0" y="57.86" width="3.8" height="0.28" />
+    <rect x="77.0" y="57.86" width="3.8" height="0.28" />
+    <rect x="85.0" y="57.86" width="3.8" height="0.28" />
+    <rect x="93.0" y="57.86" width="3.8" height="0.28" />
+    <!-- East Access Road dashed centerline -->
+    <rect x="57.88" y="38.0" width="0.24" height="3.6" />
+    <rect x="57.88" y="30.0" width="0.24" height="3.6" />
+    <rect x="57.88" y="22.0" width="0.24" height="3.6" />
+    <rect x="57.88" y="14.0" width="0.24" height="3.6" />
+    <rect x="57.88" y="6.0" width="0.24" height="3.6" />
+    <rect x="57.88" y="-2.0" width="0.24" height="3.6" />
+    <rect x="57.88" y="-10.0" width="0.24" height="3.6" />
+    <rect x="57.88" y="-18.0" width="0.24" height="3.6" />
+    <rect x="57.88" y="-26.0" width="0.24" height="3.6" />
+    <rect x="57.88" y="-34.0" width="0.24" height="3.6" />
+    <rect x="57.88" y="-42.0" width="0.24" height="3.6" />
+    <rect x="57.88" y="-50.0" width="0.24" height="3.6" />
+    <rect x="57.88" y="-58.0" width="0.24" height="3.6" />
+    <rect x="57.88" y="-66.0" width="0.24" height="3.6" />
+  </g>
+  <g id="marking_white">
+    <!-- South Gate Zebra Crosswalk aligned 0mm to Main Plaza entry -->
+    <rect x="-3.00" y="54.2" width="0.48" height="7.6" />
+    <rect x="-2.08" y="54.2" width="0.48" height="7.6" />
+    <rect x="-1.16" y="54.2" width="0.48" height="7.6" />
+    <rect x="-0.24" y="54.2" width="0.48" height="7.6" />
+    <rect x="0.68"  y="54.2" width="0.48" height="7.6" />
+    <rect x="1.60"  y="54.2" width="0.48" height="7.6" />
+    <rect x="2.52"  y="54.2" width="0.48" height="7.6" />
+  </g>
+
+  <!-- 5) Unified Main Ceremonial Plaza, Building Aprons & Curved Park Stroll Walkways (0mm welded to sidewalks!) -->
+  <g id="plaza">
+    <!-- Main ceremonial plaza -->
+    <rect x="-18.0" y="-7.5" width="36.0" height="58.5" />
+    <!-- Academic Library full perimeter apron -->
+    <rect x="-24.5" y="-37.5" width="49.0" height="30.0" />
+    <!-- Cultural Pavilion apron + connecting academic corridor -->
+    <rect x="25.5" y="-30.5" width="23.0" height="21.0" />
+    <rect x="23.5" y="-23.0" width="3.2" height="6.0" />
+    <!-- Smooth Catmull-Rom curved East Garden stroll path connecting plaza directly to East Access Road west sidewalk -->
+    <polyline points="17.5,22.0 28.0,17.5 39.5,24.5 52.4,22.0" stroke-width="2.9" data-smooth="1" data-smooth-segs="40" />
+    <!-- Waterfront deck approach path connecting plaza west edge to timber viewing deck -->
+    <rect x="-20.2" y="20.4" width="2.8" height="3.2" />
+  </g>
+
+  <!-- 6) Modular Architectural Paving Divider Grid (<= 10m bays, baked 0mm flush into ground texture!) -->
+  <g id="plaza_brick">
+    <rect x="-16.8" y="3.82"  width="33.6" height="0.36" />
+    <rect x="-16.8" y="13.82" width="33.6" height="0.36" />
+    <rect x="-16.8" y="23.82" width="33.6" height="0.36" />
+    <rect x="-16.8" y="33.82" width="33.6" height="0.36" />
+    <rect x="-16.8" y="43.82" width="33.6" height="0.36" />
+    <rect x="-16.98" y="3.82" width="0.36" height="40.36" />
+    <rect x="-8.58"  y="3.82" width="0.36" height="40.36" />
+    <rect x="8.22"   y="3.82" width="0.36" height="40.36" />
+    <rect x="16.62"  y="3.82" width="0.36" height="40.36" />
+  </g>
+
+  <!-- 7) Organic Curved Lakeside Pond (14 control points, Catmull-Rom smooth; punched cleanly through ground with cutoutWater:true!) -->
+  <g id="water">
+    <polygon data-smooth="1" data-smooth-segs="56" points="-22.5,19.5 -24.8,12.6 -29.4,7.4 -36.6,5.2 -44.8,6.0 -51.4,10.2 -55.0,16.8 -55.6,24.5 -52.4,31.8 -46.2,36.8 -38.4,38.4 -30.0,36.2 -24.2,30.8 -22.0,25.0" />
+  </g>
+
+  <!-- 8) Formal Trimmed Perimeter Hedges (used by both 3D builder & Euclidean distance-field prop constraint solver!) -->
+  <g id="hedge">
+    <rect x="-24.0" y="-36.8" width="14.0" height="0.80" />
+    <rect x="10.0"  y="-36.8" width="14.0" height="0.80" />
+    <rect x="26.2"  y="-29.8" width="10.0" height="0.80" />
+  </g>
+</svg>

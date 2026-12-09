@@ -1,7 +1,8 @@
-# 开源 3D 校园 / 虚拟地图建模方法路径（WORKFLOW.md · v3.4 全模型普适化 × 网格扫描进度看板 × 6 立面防空壳闭环版）
+# 开源 3D 校园 / 虚拟地图建模方法路径（WORKFLOW.md · v4.0 2D 平面剖分底图叠校 × 声明式蓝图 × 防空壳闭环版）
 
 > 本项目是一套**完全开源、零硬编码路径、全模型普适（DeepSeek / Qwen / GPT / Claude / Gemini / Cursor / Cline）**的大面积 1:1 3D 校园与虚拟地图全生命周期方法论与工具包。
-> **v3.4 核心理念**：**「先扫描拉网格（`scan-grid` → `specs/world_manifest.json` + `GRID_OVERVIEW.svg`）× 每轮自动刷新机器进度总表（`status` → `specs/WORLD_STATUS.md`，真实计算每栋建筑与每片景观的 `S0–S5` 0%–100% 完成度）× 声明式蓝图编译器（`campus-blueprint/v1` JSON 保底 85 分，让 DeepSeek 等纯文本/中小模型也稳定出图）× 结构化 JSON 修复工单（`fast-gate --format=json`）× 原子分步指令包（`docs/prompts/`）× 量化分块 + 6 立面防空壳 + 编审分离签字闭环」**。
+> **v4.0 核心理念**：**「锁定底图 0.2s 2D 叠校（`compile-site --svg=... --overlay=<底图> --min-align=0.85` → 2D 互斥平面剖分 + 水密自动 3D 路缘石 + 距离场布景硬校验，彻底淘汰手拼地面与道牙接缝）× 声明式蓝图编译器（`campus-blueprint/v2` 多翼/山花/连桥 JSON 保底高质量，让 DeepSeek 等纯文本/中小模型也稳定出图）× 网格扫描与进度看板（`scan-grid` / `status`）× 结构化 JSON 修复工单（`fast-gate --format=json`）× 6 立面防空壳 + 编审分离签字闭环」**。
+> **全链路示范样板**：[packages/map-system/maps/starter-template/](packages/map-system/maps/starter-template/) 已完整跑通 `specs/basemap_orthophoto.png` → `specs/site-plan.svg`（0.2s `--overlay` 叠校）→ `compileSitePlanToThree` 零缝 3D 场地 + `specs/blueprints/*.blueprint.json` 蓝图建筑全链路。
 >
 > **★ 四禁最高执行铁律（Zero-Deviation Lock，全流程零容忍）**：
 > 1. **不幻想**：无实拍照片的立面/盲区绝不脑补造型，必须明确标 `L3-缺图禁脑补` 并列入《缺图补采清单》；`logic_gate` 绿灯仅是零硬伤下限，绝不代表 L1 精雕达标；

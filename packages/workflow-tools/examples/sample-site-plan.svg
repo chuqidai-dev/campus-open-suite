@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-72 -90 116 65">
+  <!-- Sample Layered Campus Site Plan (site-plan/v1) -->
+  <!-- Layer order defines strict 2D planar partition priority: later layers paint over earlier ones, eliminating seams and Z-fighting. -->
+
+  <!-- 1) Main perimeter road + U-loop entrance driveway + west wing connector -->
+  <g id="asphalt">
+    <polygon points="-72,-96 44,-66 44,-54 -72,-84" />
+    <rect x="-21.2" y="-86" width="42.4" height="34.5" />
+    <polyline points="-12,-54.2 -29,-54.6 -32,-58.5 -32,-67 -34.5,-72.2 -39.5,-73.9 -66.5,-73.9" stroke-width="5.4" />
+  </g>
+
+  <!-- 2) Flared visitor parking bay -->
+  <g id="parking">
+    <polygon data-fillet="1.2" points="-66.5,-77.0 -41.0,-77.0 -36.5,-75.6 -36.5,-71.2 -66.5,-71.2" />
+  </g>
+
+  <!-- 3) Ceremonial plaza & curved building perimeter walkway (auto-curbs generated along every asphalt boundary!) -->
+  <g id="plaza">
+    <rect x="-34.8" y="-51.5" width="73.8" height="22.0" />
+    <polygon data-fillet="2.8" points="-73.1,-71.0 -35.0,-71.0 -35.0,-51.5 -38.0,-51.5 -38.0,-68.5 -73.1,-68.5" />
+    <rect x="-71.0" y="-77.0" width="4.4" height="6.0" />
+  </g>
+
+  <!-- 4) Flanking pedestrian sidewalks -->
+  <g id="sidewalk">
+    <rect x="-23.7" y="-83.0" width="2.5" height="24.0" />
+    <rect x="21.2" y="-66.0" width="2.5" height="8.0" />
+  </g>
+
+  <!-- 5) Rounded welcome lawn island + twin tree beds + flagpole turf (automatically receives watertight 3D curbs!) -->
+  <g id="lawn">
+    <polygon data-fillet="3.2" points="-15.4,-74.5 15.4,-69.8 15.4,-57.9 -15.4,-57.9" />
+    <rect x="-19.6" y="-44.2" width="6.6" height="12.0" />
+    <rect x="13.0" y="-44.2" width="6.6" height="12.0" />
+    <rect x="-2.72" y="-43.64" width="5.44" height="4.68" />
+  </g>
+
+  <!-- 6) Building-edge trimmed hedge strip (used by constraint solver to block clipping bike racks / props) -->
+  <g id="hedge">
+    <rect x="-72.0" y="-69.4" width="32.0" height="0.72" />
+  </g>
+</svg>

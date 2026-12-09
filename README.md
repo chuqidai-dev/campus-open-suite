@@ -85,13 +85,13 @@
 |---|---|---|---|
 | `packages/contracts/` | `@campus-suite/contracts` | 跨模块零耦合契约：`CampusWorldBridge` / `AuthAdapter` / `ActivityFeedProvider` / `CommunityPlugin` | [README](packages/contracts/README.md) |
 | `packages/art-engine/` | `@campus-suite/art-engine` | 3D 水彩像素着色、`#768` 物理建筑玻璃（上方映天×下方映景、分帧烘焙、夜景零倒影纯发光）、1px 描边、吉卜力天空、合批、抗遮挡透视、雪景 | [README](packages/art-engine/README.md) |
-| `packages/world-kits/` | `@campus-suite/world-kits` | 建筑、水体、园林、运动场、预制微场景、零闪雕塑树（CozyTrees）、单车/车辆等 17 套组件 + **声明式建筑蓝图编译器（`campus-blueprint/v1` + 4 套黄金 JSON 样板）** | [README](packages/world-kits/README.md) |
+| `packages/world-kits/` | `@campus-suite/world-kits` | 建筑、水体、园林、运动场、预制微场景、零闪雕塑树（CozyTrees）、单车/车辆等 17 套组件 + **声明式建筑蓝图编译器（`campus-blueprint/v2`）** + **2D 平面剖分地表/自动路缘编译器（`campus-site-compiler.js` · `site-plan/v1`）** | [README](packages/world-kits/README.md) |
 | `packages/avatar-studio/` | `@campus-suite/avatar-studio` | `128×128` Q 版体素角色、14 套内置服饰 + **社区插卡 JSON 服饰自动发现**（`outfits/*.json`）、30 色和谐色盘、3D 表情、行人/NPC 与云端工坊 | [README](packages/avatar-studio/README.md) |
 | `packages/map-system/` | `@campus-suite/map-system` | **插卡地图自动发现**（`maps/*/manifest.json`）、热切换与完整 GPU `dispose()` 回收、2D/3D 导览大地图与开箱即用 `starter-template` 示范园 | [README](packages/map-system/README.md) |
 | `packages/activities-system/` | `@campus-suite/activities-system` | 实体活动 CRUD 与审核 API、3D 建筑悬浮活动信标（`ActivityPinLayer`）、飞书/Webhook/ICS 无密钥通知适配器 | [README](packages/activities-system/README.md) |
 | `packages/community-system/` | `@campus-suite/community-system` | 清晰分离 `client/`（社团大礼堂/社员小屋四面编辑器、AI 社团建筑师、论坛、好友、AI 导览、三语）与 `server/`（认证、WebSocket 实时联机、云审/敏感词适配器） | [README](packages/community-system/README.md) |
 | `packages/minigames-system/` | `@campus-suite/minigames-system` | 3 个独立子目录校园小游戏：`brawler/`（HD-2D 格斗）、`shooter/`（3D 双端射击）、`patrol-qte/`（巡逻与走廊 QTE） | [README](packages/minigames-system/README.md) |
-| `packages/workflow-tools/` | `@campus-suite/workflow-tools` | 跨平台零硬编码 **Workflow v3.4** CLI：区域拉网格（`scan-grid`）、全区建筑/景观完成度状态总表（`status`）、蓝图校验、`--format=json` 修复工单、渐进拆楼、6 立面防空壳与评审签字门禁 | [README](packages/workflow-tools/README.md) |
+| `packages/workflow-tools/` | `@campus-suite/workflow-tools` | 跨平台零硬编码 **Workflow v4.0** CLI：区域拉网格（`scan-grid`）、全区进度总表（`status`）、**分层 SVG 一键编译零缝 3D 地表与自动路缘（`compile-site`）**、蓝图校验、`--format=json` 修复工单与防空壳/评审签字门禁 | [README](packages/workflow-tools/README.md) |
 | `apps/demo-campus/` | `@campus-suite/demo-campus` | 零外部 CDN 演示应用：自动扫描 `/api/maps` 与 `/api/outfits`，实时拼装 3D 校园 + 换装 + 活动光柱 | [README](apps/demo-campus/README.md) |
 
 ---
@@ -119,7 +119,10 @@ npm run test:workflow
 npm run import-osm -- --file=packages/workflow-tools/examples/sample-campus.geojson --map=my-school --name="我的校园" --grid=50 --apply
 npm run status -- --map=my-school
 
-# 7. 实机 Chrome 3D 全套终检（静态 + CAD + Live 3D + 治闪 + 脱敏 + 插卡校验）
+# 7. 0.2 秒将分层 SVG 50% 半透明叠合在锁定卫星图/总平上做 2D 对齐硬校验，并一键编译零缝 3D 地表 + 水密自动路缘（starter-template 已全链路接入！）
+npm run compile-site -- --svg=packages/map-system/maps/starter-template/specs/site-plan.svg --overlay=packages/map-system/maps/starter-template/specs/basemap_orthophoto.png --out-overlay=site-overlay.png --min-align=0.85
+
+# 8. 实机 Chrome 3D 全套终检（静态 + CAD + Live 3D + 治闪 + 脱敏 + 插卡校验）
 npm run check:starter
 ```
 
