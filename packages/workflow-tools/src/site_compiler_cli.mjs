@@ -305,11 +305,17 @@ function compositeOverlayAndScore(compiled, autoCurbs, basemap, { overlayBounds 
   let matched = 0;
   let rgbDeltaSum = 0;
   const byBucket = {
-    asphalt: { total: 0, match: 0 },
-    lawn: { total: 0, match: 0 },
-    water: { total: 0, match: 0 },
-    hardscape: { total: 0, match: 0 },
+    asphalt: { total: 0, match: 0, union: 0 },
+    lawn: { total: 0, match: 0, union: 0 },
+    water: { total: 0, match: 0, union: 0 },
+    hardscape: { total: 0, match: 0, union: 0 },
   };
+  // v4.1 Anti-dilution sub-gate: outdoor walkways & plazas (SIDEWALK | PLAZA | PLAZA_BRICK) excluding BUILDING_PAD!
+  // Prevents macro lawn/water coverage (>75%) from masking invented/drifted park paths and fake roundabouts.
+  let outdoorHardInter = 0;
+  let outdoorHardUnion = 0;
+  let outdoorHardSvgPx = 0;
+  let outdoorHardBasePx = 0;
 
   for (let gz = 0; gz < gh; gz++) {
     const wz = bounds.minZ + (gz + 0.5) * cell;
@@ -335,15 +341,43 @@ function compositeOverlayAndScore(compiled, autoCurbs, basemap, { overlayBounds 
           out[o + 2] = Math.round(bb * invA + sb * a);
           out[o + 3] = 255;
         }
-        const expected = siteClassBucket(grid[row + gx]);
+        const cls = grid[row + gx];
+        const expected = siteClassBucket(cls);
         if (expected !== 'void') {
           const observed = classifyBasemapPixel(br, bg, bb);
           compared++;
           rgbDeltaSum += (Math.abs(br - sr) + Math.abs(bg - sg) + Math.abs(bb - sb)) / 3;
           byBucket[expected].total++;
+          byBucket[expected].union++;
           if (observed === expected) {
             matched++;
             byBucket[expected].match++;
+          } else if (byBucket[observed]) {
+            byBucket[observed].union++;
+          }
+
+          // Strict outdoor hardscape IoU (exclude building footprints so park paths & plazas cannot hide behind buildings/lawns)
+          if (cls !== SITE_CLASS.BUILDING_PAD) {
+            const svgIsOutHard = cls === SITE_CLASS.SIDEWALK || cls === SITE_CLASS.PLAZA || cls === SITE_CLASS.PLAZA_BRICK;
+            const baseIsOutHard = observed === 'hardscape';
+            if (svgIsOutHard) outdoorHardSvgPx++;
+            if (baseIsOutHard) outdoorHardBasePx++;
+            if (svgIsOutHard && baseIsOutHard) {
+              outdoorHardInter++;
+              outdoorHardUnion++;
+            } else if (svgIsOutHard || baseIsOutHard) {
+              outdoorHardUnion++;
+              // Highlight hardscape mismatch directly on 2D overlay (red = invented SVG walkway/plaza; blue = missed basemap hardscape)
+              if (svgIsOutHard) {
+                out[o] = Math.min(255, Math.round(out[o] * 0.55 + 235 * 0.45));
+                out[o + 1] = Math.round(out[o + 1] * 0.55 + 45 * 0.45);
+                out[o + 2] = Math.round(out[o + 2] * 0.55 + 45 * 0.45);
+              } else {
+                out[o] = Math.round(out[o] * 0.55 + 45 * 0.45);
+                out[o + 1] = Math.round(out[o + 1] * 0.55 + 115 * 0.45);
+                out[o + 2] = Math.min(255, Math.round(out[o + 2] * 0.55 + 245 * 0.45));
+              }
+            }
           }
         }
       } else {
@@ -355,9 +389,12 @@ function compositeOverlayAndScore(compiled, autoCurbs, basemap, { overlayBounds 
   drawVectorOverlays(out, compiled, autoCurbs, { drawGrid: true });
 
   const perClass = {};
+  const perClassIoU = {};
   for (const [k, st] of Object.entries(byBucket)) {
     if (st.total > 0) perClass[k] = +(st.match / st.total).toFixed(4);
+    if (st.union > 0) perClassIoU[k] = +(st.match / st.union).toFixed(4);
   }
+  const outdoorHardscapeIoU = outdoorHardUnion > 0 ? +(outdoorHardInter / outdoorHardUnion).toFixed(4) : 1.0;
   return {
     rgba: out,
     metrics: {
@@ -367,6 +404,9 @@ function compositeOverlayAndScore(compiled, autoCurbs, basemap, { overlayBounds 
       matchRatio: compared > 0 ? +(matched / compared).toFixed(4) : 0,
       meanAbsRgbDelta: compared > 0 ? +(rgbDeltaSum / compared).toFixed(1) : 0,
       perClassMatch: perClass,
+      perClassIoU,
+      outdoorHardscapeIoU,
+      outdoorHardscapePixels: { svg: outdoorHardSvgPx, basemap: outdoorHardBasePx, intersection: outdoorHardInter, union: outdoorHardUnion },
     },
   };
 }
@@ -386,7 +426,7 @@ async function main() {
   const t0 = Date.now();
 
   if (!opts.svg && !opts.plan) {
-    console.error('Usage: site_compiler_cli.mjs --svg=<file.svg> | --plan=<site.json> [--overlay=<basemap.png|jpg>] [--out-overlay=<overlay.png>] [--overlay-alpha=0.52] [--overlay-bounds=minX,minZ,maxX,maxZ] [--min-align=0.70] [--out-plan=<out.json>] [--emit-js=<out.js>] [--preview=<out.png>] [--cell=0.25] [--format=text|json]');
+    console.error('Usage: site_compiler_cli.mjs --svg=<file.svg> | --plan=<site.json> [--overlay=<basemap.png|jpg>] [--out-overlay=<overlay.png>] [--overlay-alpha=0.52] [--overlay-bounds=minX,minZ,maxX,maxZ] [--min-align=0.70] [--min-hardscape-iou=0.65] [--out-plan=<out.json>] [--emit-js=<out.js>] [--preview=<out.png>] [--cell=0.25] [--format=text|json]');
     process.exit(1);
   }
 
@@ -444,6 +484,7 @@ async function main() {
   let overlaySaved = null;
   let overlayMetrics = null;
   let alignOk = true;
+  let hardscapeIoUOk = true;
   if (opts.overlay) {
     const ovPath = path.resolve(String(opts.overlay));
     if (!fs.existsSync(ovPath)) {
@@ -466,10 +507,19 @@ async function main() {
         alignOk = false;
       }
     }
+    if (opts['min-hardscape-iou'] !== undefined) {
+      const minH = Number(opts['min-hardscape-iou']);
+      if (Number.isFinite(minH) && overlayMetrics.outdoorHardscapeIoU < minH) {
+        hardscapeIoUOk = false;
+      }
+    }
   }
 
   const ms = Date.now() - t0;
-  const ok = compiled.propViolations.length === 0 && alignOk;
+  const ok = compiled.propViolations.length === 0 && alignOk && hardscapeIoUOk;
+  const gateFailures = [];
+  if (!alignOk) gateFailures.push('OVERLAY_ALIGNMENT_LOW');
+  if (!hardscapeIoUOk) gateFailures.push('OVERLAY_HARDSCAPE_IOU_LOW');
   const payload = {
     command: 'compile-site',
     id: plan.id || 'unnamed_site',
@@ -481,6 +531,7 @@ async function main() {
     autoCurbLoops: autoCurbs.length,
     propsChecked: compiled.propResults.length,
     violations: compiled.propViolations,
+    gateFailures,
     preview: previewSaved,
     overlay: overlaySaved,
     overlayMetrics,
@@ -496,9 +547,13 @@ async function main() {
     }
     if (overlayMetrics) {
       const pct = (overlayMetrics.matchRatio * 100).toFixed(1);
-      console.log(`SITE_OVERLAY | basemap=${overlayMetrics.basemapSize} alpha=${overlayMetrics.overlayAlpha} match=${pct}% rgbDelta=${overlayMetrics.meanAbsRgbDelta} perClass=${JSON.stringify(overlayMetrics.perClassMatch)}`);
+      const hPct = (overlayMetrics.outdoorHardscapeIoU * 100).toFixed(1);
+      console.log(`SITE_OVERLAY | basemap=${overlayMetrics.basemapSize} alpha=${overlayMetrics.overlayAlpha} match=${pct}% outdoorHardscapeIoU=${hPct}% rgbDelta=${overlayMetrics.meanAbsRgbDelta} perClass=${JSON.stringify(overlayMetrics.perClassMatch)}`);
       if (!alignOk) {
         console.error(`  ❌ [OVERLAY_ALIGNMENT_LOW] matchRatio=${overlayMetrics.matchRatio} < minAlign=${opts['min-align']}`);
+      }
+      if (!hardscapeIoUOk) {
+        console.error(`  ❌ [OVERLAY_HARDSCAPE_IOU_LOW] outdoorHardscapeIoU=${overlayMetrics.outdoorHardscapeIoU} < minHardscapeIoU=${opts['min-hardscape-iou']}`);
       }
     }
     if (previewSaved) console.log(`SAVED_SITE_PREVIEW: ${previewSaved}`);

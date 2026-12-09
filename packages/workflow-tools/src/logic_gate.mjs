@@ -24,6 +24,11 @@ import {
 import {
   auditPolylineSmoothness,
   auditIntersectionRoundedCorners,
+  auditRoadNetworkLogic,
+  auditPathsVsFacilities,
+  auditBridgeDryLandOverhang,
+  auditBenchesAlignment,
+  auditDoorsAndPlazaOverlap,
 } from './spatial_logic_rules.mjs';
 
 const argv = process.argv.slice(2);
@@ -103,13 +108,87 @@ async function runGate2AStatic(mapId) {
   }
 
   if (Array.isArray(plan.paths)) {
-    const smoothRes = auditPolylineSmoothness(plan.paths.map((p) => ({ name: p.id, pts: p.pts || [] })));
+    const smoothRes = auditPolylineSmoothness(plan.paths.map((p) => ({ id: p.id, pts: p.pts || [] })));
     for (const f of (smoothRes?.warnings || [])) warnings.push(typeof f === 'string' ? f : JSON.stringify(f));
   }
+  const isWhitebox3A = plan.meta?.draftStage === 'whitebox_3a'
+    || String(plan.meta?.sourceDesignPlan || '').includes('import-osm');
   if (Array.isArray(plan.roads) && plan.roads.length >= 2) {
-    const rcRes = auditIntersectionRoundedCorners(plan.roads, plan.roundedCorners || []);
-    for (const e of (rcRes?.errors || [])) errors.push(typeof e === 'string' ? e : (e.code || JSON.stringify(e)));
+    const rcRes = auditIntersectionRoundedCorners({
+      roads: plan.roads,
+      internalDrives: plan.internalDrives || [],
+      roundedCorners: plan.roundedCorners || [],
+    });
+    for (const e of (rcRes?.errors || [])) {
+      const msg = typeof e === 'string' ? e : (e.code || JSON.stringify(e));
+      if (isWhitebox3A) warnings.push(msg);
+      else errors.push(msg);
+    }
     for (const w of (rcRes?.warnings || [])) warnings.push(typeof w === 'string' ? w : (w.code || JSON.stringify(w)));
+  }
+
+  // v4.1 Spatial topology hard gates (half-dead-ends, sports facility overlaps, dry-land bridge overhang, bench tangent alignment, door access & circle-plaza collisions)
+  const bldgList = Array.isArray(plan.buildings) ? plan.buildings : [];
+  const waterPolys = (Array.isArray(plan.waterBodies) ? plan.waterBodies : [])
+    .map((wb) => wb?.sampled || wb?.pts || wb?.poly)
+    .filter((p) => Array.isArray(p) && p.length >= 3);
+  if ((plan.paths?.length || 0) > 0 && ((plan.plazas?.length || 0) > 0 || (plan.roads?.length || 0) > 0)) {
+    const netRes = auditRoadNetworkLogic({
+      roads: plan.roads || [],
+      internalDrives: plan.internalDrives || [],
+      paths: plan.paths || [],
+      bridges: plan.bridges || [],
+      buildings: bldgList,
+      plazas: plan.plazas || [],
+      stoneTerraces: plan.stoneTerraces || [],
+      waterPolys,
+    });
+    for (const e of (netRes?.errors || [])) {
+      const isHard = !isWhitebox3A && (
+        e.code === 'PATH_HALF_DEAD_END' || e.code === 'PATH_OVERSHOOTS_ASPHALT'
+        || e.code === 'PATH_DEAD_END_INTO_WATER' || e.code === 'PATH_ENDS_AT_BLANK_WALL'
+      );
+      if (isHard) errors.push(`${e.code}:${e.id}:${e.detail}`);
+      else warnings.push(`${e.code}:${e.id}:${e.detail}`);
+    }
+  }
+  const facilities = plan.sportsFacilities || plan.clearances?.sportsFacilities || [];
+  if (facilities.length > 0) {
+    const facRes = auditPathsVsFacilities({
+      paths: plan.paths || [],
+      internalDrives: plan.internalDrives || [],
+      roads: plan.roads || [],
+      facilities,
+    });
+    for (const e of (facRes?.errors || [])) errors.push(`${e.code}:${e.id}:${e.detail}`);
+  }
+  if ((plan.bridges?.length || 0) > 0 && waterPolys.length > 0) {
+    const brRes = auditBridgeDryLandOverhang({
+      bridges: plan.bridges,
+      waterPolys,
+      islandPolys: plan.islandPolys || [],
+    });
+    for (const e of (brRes?.errors || [])) errors.push(`${e.code}:${e.id}:${e.detail}`);
+  }
+  if (Array.isArray(plan.benches) && plan.benches.length > 0) {
+    const bnRes = auditBenchesAlignment({
+      benches: plan.benches,
+      paths: plan.paths || [],
+      roads: plan.roads || [],
+      plazas: plan.plazas || [],
+    });
+    for (const e of (bnRes?.errors || [])) errors.push(`${e.code}:${e.id}:${e.detail}`);
+  }
+  if (bldgList.some((b) => Array.isArray(b.doors) && b.doors.length > 0) || (plan.plazas?.length || 0) > 0) {
+    const dpRes = auditDoorsAndPlazaOverlap({
+      buildings: bldgList,
+      plazas: plan.plazas || [],
+      bridges: plan.bridges || [],
+      paths: plan.paths || [],
+      roads: plan.roads || [],
+      internalDrives: plan.internalDrives || [],
+    });
+    for (const e of (dpRes?.errors || [])) errors.push(`${e.code}:${e.id}:${e.detail}`);
   }
 
   for (const dk of (plan.decks || [])) {

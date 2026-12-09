@@ -449,7 +449,140 @@ try {
     `pass=${t23Pass.code} loops=${t23PassObj?.autoCurbLoops} match=${t23PassObj?.overlayMetrics?.matchRatio} mis=${t23Misaligned.code}/${t23MisObj?.overlayMetrics?.matchRatio} bp=${t23Bp1.code}/${t23Bp2.code} sync=${bpSynced}`
   );
 
-  console.log(`\nWORKFLOW_V40_SELFTEST_SUMMARY: PASSED=${passed}, FAILED=${failed}`);
+  // T24: v4.1 Spatial topology hard gates (6 rules: half-dead-end, facility overlap, bridge dry overhang, bench alignment, isolated door, circle-chops-bridge/rect)
+  const {
+    auditRoadNetworkLogic,
+    auditPathsVsFacilities,
+    auditBridgeDryLandOverhang,
+    auditBenchesAlignment,
+    auditDoorsAndPlazaOverlap,
+  } = await import(pathToFileURL(path.join(TOOLS_DIR, 'spatial_logic_rules.mjs')).href);
+
+  // 1) Half-dead-end: oblique corner stub fails, orthogonal full-width weld passes
+  const rectPlaza = { id: 'forecourt', cx: 0, cz: 0, radius: 10, skipCircle: true, poly: [[-6, -6], [6, -6], [6, 6], [-6, 6]] };
+  const badHalfEnd = auditRoadNetworkLogic({
+    plazas: [rectPlaza],
+    paths: [{ id: 'oblique_stub', width: 2.8, pts: [[6.4, 5.8], [16, 14]] }],
+  });
+  const goodFullWeld = auditRoadNetworkLogic({
+    plazas: [rectPlaza],
+    paths: [{ id: 'ortho_weld', width: 2.8, pts: [[5.8, 0.0], [16, 0.0], [16, 0.0]] }],
+  });
+  const t24HalfEndOk = badHalfEnd.errors.some((e) => e.code === 'PATH_HALF_DEAD_END')
+    && !goodFullWeld.errors.some((e) => e.code === 'PATH_HALF_DEAD_END');
+
+  // 2) Path vs sports facility overlap
+  const court = { id: 'court_a', minX: 10, maxX: 26, minZ: 10, maxZ: 34 };
+  const badCourtPath = auditPathsVsFacilities({
+    paths: [{ id: 'bad_jog', width: 3.0, pts: [[0, 10.2], [30, 10.2]] }],
+    facilities: [court],
+  });
+  const goodCourtPath = auditPathsVsFacilities({
+    paths: [{ id: 'good_jog', width: 3.0, pts: [[0, 5.0], [30, 5.0]] }],
+    facilities: [court],
+  });
+  const t24FacOk = badCourtPath.errors.some((e) => e.code === 'PATH_OVERLAPS_FACILITY')
+    && goodCourtPath.errors.length === 0;
+
+  // 3) Bridge dry-land abutment overhang
+  const canalPoly = [[0, -40], [16, -40], [16, 40], [0, 40]];
+  const badBridge = auditBridgeDryLandOverhang({
+    bridges: [{ id: 'over_br', endA: [-2, 0], endB: [30, 0], width: 12, isRoad: true }],
+    waterPolys: [canalPoly],
+  });
+  const goodBridge = auditBridgeDryLandOverhang({
+    bridges: [{ id: 'trim_br', endA: [-2, 0], endB: [18.5, 0], width: 12, isRoad: true }],
+    waterPolys: [canalPoly],
+  });
+  const t24BridgeOk = badBridge.errors.some((e) => e.code === 'BRIDGE_ABUTMENT_OVEREXTENDS_LAND')
+    && goodBridge.errors.length === 0;
+
+  // 4) Bench floating mid-lawn or rotated off path tangent
+  const sampleWalk = [{ id: 'park_walk', width: 2.6, pts: [[0, 0], [40, 0]] }];
+  const badBenches = auditBenchesAlignment({
+    paths: sampleWalk,
+    benches: [
+      { id: 'float_b', x: 20, z: 9.0, rotY: 0 },
+      { id: 'skew_b', x: 12, z: 2.0, rotY: Math.PI * 0.25 },
+    ],
+  });
+  const goodBenches = auditBenchesAlignment({
+    paths: sampleWalk,
+    benches: [{ id: 'clean_b', x: 15, z: 2.1, rotY: 0 }],
+  });
+  const t24BenchOk = badBenches.errors.length === 2
+    && badBenches.errors.every((e) => e.code === 'BENCH_OFF_PATH_OR_MISALIGNED')
+    && goodBenches.errors.length === 0;
+
+  // 5) Building doorway unreachable & circular hub chopping rect plaza / bridge
+  const badDoorsAndHub = auditDoorsAndPlazaOverlap({
+    buildings: [{ id: 'gatehouse', doors: [[50, 50]] }],
+    plazas: [rectPlaza, { id: 'bad_circle', cx: 7.0, cz: 0, radius: 5.0 }],
+    bridges: [{ id: 'ped_br', endA: [6.0, 0], endB: [26.0, 0], width: 5.0, isRoad: false }],
+    paths: sampleWalk,
+  });
+  const goodDoorsAndHub = auditDoorsAndPlazaOverlap({
+    buildings: [{ id: 'gatehouse', doors: [[20, 2.5]] }],
+    plazas: [rectPlaza, { id: 'skip_circle', cx: 7.0, cz: 0, radius: 5.0, skipCircle: true }],
+    bridges: [{ id: 'ped_br', endA: [6.0, 0], endB: [26.0, 0], width: 5.0, isRoad: false }],
+    paths: sampleWalk,
+  });
+  const t24DoorHubOk = badDoorsAndHub.errors.some((e) => e.code === 'BUILDING_ENTRANCE_NO_PATH')
+    && badDoorsAndHub.errors.some((e) => e.code === 'PLAZA_CIRCLE_CHOPS_RECT_OR_BRIDGE')
+    && goodDoorsAndHub.errors.length === 0;
+
+  assertCase(
+    'T24 v4.1 spatial hard gates catch all 6 topology defects & pass clean geometry',
+    t24HalfEndOk && t24FacOk && t24BridgeOk && t24BenchOk && t24DoorHubOk,
+    `halfEnd=${t24HalfEndOk} fac=${t24FacOk} bridge=${t24BridgeOk} bench=${t24BenchOk} doorHub=${t24DoorHubOk}`
+  );
+
+  // T25: v4.1 anti-dilution outdoorHardscapeIoU hard-gate catches invented walkways/roundabouts even when macro matchRatio stays high!
+  const t25PassOut = path.join(sDir, 'starter_t25_pass_overlay.png');
+  const t25Pass = runCli([
+    'compile-site',
+    `--svg=${path.relative(REPO_ROOT, starterSvg).replace(/\\/g, '/')}`,
+    `--overlay=${path.relative(REPO_ROOT, starterBasemap).replace(/\\/g, '/')}`,
+    `--out-overlay=${path.relative(REPO_ROOT, t25PassOut).replace(/\\/g, '/')}`,
+    '--min-align=0.85',
+    '--min-hardscape-iou=0.70',
+    '--cell=0.5',
+    '--format=json',
+  ]);
+  let t25PassObj = null; try { t25PassObj = JSON.parse(t25Pass.out.trim()); } catch {}
+  // Fabricate a drifted SVG that keeps the macro lawn/water/roads intact (so macro matchRatio stays >= 0.70)
+  // while inventing fake plazas/walkways on open lawn -> outdoorHardscapeIoU must collapse below 0.70 and exit 1!
+  const rawStarterSvg = fs.readFileSync(starterSvg, 'utf8');
+  const driftedSvgText = rawStarterSvg.replace(
+    '</svg>',
+    '  <g id="plaza">\n    <circle cx="-58" cy="18" r="18" />\n    <circle cx="32" cy="-34" r="16" />\n    <rect x="-92" y="34" width="76" height="11" />\n  </g>\n</svg>'
+  );
+  const driftedSvgPath = path.join(sDir, 'drifted_site_t25.svg');
+  fs.writeFileSync(driftedSvgPath, driftedSvgText, 'utf8');
+  const t25FailOut = path.join(sDir, 'starter_t25_fail_overlay.png');
+  const t25Fail = runCli([
+    'compile-site',
+    `--svg=${path.relative(REPO_ROOT, driftedSvgPath).replace(/\\/g, '/')}`,
+    `--overlay=${path.relative(REPO_ROOT, starterBasemap).replace(/\\/g, '/')}`,
+    `--out-overlay=${path.relative(REPO_ROOT, t25FailOut).replace(/\\/g, '/')}`,
+    '--min-align=0.70',
+    '--min-hardscape-iou=0.70',
+    '--cell=0.5',
+    '--format=json',
+  ]);
+  let t25FailObj = null; try { t25FailObj = JSON.parse(t25Fail.out.trim()); } catch {}
+  const t25CaughtIoU = t25Fail.code !== 0
+    && (t25FailObj?.overlayMetrics?.matchRatio || 0) >= 0.70
+    && (t25FailObj?.overlayMetrics?.outdoorHardscapeIoU || 1) < 0.70
+    && Array.isArray(t25FailObj?.gateFailures)
+    && t25FailObj.gateFailures.includes('OVERLAY_HARDSCAPE_IOU_LOW');
+  assertCase(
+    'T25 compile-site --min-hardscape-iou passes faithful SVG & hard-blocks invented plazas/walkways even when macro matchRatio passes',
+    t25Pass.code === 0 && (t25PassObj?.overlayMetrics?.outdoorHardscapeIoU || 0) >= 0.70 && t25CaughtIoU,
+    `pass=${t25Pass.code}/iou=${t25PassObj?.overlayMetrics?.outdoorHardscapeIoU} fail=${t25Fail.code}/macro=${t25FailObj?.overlayMetrics?.matchRatio}/iou=${t25FailObj?.overlayMetrics?.outdoorHardscapeIoU}`
+  );
+
+  console.log(`\nWORKFLOW_V41_SELFTEST_SUMMARY: PASSED=${passed}, FAILED=${failed}`);
   process.exitCode = failed === 0 ? 0 : 1;
 } finally {
   try { fs.rmSync(TMP_MAP_DIR, { recursive: true, force: true }); } catch {}

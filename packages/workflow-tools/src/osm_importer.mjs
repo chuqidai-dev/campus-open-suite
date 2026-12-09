@@ -325,6 +325,7 @@ export async function importOsmGeoJson(opts = {}) {
       mapName,
       sourceSatellite: `Imported GeoJSON (${path.basename(absSrc)}) · origin=(${lon0.toFixed(5)}, ${lat0.toFixed(5)})`,
       sourceDesignPlan: 'Auto-imported via Workflow v3.5 campus_cli import-osm',
+      draftStage: 'whitebox_3a',
       elevationStack: {
         baseDeck: -0.02,
         waterBed: -0.62,

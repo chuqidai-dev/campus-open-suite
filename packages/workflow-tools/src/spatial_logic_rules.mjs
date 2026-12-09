@@ -13,6 +13,12 @@
  *   8. PROP_IN_ROAD_OR_WATER         ：路灯/垃圾桶/长椅/导视牌落进机动车道、入口车道或河湖水面中
  *   9. INTERSECTION_NO_ROUNDED_CORNER：十字路口/丁字路口/车行出入口人行道未做圆角倒角（严禁 90° 硬切或截断缺口）
  *  10. GREENERY_OFF_CENTER           ：受限空间（环形屋顶/方形庭院/广场槽）内绿化带边距不对称偏心
+ *  11. PATH_HALF_DEAD_END            ：步径全幅双角半断头路（一角落硬地、另一角悬出草坪 > 0.42m）
+ *  12. PATH_OVERLAPS_FACILITY        ：步道/车道/车行道与运动球场/围网设施重叠穿插
+ *  13. BRIDGE_ABUTMENT_OVEREXTENDS_LAND：跨河桥台/护栏越出真实水岸线 > 7.5m 伸上干地人行道/草坪
+ *  14. BENCH_OFF_PATH_OR_MISALIGNED  ：公园长椅远离步道草坪中央漂浮或与最近步道切线偏角 > 22°
+ *  15. BUILDING_ENTRANCE_NO_PATH     ：登记主入口的建筑门前 5.5m 无任何步道/广场接入
+ *  16. PLAZA_CIRCLE_CHOPS_RECT_OR_BRIDGE：实体圆盘广场硬叠桥梁或矩形广场边界导致圆环被切半
  */
 
 function distPtSeg(px, pz, ax, az, bx, bz) {
@@ -121,7 +127,8 @@ export function auditRoadNetworkLogic({
   paths = [],      // [{ id, sampled|pts, width }]
   bridges = [],    // [{ id, endA, endB }]
   buildings = [],  // [{ id, minX, maxX, minZ, maxZ, doors?: [[x,z], ...] }]
-  plazas = [],     // [{ id, cx, cz, radius }]
+  plazas = [],     // [{ id, cx, cz, radius, poly?, minX?, maxX?, minZ?, maxZ? }]
+  stoneTerraces = [], // [{ id, startXZ, endXZ, width }]
   waterPolys = [], // [ [[x,z], ...] ]
   strictTol = 1.6, // 严格接驳容差（大幅收紧原 3.5m 宽松缝隙！）
 } = {}) {
@@ -164,6 +171,81 @@ export function auditRoadNetworkLogic({
     };
   }
 
+  function plazaDist(x, z, pl) {
+    if (Array.isArray(pl.poly) && pl.poly.length >= 3) {
+      return pointInPolyXZ(x, z, pl.poly) ? 0 : distPtPolyline(x, z, pl.poly, true);
+    }
+    if (pl.minX != null && pl.maxX != null && pl.minZ != null && pl.maxZ != null) {
+      const dx = Math.max(0, pl.minX - x, x - pl.maxX);
+      const dz = Math.max(0, pl.minZ - z, z - pl.maxZ);
+      return Math.hypot(dx, dz);
+    }
+    return Math.max(0, Math.hypot(x - (pl.cx ?? 0), z - (pl.cz ?? 0)) - (pl.radius || 8));
+  }
+
+  const terraceRects = (stoneTerraces || []).filter((st) => st.startXZ && st.endXZ).map((st) => {
+    const dx = st.endXZ[0] - st.startXZ[0];
+    const dz = st.endXZ[1] - st.startXZ[1];
+    const len = Math.hypot(dx, dz) || 1;
+    return {
+      id: st.id || 'stone_terrace',
+      cx: (st.startXZ[0] + st.endXZ[0]) * 0.5,
+      cz: (st.startXZ[1] + st.endXZ[1]) * 0.5,
+      ux: dx / len, uz: dz / len,
+      nx: -dz / len, nz: dx / len,
+      halfL: len * 0.5,
+      halfW: (st.width || 6) * 0.5,
+    };
+  });
+
+  function terraceDist(x, z, tr) {
+    const rx = x - tr.cx;
+    const rz = z - tr.cz;
+    const lx = rx * tr.ux + rz * tr.uz;
+    const lz = rx * tr.nx + rz * tr.nz;
+    const dx = Math.max(0, Math.abs(lx) - tr.halfL);
+    const dz = Math.max(0, Math.abs(lz) - tr.halfW);
+    return Math.hypot(dx, dz);
+  }
+
+  function distToHardscape(x, z, selfId) {
+    let best = Infinity;
+    for (const pl of plazas) {
+      const d = plazaDist(x, z, pl);
+      if (d < best) best = d;
+    }
+    for (const r of allRoadPts) {
+      if (r.id === selfId || r.line.length < 2) continue;
+      const d = Math.max(0, distPtPolyline(x, z, r.line) - r.halfW);
+      if (d < best) best = d;
+    }
+    for (const dDr of allDrivePts) {
+      if (dDr.id === selfId || dDr.line.length < 2) continue;
+      const d = Math.max(0, distPtPolyline(x, z, dDr.line) - dDr.halfW);
+      if (d < best) best = d;
+    }
+    for (const p of allPathPts) {
+      if (p.id === selfId || p.line.length < 2) continue;
+      const d = Math.max(0, distPtPolyline(x, z, p.line) - p.halfW);
+      if (d < best) best = d;
+    }
+    for (const br of bridges) {
+      if (br.endA && br.endB) {
+        const d = Math.max(0, distPtSeg(x, z, br.endA[0], br.endA[1], br.endB[0], br.endB[1]) - (br.width || 6) * 0.5);
+        if (d < best) best = d;
+      }
+    }
+    for (const tr of terraceRects) {
+      const d = terraceDist(x, z, tr);
+      if (d < best) best = d;
+    }
+    for (const dr of allDoors) {
+      const d = Math.max(0, Math.hypot(x - dr.x, z - dr.z) - 2.0);
+      if (d < best) best = d;
+    }
+    return best;
+  }
+
   function classifyEndpoint(pt, selfId) {
     const [x, z] = pt;
     // 是否直接扎进水体悬崖
@@ -194,9 +276,13 @@ export function auditRoadNetworkLogic({
       if (d.id === selfId || d.line.length < 2) continue;
       if (distPtPolyline(x, z, d.line) <= d.halfW + strictTol) return { ok: true, target: `drive:${d.id}`, hitDrive: d };
     }
-    // 接明确广场中心/入口
+    // 接明确广场（优先用真实 poly/AABB，避免用超大外接圆掩盖斜角半断头！）
     for (const pl of plazas) {
-      if (Math.hypot(x - pl.cx, z - pl.cz) <= (pl.radius || 8) + strictTol) return { ok: true, target: `plaza:${pl.id}` };
+      if (plazaDist(x, z, pl) <= strictTol) return { ok: true, target: `plaza:${pl.id}`, hitPlaza: pl };
+    }
+    // 接干石阶梯观景台端头
+    for (const tr of terraceRects) {
+      if (terraceDist(x, z, tr) <= strictTol) return { ok: true, target: `terrace:${tr.id}` };
     }
     // 检查是否顶死在无门建筑外墙上！
     for (const b of buildings) {
@@ -264,6 +350,21 @@ export function auditRoadNetworkLogic({
             code: 'PATH_OBLIQUE_T_NOTCH',
             id: p.id,
             detail: `步道 ${p.id} ${endTag} (${pt[0].toFixed(1)}, ${pt[1].toFixed(1)}) 斜交 ${hp.id} 时端头平切露三角缺口（内角距轴 ${dMin.toFixed(2)}m、外角悬露 ${(dMax - hp.halfW).toFixed(2)}m），请延伸至主步径中轴或改斜切/圆角收口`,
+          });
+        }
+      }
+
+      // ★ 检查 2B（v4.1 硬拦）：全幅双角半断头路检测（一侧角点落硬地、另一侧角点悬出草坪 > 0.42m，专治斜插广场/人行道角点！）
+      if (res.ok && ec) {
+        const dL = distToHardscape(ec.cL[0], ec.cL[1], p.id);
+        const dR = distToHardscape(ec.cR[0], ec.cR[1], p.id);
+        const dMin = Math.min(dL, dR);
+        const dMax = Math.max(dL, dR);
+        if (dMax > 0.42 && (dMax - dMin >= 0.30 || dMin <= 0.35 || (dL > 0.42 && dR > 0.42))) {
+          errors.push({
+            code: 'PATH_HALF_DEAD_END',
+            id: p.id,
+            detail: `步道 ${p.id} ${endTag} (${pt[0].toFixed(1)}, ${pt[1].toFixed(1)}) 接驳 ${res.target} 呈半断头路（双角距硬地 ${dMin.toFixed(2)}m / ${dMax.toFixed(2)}m），请改顺滑连续绕行或正交全幅焊入硬地边界！`,
           });
         }
       }
@@ -666,6 +767,7 @@ export function auditPathsVsStructures({
       halfL: len * 0.5,
       halfW: (br.width || 6) * 0.5 + 0.45,
       roadId: br.roadId || null,
+      isRoad: br.isRoad !== false,
     });
   }
 
@@ -705,7 +807,7 @@ export function auditPathsVsStructures({
             // 阶梯观景台/跌水堰：只要侵入台体/台阶/翼墙投影内部 (> 0.35m) 即为斜切穿模！
             // 桥梁：非顺桥轴对接而从侧面斜切侵入桥跨/栏杆即报错！
             const inBodyL = st.kind === 'bridge'
-              ? (lx > -st.halfL + 0.75 && lx < st.halfL - 0.75 && dotAxis < 0.80)
+              ? (lx > -st.halfL + 0.75 && lx < st.halfL - 0.75 && (st.isRoad || dotAxis < 0.80))
               : (lx > -st.halfL + 0.35 && lx < st.halfL + 0.35);
             if (inBodyL && Math.abs(lz) < st.halfW + 0.12) {
               const depth = (st.halfW + 0.12) - Math.abs(lz);
@@ -900,4 +1002,297 @@ export function auditInterBuildingCorridors({
     }
   }
   return { warnings };
+}
+
+/**
+ * 12) 步径/跑道/内部车道与运动球场/围网设施重叠穿插硬校验（PATH_OVERLAPS_FACILITY）
+ */
+export function auditPathsVsFacilities({
+  paths = [],
+  internalDrives = [],
+  roads = [],
+  facilities = [], // [{ id, minX, maxX, minZ, maxZ } | { id, cx, cz, w, d, ry } | { id, poly }]
+} = {}) {
+  const errors = [];
+  const normFacs = (facilities || []).map((f) => {
+    if (Array.isArray(f.poly) && f.poly.length >= 3) {
+      return { id: f.id || 'facility', kind: 'poly', poly: f.poly };
+    }
+    if (f.ry && Math.abs(f.ry) > 1e-4 && f.cx != null && f.cz != null) {
+      return {
+        id: f.id || 'facility',
+        kind: 'obb',
+        cx: f.cx,
+        cz: f.cz,
+        hw: (f.hw ?? (f.w || f.padW || 12) * 0.5),
+        hd: (f.hd ?? (f.d || f.padD || 12) * 0.5),
+        ry: f.ry,
+      };
+    }
+    const minX = f.minX ?? (f.cx - (f.w || f.padW || 12) * 0.5);
+    const maxX = f.maxX ?? (f.cx + (f.w || f.padW || 12) * 0.5);
+    const minZ = f.minZ ?? (f.cz - (f.d || f.padD || 12) * 0.5);
+    const maxZ = f.maxZ ?? (f.cz + (f.d || f.padD || 12) * 0.5);
+    return { id: f.id || 'facility', kind: 'aabb', minX, maxX, minZ, maxZ };
+  });
+
+  const intrusionDepth = (px, pz, fac) => {
+    if (fac.kind === 'poly') {
+      if (!pointInPolyXZ(px, pz, fac.poly)) return 0;
+      return distPtPolyline(px, pz, fac.poly, true);
+    }
+    if (fac.kind === 'obb') {
+      const dx = px - fac.cx, dz = pz - fac.cz;
+      const c = Math.cos(-fac.ry), s = Math.sin(-fac.ry);
+      const lx = dx * c + dz * s, lz = -dx * s + dz * c;
+      const penX = fac.hw - Math.abs(lx);
+      const penZ = fac.hd - Math.abs(lz);
+      return (penX > 0 && penZ > 0) ? Math.min(penX, penZ) : 0;
+    }
+    const penX = Math.min(px - fac.minX, fac.maxX - px);
+    const penZ = Math.min(pz - fac.minZ, fac.maxZ - pz);
+    return (penX > 0 && penZ > 0) ? Math.min(penX, penZ) : 0;
+  };
+
+  const allWays = [
+    ...paths.map((p) => ({ id: p.id || 'path', kind: '步道', line: p.sampled || p.pts || [], halfW: (p.width || 2.4) * 0.5 + (p.edgingW ?? 0.34) })),
+    ...internalDrives.map((d) => ({ id: d.id || 'drive', kind: '内部车道', line: d.sampled || d.pts || [], halfW: (d.width || 4.8) * 0.5 })),
+    ...roads.map((r) => ({ id: r.id || 'road', kind: '车行道', line: r.sampled || r.pts || [], halfW: (r.width || 8) * 0.5 + (r.sidewalkW || 0) })),
+  ];
+
+  for (const w of allWays) {
+    if (w.line.length < 2) continue;
+    for (const fac of normFacs) {
+      let worst = 0;
+      let hitPt = null;
+      for (let i = 0; i < w.line.length - 1; i++) {
+        const a = w.line[i], b = w.line[i + 1];
+        const dx = b[0] - a[0], dz = b[1] - a[1];
+        const segL = Math.hypot(dx, dz);
+        if (segL < 1e-4) continue;
+        const nx = -dz / segL, nz = dx / segL;
+        const steps = Math.max(1, Math.ceil(segL / 0.8));
+        for (let k = 0; k <= steps; k++) {
+          const f = k / steps;
+          const cx = a[0] + dx * f, cz = a[1] + dz * f;
+          for (const off of [-w.halfW, 0, w.halfW]) {
+            const px = cx + nx * off, pz = cz + nz * off;
+            const pen = intrusionDepth(px, pz, fac);
+            if (pen > worst) {
+              worst = pen;
+              hitPt = [px, pz];
+            }
+          }
+        }
+      }
+      if (worst > 0.12 && hitPt) {
+        errors.push({
+          code: 'PATH_OVERLAPS_FACILITY',
+          id: `${w.id}->${fac.id}`,
+          detail: `${w.kind} ${w.id} 在 (${hitPt[0].toFixed(1)}, ${hitPt[1].toFixed(1)}) 与运动场/围网设施 ${fac.id} 平面重叠穿插 ${worst.toFixed(2)}m，请调整步径走向或球场位置留出 ≥1.5m 净空！`,
+        });
+      }
+    }
+  }
+  return { errors };
+}
+
+/**
+ * 13) 跨河桥梁干地悬出长度硬校验（BRIDGE_ABUTMENT_OVEREXTENDS_LAND）
+ */
+export function auditBridgeDryLandOverhang({
+  bridges = [],
+  isInWater = null,
+  waterPolys = [],
+  islandPolys = [],
+  maxDryOverhangM = 7.5,
+} = {}) {
+  const errors = [];
+  const waterFn = typeof isInWater === 'function'
+    ? isInWater
+    : ((x, z) => waterPolys.some((wp) => pointInPolyXZ(x, z, wp)) && !islandPolys.some((ip) => pointInPolyXZ(x, z, ip)));
+
+  if (!bridges.length) return { errors };
+  if (typeof isInWater !== 'function' && (!waterPolys || !waterPolys.length)) return { errors };
+
+  for (const br of bridges) {
+    if (!br.endA || !br.endB) continue;
+    const dx = br.endB[0] - br.endA[0];
+    const dz = br.endB[1] - br.endA[1];
+    const span = Math.hypot(dx, dz);
+    if (span < 1.0) continue;
+    const steps = Math.max(80, Math.ceil(span * 4));
+    let firstW = null;
+    let lastW = null;
+    for (let s = 0; s <= steps; s++) {
+      const f = s / steps;
+      const x = br.endA[0] + dx * f;
+      const z = br.endA[1] + dz * f;
+      if (waterFn(x, z)) {
+        if (firstW === null) firstW = f * span;
+        lastW = f * span;
+      }
+    }
+    if (firstW === null || lastW === null) continue;
+    const dryA = firstW;
+    const dryB = span - lastW;
+    const lim = br.maxDryOverhangM ?? (br.isRoad === false ? 7.0 : maxDryOverhangM);
+    if (dryA > lim) {
+      const recA = [
+        +(br.endA[0] + (dx / span) * Math.max(0, firstW - 3.5)).toFixed(1),
+        +(br.endA[1] + (dz / span) * Math.max(0, firstW - 3.5)).toFixed(1),
+      ];
+      errors.push({
+        code: 'BRIDGE_ABUTMENT_OVEREXTENDS_LAND',
+        id: `${br.id}:endA`,
+        detail: `桥梁 ${br.id} endA (${br.endA[0].toFixed(1)}, ${br.endA[1].toFixed(1)}) 超出实际水岸线延伸至干地 ${dryA.toFixed(1)}m (> ${lim}m)，建议收短至 (${recA[0]}, ${recA[1]}) 附近`,
+      });
+    }
+    if (dryB > lim) {
+      const recB = [
+        +(br.endA[0] + (dx / span) * Math.min(span, lastW + 3.5)).toFixed(1),
+        +(br.endA[1] + (dz / span) * Math.min(span, lastW + 3.5)).toFixed(1),
+      ];
+      errors.push({
+        code: 'BRIDGE_ABUTMENT_OVEREXTENDS_LAND',
+        id: `${br.id}:endB`,
+        detail: `桥梁 ${br.id} endB (${br.endB[0].toFixed(1)}, ${br.endB[1].toFixed(1)}) 超出实际水岸线延伸至干地 ${dryB.toFixed(1)}m (> ${lim}m)，建议收短至 (${recB[0]}, ${recB[1]}) 附近`,
+      });
+    }
+  }
+  return { errors };
+}
+
+/**
+ * 14) 公园长椅临路切线对齐硬校验（BENCH_OFF_PATH_OR_MISALIGNED）
+ */
+export function auditBenchesAlignment({
+  benches = [], // [{ id?, x, z, rotY }]
+  paths = [],
+  roads = [],
+  plazas = [],
+  maxEdgeDistM = 2.6,
+  maxAngleDeg = 22,
+} = {}) {
+  const errors = [];
+  const allWays = [
+    ...paths.map((p) => ({ id: p.id || 'path', line: p.sampled || p.pts || [], halfW: (p.width || 2.4) * 0.5 + 0.34 })),
+    ...roads.map((r) => ({ id: r.id || 'road', line: r.sampled || r.pts || [], halfW: (r.width || 8) * 0.5 + (r.sidewalkW || 0) })),
+  ].filter((w) => w.line.length >= 2);
+
+  for (let bi = 0; bi < benches.length; bi++) {
+    const b = benches[bi];
+    if (!Number.isFinite(b.x) || !Number.isFinite(b.z)) continue;
+    const onPlaza = plazas.some((pl) => !pl.isAutoAnchor && Math.hypot(b.x - (pl.cx ?? 0), b.z - (pl.cz ?? 0)) <= (pl.radius || 6) + 1.8);
+    if (onPlaza) continue;
+    let bestEdgeDist = Infinity;
+    let bestTang = null;
+    let bestWayId = '';
+    for (const w of allWays) {
+      for (let i = 0; i < w.line.length - 1; i++) {
+        const a = w.line[i], c = w.line[i + 1];
+        const dx = c[0] - a[0], dz = c[1] - a[1], l2 = dx * dx + dz * dz;
+        if (l2 < 1e-8) continue;
+        const t = Math.max(0, Math.min(1, ((b.x - a[0]) * dx + (b.z - a[1]) * dz) / l2));
+        const px = a[0] + dx * t, pz = a[1] + dz * t;
+        const dCenter = Math.hypot(b.x - px, b.z - pz);
+        const dEdge = Math.max(0, dCenter - w.halfW);
+        if (dEdge < bestEdgeDist) {
+          bestEdgeDist = dEdge;
+          const l = Math.sqrt(l2);
+          bestTang = [dx / l, dz / l];
+          bestWayId = w.id;
+        }
+      }
+    }
+    if (bestEdgeDist > maxEdgeDistM) {
+      errors.push({
+        code: 'BENCH_OFF_PATH_OR_MISALIGNED',
+        id: b.id || `bench_${bi}`,
+        detail: `长椅 @ (${b.x.toFixed(1)}, ${b.z.toFixed(1)}) 远离最近步径 ${bestWayId} 边缘达 ${bestEdgeDist.toFixed(2)}m (> ${maxEdgeDistM}m 孤立漂浮草坪中)，请紧贴路缘布置！`,
+      });
+    } else if (bestTang && Number.isFinite(b.rotY)) {
+      const bx = Math.cos(b.rotY), bz = -Math.sin(b.rotY);
+      const absDot = Math.min(1, Math.abs(bx * bestTang[0] + bz * bestTang[1]));
+      const angDeg = (Math.acos(absDot) * 180) / Math.PI;
+      if (angDeg > maxAngleDeg) {
+        errors.push({
+          code: 'BENCH_OFF_PATH_OR_MISALIGNED',
+          id: b.id || `bench_${bi}`,
+          detail: `长椅 @ (${b.x.toFixed(1)}, ${b.z.toFixed(1)}) 与最近步径 ${bestWayId} 切线偏角达 ${angDeg.toFixed(1)}° (> ${maxAngleDeg}°)，应平行路边切线并面朝步道！`,
+        });
+      }
+    }
+  }
+  return { errors };
+}
+
+/**
+ * 15) 建筑主入口可达性 + 圆形节点广场叠压矩形广场/桥头硬校验
+ */
+export function auditDoorsAndPlazaOverlap({
+  buildings = [],
+  plazas = [],
+  bridges = [],
+  paths = [],
+  roads = [],
+  internalDrives = [],
+} = {}) {
+  const errors = [];
+  const allWays = [
+    ...paths.map((p) => ({ line: p.sampled || p.pts || [], halfW: (p.width || 2.4) * 0.5 + 0.34 })),
+    ...roads.map((r) => ({ line: r.sampled || r.pts || [], halfW: (r.width || 8) * 0.5 + (r.sidewalkW || 0) })),
+    ...internalDrives.map((d) => ({ line: d.sampled || d.pts || [], halfW: (d.width || 4.8) * 0.5 })),
+  ].filter((w) => w.line.length >= 2);
+
+  for (const b of buildings) {
+    if (!Array.isArray(b.doors) || !b.doors.length) continue;
+    for (const dr of b.doors) {
+      const dx = dr[0], dz = dr[1];
+      const nearWay = allWays.some((w) => distPtPolyline(dx, dz, w.line) <= w.halfW + 5.5);
+      const nearPlaza = plazas.some((pl) => {
+        if (Array.isArray(pl.poly) && pl.poly.length >= 3) {
+          return pointInPolyXZ(dx, dz, pl.poly) || distPtPolyline(dx, dz, pl.poly, true) <= 5.5;
+        }
+        return Math.hypot(dx - (pl.cx ?? 0), dz - (pl.cz ?? 0)) <= (pl.radius || 5) + 5.5;
+      });
+      if (!nearWay && !nearPlaza) {
+        errors.push({
+          code: 'BUILDING_ENTRANCE_NO_PATH',
+          id: b.id || 'bldg',
+          detail: `建筑 ${b.id} 主入口 (${dx.toFixed(1)}, ${dz.toFixed(1)}) 5.5m 范围内无任何步径/广场/道路接入！`,
+        });
+      }
+    }
+  }
+
+  const rectPlazas = plazas.filter((pl) => (Array.isArray(pl.poly) && pl.poly.length >= 3) || (pl.minX != null && pl.maxX != null));
+  for (const pl of plazas) {
+    if (pl.skipCircle || pl.isAutoAnchor || !pl.radius) continue;
+    for (const br of bridges) {
+      if (!br.endA || !br.endB) continue;
+      const dBr = distPtSeg(pl.cx, pl.cz, br.endA[0], br.endA[1], br.endB[0], br.endB[1]);
+      if (dBr < pl.radius + (br.width || 6) * 0.5 - 0.6) {
+        errors.push({
+          code: 'PLAZA_CIRCLE_CHOPS_RECT_OR_BRIDGE',
+          id: `${pl.id}->${br.id}`,
+          detail: `实体圆形广场 ${pl.id} (r=${pl.radius}m) 与桥梁 ${br.id} 叠压碰撞（距桥轴 ${dBr.toFixed(1)}m），请设 skipCircle:true！`,
+        });
+      }
+    }
+    for (const rp of rectPlazas) {
+      if (rp.id === pl.id) continue;
+      const dRect = Array.isArray(rp.poly)
+        ? (pointInPolyXZ(pl.cx, pl.cz, rp.poly) ? 0 : distPtPolyline(pl.cx, pl.cz, rp.poly, true))
+        : Math.hypot(Math.max(0, rp.minX - pl.cx, pl.cx - rp.maxX), Math.max(0, rp.minZ - pl.cz, pl.cz - rp.maxZ));
+      if (dRect < pl.radius - 0.5) {
+        errors.push({
+          code: 'PLAZA_CIRCLE_CHOPS_RECT_OR_BRIDGE',
+          id: `${pl.id}->${rp.id}`,
+          detail: `实体圆形广场 ${pl.id} (r=${pl.radius}m) 硬叠在矩形广场 ${rp.id} 边界上（距边界 ${dRect.toFixed(1)}m），请设 skipCircle:true！`,
+        });
+      }
+    }
+  }
+  return { errors };
 }
