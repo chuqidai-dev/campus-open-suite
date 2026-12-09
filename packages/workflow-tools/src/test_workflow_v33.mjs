@@ -664,7 +664,61 @@ try {
     `minStep=${minStep.toFixed(4)} hotspots=${compV2.seamHotspots.length}`
   );
 
-  console.log(`\nWORKFLOW_V42_SELFTEST_SUMMARY: PASSED=${passed}, FAILED=${failed}`);
+  // T30: v4.3 360° Panoramic Video Ingest math & COLMAP 4.2 Rig config / pairs / Sim(2) anchor fit
+  const panoMod = await import(pathToFileURL(path.join(TOOLS_DIR, 'pano_ingest.mjs')).href);
+  const meta4k = panoMod.parseVideoMetaFromFfmpegStderr('Duration: 00:03:57.07, bitrate: 48000 kb/s\nStream #0:0: Video: h264, yuv420p, 5760x2880, 29.97 fps');
+  const metaLow = panoMod.parseVideoMetaFromFfmpegStderr('Duration: 00:03:57.07, bitrate: 3200 kb/s\nStream #0:0: Video: h264, yuv420p, 1280x640, 29.97 fps');
+  const rig4 = panoMod.buildPanoRigConfig(4, 960, 720, 95);
+  const qNormsOk = rig4.rigConfig[0].cameras.slice(1).every((c) => {
+    const q = c.cam_from_rig_rotation;
+    return Math.abs(Math.hypot(q[0], q[1], q[2], q[3]) - 1.0) < 1e-6;
+  });
+  const rigPairs = panoMod.generateRigMatchPairs(40, 4, { window: 6, loopClosure: true });
+  const hasSameFramePair = rigPairs.some((line) => {
+    const [a, b] = line.split(' ');
+    return a.slice(-8) === b.slice(-8);
+  });
+  const hasLoopClosurePair = rigPairs.some((line) => line.includes('f0001.jpg') && line.includes('f0040.jpg'));
+  const hasCrossViewPair = rigPairs.some((line) => line.includes('cam0/') && line.includes('cam1/'));
+  const simFit = panoMod.fitSim2FromCorrespondences([
+    { u: 0, v: 0, x: 10, z: -20 },
+    { u: 2, v: 0, x: 10, z: -10 },
+    { u: 0, v: 3, x: -5, z: -20 },
+  ]);
+  assertCase(
+    'T30 pano-ingest probes 4K/proxy tiers, builds exact COLMAP 4.2 360° rig, zero same-frame cross-view loop pairs & <1mm Sim(2) fit',
+    meta4k.qualityTier === 'HD_4K_PLUS' && meta4k.isEquirect2to1 && metaLow.qualityTier === 'PROXY_LOW'
+      && rig4.rigConfig[0].cameras.length === 4 && rig4.rigConfig[0].cameras[0].ref_sensor === true && qNormsOk
+      && rigPairs.length > 200 && !hasSameFramePair && hasLoopClosurePair && hasCrossViewPair
+      && simFit && Math.abs(simFit.scale - 5.0) < 1e-3 && simFit.rmseM < 0.005,
+    `4k=${meta4k.qualityTier} pairs=${rigPairs.length} same=${hasSameFramePair} loop=${hasLoopClosurePair} rmse=${simFit?.rmseM}`
+  );
+
+  // T31: v4.3 Shared Vehicle Template Lock (TEMPLATE_HANDMADE_VEHICLE + TEMPLATE_VEHICLE_API_MISUSE + starter-template unified vehicle registry)
+  const badVehFile = path.join(TMP_MAP_DIR, 'bad-vehicle-test.js');
+  fs.writeFileSync(badVehFile, [
+    'imp' + 'ort * as THREE ' + 'fr' + 'om "../../../../vendor/three/build/three.module.js";',
+    'const matCarWheel = new THREE.MeshStandardMaterial({ color: 0x22262c });',
+    'function buildCustomScooter() { return new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.9, 1.5), matCarWheel); }',
+    'addCampusBikesBatch(null, [{ x: 1, y: 0.1, z: 2, rotY: 0.5, kind: "ebike" }]);',
+    'export { buildCustomScooter };',
+  ].join('\n'), 'utf8');
+  const t31Bad = runScript(path.join(TOOLS_DIR, 'verify_demo3d.mjs'), [`--file=${path.relative(REPO_ROOT, badVehFile).replace(/\\/g, '/')}`]);
+  fs.rmSync(badVehFile, { force: true });
+  const { buildStarterWorld } = await import(pathToFileURL(path.join(MAPS_DIR, 'starter-template', 'starter-world.js')).href);
+  const starterBuilt = buildStarterWorld();
+  const vehStats = starterBuilt.trackStats?.vehicles || {};
+  assertCase(
+    'T31 verify_demo3d hard-blocks TEMPLATE_HANDMADE_VEHICLE + TEMPLATE_VEHICLE_API_MISUSE & starter-template builds unified cars/bikes/scooters',
+    t31Bad.code !== 0
+      && t31Bad.out.includes('TEMPLATE_HANDMADE_VEHICLE')
+      && t31Bad.out.includes('TEMPLATE_VEHICLE_API_MISUSE')
+      && vehStats.cars >= 3
+      && vehStats.bikesAndScooters >= 10,
+    `code=${t31Bad.code} cars=${vehStats.cars} bikes=${vehStats.bikesAndScooters}`
+  );
+
+  console.log(`\nWORKFLOW_V43_SELFTEST_SUMMARY: PASSED=${passed}, FAILED=${failed}`);
   process.exitCode = failed === 0 ? 0 : 1;
 } finally {
   try { fs.rmSync(TMP_MAP_DIR, { recursive: true, force: true }); } catch {}

@@ -88,6 +88,7 @@ Commands:
   route              --task=tweak|zone|expand|parallel|new
   init-map           --id=<id> --name="<name>" [--dry-run] [--force]
   basemap-lock       --campus=<id> --base-map=<imgPath> [--bounds=minX,maxX,minZ,maxZ] [--source="..."] [--approve]
+  pano-ingest        --video=<360.mp4> [--campus=<id>] [--stops=20] [--views=4|6] [--sfm] [--anchors="t0:x0,z0;t1:x1,z1"]
   import-osm         --file=<campus.geojson> --map=<id> [--name="<name>"] [--grid=50] [--apply] [--format=json]
   scan-grid          --map=<id> [--grid=50] [--width=300 --depth=300] [--apply] [--format=json]
   status             --map=<id> [--format=table|json] [--no-write]
@@ -727,6 +728,7 @@ if (cmd === 'help' || opts.help) cmdHelp();
 else if (cmd === 'route') cmdRoute(opts);
 else if (cmd === 'init-map') cmdInitMap(opts);
 else if (cmd === 'basemap-lock') cmdBasemapLock(opts);
+else if (cmd === 'pano-ingest') process.exit(runNodeScript(path.join(TOOLS_DIR, 'pano_ingest.mjs'), passthrough).status);
 else if (cmd === 'import-osm') await cmdImportOsm(opts);
 else if (cmd === 'scan-grid') await cmdScanGrid(opts);
 else if (cmd === 'status') await cmdStatus(opts);

@@ -26,6 +26,7 @@
     "status": "node packages/workflow-tools/src/campus_cli.mjs status --map=starter-template",
     "shard-zones": "node packages/workflow-tools/src/campus_cli.mjs shard-zones",
     "basemap-lock": "node packages/workflow-tools/src/campus_cli.mjs basemap-lock",
+    "pano-ingest": "node packages/workflow-tools/src/campus_cli.mjs pano-ingest",
     "compile-site": "node packages/workflow-tools/src/campus_cli.mjs compile-site",
     "validate:blueprint": "node packages/workflow-tools/src/campus_cli.mjs validate-blueprint",
     "fast-gate": "node packages/workflow-tools/src/campus_cli.mjs fast-gate --campus=starter-template",

@@ -109,6 +109,36 @@ for (const fp of targets) {
         flickerErr++;
         issues.push(`TEMPLATE_PERIMETER_MOUNTAIN [${rel}]: Perimeter mountain rings are forbidden under the compact rectangular diorama standard!`);
       }
+      // 3E) Shared Vehicle Template Lock: cars MUST use createCampusCar(hex, 'sedan'|'suv'|'mini'); bikes & e-scooters/e-motos MUST use addCampusBikesBatch()
+      if (!/campus-cars\.js$|campus-bikes\.js$|campus-prefab-kit\.js$/i.test(rel)) {
+        const handmadeVehRe = /\b(?:const|let|var)\s+(matCarWheel|carWheelGeo|carBody|sedanBody|suvBody|miniCarBody|carCabin|carChassis|bikeFrame|bikeWheel|bikeBody|scooterBody|scooterWheel|ebikeFrame|ebikeWheel|motoFrame|motoWheel|motorcycleBody)\b\s*=/g;
+        let vm;
+        while ((vm = handmadeVehRe.exec(stripped)) !== null) {
+          flickerErr++;
+          issues.push(`TEMPLATE_HANDMADE_VEHICLE [${rel}]: Hand-built vehicle primitive "${vm[1]}" is forbidden; reuse shared createCampusCar(hex, 'sedan'|'suv'|'mini') from campus-cars.js or addCampusBikesBatch() from campus-bikes.js!`);
+        }
+        const handmadeVehFnRe = /\bfunction\s+((?:add|build|create)(?:Parked|Static|Simple|Custom)?(?:Car|Sedan|Suv|Bike|Bicycle|Scooter|Ebike|Moto|Motorcycle))\s*\([^)]*\)\s*\{([\s\S]{0,900}?)\}/g;
+        let fm;
+        while ((fm = handmadeVehFnRe.exec(stripped)) !== null) {
+          const fnName = fm[1];
+          const fnBody = fm[2] || '';
+          if (/Sign|Tex|Mat|Rack|Bay|Zone|Pad|Line|Mark|Canopy|Shed|Curb/i.test(fnName)) continue;
+          if (/new\s+THREE\.(?:BoxGeometry|CylinderGeometry)\b/.test(fnBody) && !/\b(?:createCampusCar|addCampusBikesBatch)\s*\(/.test(fnBody)) {
+            flickerErr++;
+            issues.push(`TEMPLATE_HANDMADE_VEHICLE [${rel}]: Custom vehicle builder "${fnName}()" builds raw THREE primitives instead of reusing createCampusCar() / addCampusBikesBatch()!`);
+          }
+        }
+        // Catch wrong legacy keys passed to addCampusBikesBatch (rotY instead of yaw, or kind:'ebike'/'scooter' instead of isScooter:true)
+        const bikeCallRe = /\baddCampusBikesBatch\s*\([\s\S]{0,1600}?\)/g;
+        let bm;
+        while ((bm = bikeCallRe.exec(stripped)) !== null) {
+          const callTxt = bm[0];
+          if (/\brotY\s*:/.test(callTxt) || /\bkind\s*:\s*['"](?:ebike|scooter|bike|moto)['"]/i.test(callTxt)) {
+            flickerErr++;
+            issues.push(`TEMPLATE_VEHICLE_API_MISUSE [${rel}]: addCampusBikesBatch items MUST use { x, y, z, yaw, color, isScooter } (never rotY or kind:'ebike')!`);
+          }
+        }
+      }
     }
   }
 }

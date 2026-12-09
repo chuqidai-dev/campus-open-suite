@@ -15,8 +15,12 @@ Use this skill whenever creating a new 3D campus map, expanding a district, or r
    - Hedges: **`CAMPUS_HEDGE_MAT`** with **`receiveShadow = false`** — hard-blocked by `FLICKER_ERR_FOLIAGE_RECV_SHADOW`.
    - Trees: **`createCozyTreeGroup` / `createCampusPixelCanopyGeometry`** (`receiveShadow = false`).
    - Roads & Curbs: **`CAMPUS_ASPHALT_MAT` + `CAMPUS_CURB_GRAY_MAT`** (automatically bound by `compileSitePlanToThree`).
-4. **Compact Rectangular Diorama Standard**: Map bounds tightly hug the real campus and immediate perimeter roads/water only. **NEVER** build perimeter mountain rings (`TEMPLATE_PERIMETER_MOUNTAIN` hard-blocked) or oversized empty borders; off-campus surroundings use minimal neutral gray massing only (zero off-campus trees/lawns).
-5. **12m Close-Up Seam Verification Required**: Passing 40m–150m aerial views is NEVER sufficient. You MUST run `road-xray` (0.125m micro-XRay), `flicker_gate` (`coplanarH/V=0, consoleErr=0`), and `verify_shot --audit-seams` (auto 12m close-up contact sheet) and visually inspect the rendered images before declaring done.
+4. **Mandatory Shared Vehicle Templates (Hard-Locked — ZERO Hand-Built Box Cars/Bikes/Scooters)**:
+   - **Cars (`campus-cars.js`)**: ALL parked or drivable cars MUST call **`createCampusCar(bodyHex, kind)`** using the 3 fixed unified templates (`kind`: `'sedan'` | `'suv'` | `'mini'`, palette `CAMPUS_CAR_PALETTE`, wheels touch `y = 0`, front faces `+Z`), positioned at exact pavement `y` with `car.rotation.y = yaw`, and finalized once at world assembly via **`finalizeCampusCarRegistry(root, colliders)`** (instant 9-InstancedMesh batching + `KeyF` drivable interaction + collider sync).
+   - **Bicycles & E-Scooters / E-Motos (`campus-bikes.js`)**: ALL bicycles and electric scooters/mopeds MUST call **`addCampusBikesBatch(parent, items, { name })`** and finalize via **`finalizeCampusBikeRegistry([root])`**. Every item MUST use exact keys **`{ x, y, z, yaw, color, isScooter }`** (`isScooter: false` = 26" campus bicycle; `isScooter: true` = wide-tire electric scooter / e-moto; NEVER pass legacy `rotY` or `kind: 'ebike'`). Seat strictly on hardscape (`plaza` / `sidewalk` / `parking`), `≥ 0.75m` clear of hedges and curbs.
+   - **Hard-Blocked (`exit 1`)**: Hand-assembling cars, bicycles, e-scooters, or motorcycles from `THREE.BoxGeometry` / `THREE.CylinderGeometry` is blocked by **`TEMPLATE_HANDMADE_VEHICLE`**; passing wrong keys (`rotY` / `kind: 'ebike'`) into `addCampusBikesBatch` is blocked by **`TEMPLATE_VEHICLE_API_MISUSE`**.
+5. **Compact Rectangular Diorama Standard**: Map bounds tightly hug the real campus and immediate perimeter roads/water only. **NEVER** build perimeter mountain rings (`TEMPLATE_PERIMETER_MOUNTAIN` hard-blocked) or oversized empty borders; off-campus surroundings use minimal neutral gray massing only (zero off-campus trees/lawns).
+6. **12m Close-Up Seam Verification Required**: Passing 40m–150m aerial views is NEVER sufficient. You MUST run `road-xray` (0.125m micro-XRay), `flicker_gate` (`coplanarH/V=0, consoleErr=0`), and `verify_shot --audit-seams` (auto 12m close-up contact sheet) and visually inspect the rendered images before declaring done.
 
 ---
 
@@ -36,6 +40,12 @@ node packages/workflow-tools/src/campus_cli.mjs basemap-lock \
 
 # 3) Freeze 50m spatial progress ledger
 node packages/workflow-tools/src/campus_cli.mjs scan-grid --map=<id> --grid=50 --apply
+
+# 4) Optional · 360° Panoramic Walk-Around Video Ingest (zero blind spots!)
+# Track A (instant <10s): 4-way rectilinear de-warp + auto nadir head-crop + loop overview sheet
+# Track B (--sfm, best with raw 4K/5.7K 360° MP4 + COLMAP 4.2): rigid 4-cam 360° rig + loop-closure 3D trajectory & Sim(2) anchors
+node packages/workflow-tools/src/campus_cli.mjs pano-ingest \
+  --video="<360_walk.mp4>" --campus=<id> --stops=20 [--sfm --anchors="t0:x0,z0;t1:x1,z1"]
 ```
 
 ### Step 2 · Author 2D Layered `site-plan.svg` & Pass `<0.2s` Basemap Overlay Gate
@@ -55,6 +65,10 @@ node packages/workflow-tools/src/campus_cli.mjs compile-site \
 
 ### Step 3 · Compile 3D Site (v2 Vector Materials) & Author Declarative Building Blueprints
 - In `<id>-surroundings.js`, call **`compileSitePlanToThree(group, SITE_PLAN, { baseY: 0.04, curbWidth: 0.36, extrudeHedges: true, cutoutWater: true })`** and seat all prefabs at the returned `elevations.walk` (`0.100m`).
+- For parked/interactive vehicles in `<id>-surroundings.js` & `<id>-world.js`, **ALWAYS** reuse the unified templates (see `starter-surroundings.js` & `starter-world.js`):
+  - Cars: `const car = createCampusCar(CAMPUS_CAR_PALETTE[i], 'sedan' | 'suv' | 'mini'); car.position.set(x, y, z); car.rotation.y = yaw; group.add(car);`
+  - Bikes & E-Scooters/E-Motos: `addCampusBikesBatch(group, [{ x, y, z, yaw, color, isScooter: false | true }], { name: '<Id>_Vehicles' });`
+  - World assembly (`<id>-world.js`): call `resetCampusCarRegistry(); resetCampusBikeRegistry();` before building, then `finalizeCampusCarRegistry(root, colliders); finalizeCampusBikeRegistry([root]);` after building.
 - For buildings, prefer declarative `campus-blueprint/v2` JSON (`specs/blueprints/*.blueprint.json` + `buildBuildingFromBlueprint()`) with `footprint.baseY = elevations.walk` (`0.10m`) and validate every blueprint:
 ```bash
 node packages/workflow-tools/src/campus_cli.mjs validate-blueprint \

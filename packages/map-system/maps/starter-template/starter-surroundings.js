@@ -22,6 +22,8 @@ import { createPrefabKitBuilder } from '../../../world-kits/src/campus-prefab-ki
 import { createCozyTreeGroup } from '../../../world-kits/src/campus-cozy-trees.js';
 import { addStandardBasketballCourt } from '../../../world-kits/src/campus-sports-kit.js';
 import { CAMPUS_LAWN_MAT, CAMPUS_CURB_GRAY_MAT } from '../../../world-kits/src/campus-materials.js';
+import { createCampusCar, CAMPUS_CAR_PALETTE } from '../../../world-kits/src/campus-cars.js';
+import { addCampusBikesBatch, CAMPUS_BIKE_PALETTE, CAMPUS_SCOOTER_PALETTE } from '../../../world-kits/src/campus-bikes.js';
 import { PLAN } from './starter-plan.js';
 import { STARTER_SITE_PLAN } from './starter-site-plan.js';
 
@@ -205,6 +207,37 @@ export function buildStarterSurroundings(parent, { addCollider } = {}) {
   prefabs.placeCluster('aquatic_reed',      -48.5, wy, 27.5, { count: 4, radius: 2.2 });
 
   const { stats } = prefabs.flush();
+
+  // --- Layer 4: Mandatory Unified Vehicle Templates (`campus-cars.js` + `campus-bikes.js`) ---
+  // 1) 3 unified car templates (sedan / suv / mini) parked along South Avenue curbside (wheels flush on asphalt)
+  const carY = siteElev.asphalt;
+  const demoCarSpecs = [
+    { x: -38.0, z: 55.2, yaw: Math.PI * 0.5, kind: 'sedan', color: CAMPUS_CAR_PALETTE[0] },
+    { x: -30.5, z: 55.2, yaw: Math.PI * 0.5, kind: 'suv',   color: CAMPUS_CAR_PALETTE[3] },
+    { x: -24.0, z: 55.2, yaw: Math.PI * 0.5, kind: 'mini',  color: CAMPUS_CAR_PALETTE[6] },
+  ];
+  for (const spec of demoCarSpecs) {
+    const car = createCampusCar(spec.color, spec.kind);
+    car.position.set(spec.x, carY, spec.z);
+    car.rotation.y = spec.yaw;
+    group.add(car);
+  }
+  // 2) Unified bicycles (`isScooter: false`) + e-scooters/e-motos (`isScooter: true`) seated cleanly on hardscape plaza
+  const demoTwoWheelers = [
+    // Cultural Pavilion bike bay (4 bicycles)
+    { x: 34.4, y: walkY, z: -10.35, yaw: Math.PI, color: CAMPUS_BIKE_PALETTE[0], isScooter: false },
+    { x: 36.1, y: walkY, z: -10.35, yaw: Math.PI, color: CAMPUS_BIKE_PALETTE[1], isScooter: false },
+    { x: 37.9, y: walkY, z: -10.35, yaw: Math.PI, color: CAMPUS_BIKE_PALETTE[2], isScooter: false },
+    { x: 39.6, y: walkY, z: -10.35, yaw: Math.PI, color: CAMPUS_BIKE_PALETTE[3], isScooter: false },
+    // Main Plaza NE hardscape edge (4 e-scooters/e-motos + 2 commuter bicycles)
+    { x: 16.2, y: walkY, z: -5.2, yaw: -Math.PI * 0.5, color: CAMPUS_SCOOTER_PALETTE[0], isScooter: true },
+    { x: 16.2, y: walkY, z: -3.8, yaw: -Math.PI * 0.5, color: CAMPUS_SCOOTER_PALETTE[1], isScooter: true },
+    { x: 16.2, y: walkY, z: -2.4, yaw: -Math.PI * 0.5, color: CAMPUS_SCOOTER_PALETTE[2], isScooter: true },
+    { x: 16.2, y: walkY, z: -1.0, yaw: -Math.PI * 0.5, color: CAMPUS_SCOOTER_PALETTE[3], isScooter: true },
+    { x: 16.2, y: walkY, z:  0.4, yaw: -Math.PI * 0.5, color: CAMPUS_BIKE_PALETTE[4],    isScooter: false },
+    { x: 16.2, y: walkY, z:  1.8, yaw: -Math.PI * 0.5, color: CAMPUS_BIKE_PALETTE[5],    isScooter: false },
+  ];
+  addCampusBikesBatch(group, demoTwoWheelers, { name: 'Starter_CampusBikesAndScooters' });
 
   // O(1) planar-partition ground height sampler (exact real-step elevation across lawn/asphalt/walk/brick!)
   const sampleCompiledY = createSiteGroundSampler(siteCompiled, {
