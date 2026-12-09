@@ -18,7 +18,7 @@ export const ACADEMIC_LIBRARY_BLUEPRINT = {
   footprint: {
     cx: 0,
     cz: -22,
-    baseY: 0.04,
+    baseY: 0.10,
     plinthH: 3.8,
   },
   wings: [
@@ -78,7 +78,7 @@ export const CULTURAL_PAVILION_BLUEPRINT = {
   footprint: {
     cx: 37,
     cz: -20,
-    baseY: 0.04,
+    baseY: 0.10,
     plinthH: 3.2,
   },
   wings: [

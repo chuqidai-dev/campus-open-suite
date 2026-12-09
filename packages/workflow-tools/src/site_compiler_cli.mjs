@@ -15,12 +15,18 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import crypto from 'node:crypto';
 import {
   SITE_CLASS,
   parseSvgToSitePlan,
   rasterizeSitePlan,
+  extractSiteSeamHotspots,
 } from '../../world-kits/src/campus-site-compiler.js';
-import { launchHeadlessChrome } from './_env.mjs';
+import { REPO_ROOT, launchHeadlessChrome } from './_env.mjs';
+
+function sha256File(fp) {
+  return crypto.createHash('sha256').update(fs.readFileSync(fp)).digest('hex');
+}
 
 function parseArgs(argv) {
   const opts = {};
@@ -472,6 +478,7 @@ async function main() {
 
   const compiled = rasterizeSitePlan(plan);
   const autoCurbs = compiled.autoCurbs || [];
+  const seamHotspots = extractSiteSeamHotspots(compiled, 6);
 
   let previewSaved = null;
   if (opts.preview) {
@@ -485,10 +492,18 @@ async function main() {
   let overlayMetrics = null;
   let alignOk = true;
   let hardscapeIoUOk = true;
+  let overlayLockSaved = null;
+  const minAlignVal = opts['min-align'] !== undefined ? Number(opts['min-align']) : 0.70;
+  const minHardscapeVal = opts['min-hardscape-iou'] !== undefined ? Number(opts['min-hardscape-iou']) : 0.65;
+
   if (opts.overlay) {
     const ovPath = path.resolve(String(opts.overlay));
     if (!fs.existsSync(ovPath)) {
       console.error(`SITE_OVERLAY_BASEMAP_NOT_FOUND: ${ovPath}`);
+      process.exit(1);
+    }
+    if (/minimap-base\.(jpg|jpeg|png)$/i.test(path.basename(ovPath))) {
+      console.error(`FAKE_BASEMAP_REJECTED: Cannot use self-generated minimap "${path.basename(ovPath)}" as ground-truth basemap!`);
       process.exit(1);
     }
     const alpha = opts['overlay-alpha'] ? Number(opts['overlay-alpha']) : 0.52;
@@ -501,17 +516,42 @@ async function main() {
       : path.resolve(`${plan.id || 'site'}_overlay.png`);
     overlaySaved = path.resolve(String(opts['out-overlay'] || defaultOverlayPath));
     writePngRGBA(overlaySaved, compiled.gw, compiled.gh, comp.rgba);
-    if (opts['min-align'] !== undefined) {
-      const minAlign = Number(opts['min-align']);
-      if (Number.isFinite(minAlign) && overlayMetrics.matchRatio < minAlign) {
-        alignOk = false;
-      }
+    if (Number.isFinite(minAlignVal) && overlayMetrics.matchRatio < minAlignVal) {
+      alignOk = false;
     }
-    if (opts['min-hardscape-iou'] !== undefined) {
-      const minH = Number(opts['min-hardscape-iou']);
-      if (Number.isFinite(minH) && overlayMetrics.outdoorHardscapeIoU < minH) {
-        hardscapeIoUOk = false;
-      }
+    if (Number.isFinite(minHardscapeVal) && overlayMetrics.outdoorHardscapeIoU < minHardscapeVal) {
+      hardscapeIoUOk = false;
+    }
+
+    // Write deterministic sha256 overlay lock (read & enforced by `campus_cli fast-gate`)
+    const srcAbs = opts.svg ? path.resolve(String(opts.svg)) : path.resolve(String(opts.plan));
+    const autoLockPath = path.basename(path.dirname(srcAbs)) === 'specs'
+      ? path.join(path.dirname(srcAbs), 'site_overlay_lock.json')
+      : null;
+    const lockOut = opts['no-lock'] ? null : (opts['write-lock'] ? path.resolve(String(opts['write-lock'])) : autoLockPath);
+    if (lockOut) {
+      const lockPass = compiled.propViolations.length === 0 && alignOk && hardscapeIoUOk;
+      const lockObj = {
+        schemaVersion: 'site-overlay-lock/v1',
+        updatedAt: new Date().toISOString(),
+        id: plan.id || 'unnamed_site',
+        sourceFile: path.relative(REPO_ROOT, srcAbs).replace(/\\/g, '/'),
+        sourceSha256: sha256File(srcAbs),
+        basemapFile: path.relative(REPO_ROOT, ovPath).replace(/\\/g, '/'),
+        basemapSha256: sha256File(ovPath),
+        bounds: compiled.bounds,
+        matchRatio: overlayMetrics.matchRatio,
+        outdoorHardscapeIoU: overlayMetrics.outdoorHardscapeIoU,
+        minAlign: minAlignVal,
+        minHardscapeIoU: minHardscapeVal,
+        autoCurbLoops: autoCurbs.length,
+        propViolations: compiled.propViolations.length,
+        seamHotspots,
+        pass: lockPass,
+      };
+      fs.mkdirSync(path.dirname(lockOut), { recursive: true });
+      fs.writeFileSync(lockOut, JSON.stringify(lockObj, null, 2) + '\n', 'utf8');
+      overlayLockSaved = lockOut;
     }
   }
 
@@ -529,11 +569,13 @@ async function main() {
     bounds: compiled.bounds,
     layersCount: (plan.layers || []).length,
     autoCurbLoops: autoCurbs.length,
+    seamHotspots,
     propsChecked: compiled.propResults.length,
     violations: compiled.propViolations,
     gateFailures,
     preview: previewSaved,
     overlay: overlaySaved,
+    overlayLock: overlayLockSaved,
     overlayMetrics,
     result: ok ? 'PASS' : 'FAIL',
   };
@@ -541,7 +583,7 @@ async function main() {
   if (jsonMode) {
     console.log(JSON.stringify(payload, null, 2));
   } else {
-    console.log(`SITE_COMPILE | id=${payload.id} ms=${ms} grid=${compiled.gw}x${compiled.gh} layers=${payload.layersCount} autoCurbLoops=${autoCurbs.length} props=${payload.propsChecked} violations=${compiled.propViolations.length}`);
+    console.log(`SITE_COMPILE | id=${payload.id} ms=${ms} grid=${compiled.gw}x${compiled.gh} layers=${payload.layersCount} autoCurbLoops=${autoCurbs.length} seamHotspots=${seamHotspots.length} props=${payload.propsChecked} violations=${compiled.propViolations.length}`);
     for (const v of compiled.propViolations) {
       console.error(`  ❌ [${v.reason}] prop=${v.id} (${v.kind}) at (${v.x}, ${v.z})`);
     }
@@ -550,14 +592,15 @@ async function main() {
       const hPct = (overlayMetrics.outdoorHardscapeIoU * 100).toFixed(1);
       console.log(`SITE_OVERLAY | basemap=${overlayMetrics.basemapSize} alpha=${overlayMetrics.overlayAlpha} match=${pct}% outdoorHardscapeIoU=${hPct}% rgbDelta=${overlayMetrics.meanAbsRgbDelta} perClass=${JSON.stringify(overlayMetrics.perClassMatch)}`);
       if (!alignOk) {
-        console.error(`  ❌ [OVERLAY_ALIGNMENT_LOW] matchRatio=${overlayMetrics.matchRatio} < minAlign=${opts['min-align']}`);
+        console.error(`  ❌ [OVERLAY_ALIGNMENT_LOW] matchRatio=${overlayMetrics.matchRatio} < minAlign=${minAlignVal}`);
       }
       if (!hardscapeIoUOk) {
-        console.error(`  ❌ [OVERLAY_HARDSCAPE_IOU_LOW] outdoorHardscapeIoU=${overlayMetrics.outdoorHardscapeIoU} < minHardscapeIoU=${opts['min-hardscape-iou']}`);
+        console.error(`  ❌ [OVERLAY_HARDSCAPE_IOU_LOW] outdoorHardscapeIoU=${overlayMetrics.outdoorHardscapeIoU} < minHardscapeIoU=${minHardscapeVal}`);
       }
     }
     if (previewSaved) console.log(`SAVED_SITE_PREVIEW: ${previewSaved}`);
     if (overlaySaved) console.log(`SAVED_SITE_OVERLAY: ${overlaySaved}`);
+    if (overlayLockSaved) console.log(`SAVED_OVERLAY_LOCK: ${overlayLockSaved}`);
     console.log(`SITE_COMPILE_RESULT: ${ok ? 'PASS' : 'FAIL'}`);
   }
 

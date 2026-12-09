@@ -414,6 +414,7 @@ try {
     `--emit-js=${path.relative(REPO_ROOT, t23EmitJs).replace(/\\/g, '/')}`,
     '--min-align=0.85',
     '--cell=0.25',
+    '--no-lock',
     '--format=json',
   ]);
   let t23PassObj = null; try { t23PassObj = JSON.parse(t23Pass.out.trim()); } catch {}
@@ -427,6 +428,7 @@ try {
     '--overlay-bounds=-60,-30,150,137',
     '--min-align=0.85',
     '--cell=0.5',
+    '--no-lock',
     '--format=json',
   ]);
   let t23MisObj = null; try { t23MisObj = JSON.parse(t23Misaligned.out.trim()); } catch {}
@@ -547,6 +549,7 @@ try {
     '--min-align=0.85',
     '--min-hardscape-iou=0.70',
     '--cell=0.5',
+    '--no-lock',
     '--format=json',
   ]);
   let t25PassObj = null; try { t25PassObj = JSON.parse(t25Pass.out.trim()); } catch {}
@@ -568,6 +571,7 @@ try {
     '--min-align=0.70',
     '--min-hardscape-iou=0.70',
     '--cell=0.5',
+    '--no-lock',
     '--format=json',
   ]);
   let t25FailObj = null; try { t25FailObj = JSON.parse(t25Fail.out.trim()); } catch {}
@@ -582,7 +586,85 @@ try {
     `pass=${t25Pass.code}/iou=${t25PassObj?.overlayMetrics?.outdoorHardscapeIoU} fail=${t25Fail.code}/macro=${t25FailObj?.overlayMetrics?.matchRatio}/iou=${t25FailObj?.overlayMetrics?.outdoorHardscapeIoU}`
   );
 
-  console.log(`\nWORKFLOW_V41_SELFTEST_SUMMARY: PASSED=${passed}, FAILED=${failed}`);
+  // T26: v4.2 basemap-lock rejects fake minimap-base & fast-gate blocks unapproved basemap lock
+  const fakeMinimap = path.join(sDir, 'demo-minimap-base.png');
+  fs.copyFileSync(starterBasemap, fakeMinimap);
+  const t26Fake = runCli(['basemap-lock', `--campus=${TMP_ID}`, `--base-map=${path.relative(REPO_ROOT, fakeMinimap).replace(/\\/g, '/')}`, '--approve']);
+  const t26Unapproved = runCli(['basemap-lock', `--campus=${TMP_ID}`, `--base-map=${path.relative(REPO_ROOT, starterBasemap).replace(/\\/g, '/')}`, '--bounds=-105,105,-75,92']);
+  const t26GateBlocked = runCli(['fast-gate', `--campus=${TMP_ID}`, '--skip-cad']);
+  const t26Approved = runCli(['basemap-lock', `--campus=${TMP_ID}`, '--approve']);
+  assertCase(
+    'T26 basemap-lock rejects fake minimap-base & fast-gate blocks unapproved basemap lock',
+    t26Fake.code !== 0 && t26Fake.out.includes('FAKE_BASEMAP_REJECTED')
+      && t26Unapproved.code === 0 && t26GateBlocked.code !== 0 && t26GateBlocked.out.includes('BASEMAP_LOCK_UNAPPROVED')
+      && t26Approved.code === 0,
+    `fake=${t26Fake.code} unapp=${t26Unapproved.code} blk=${t26GateBlocked.code} app=${t26Approved.code}`
+  );
+
+  // T27: v4.2 site-plan.svg sha256 staleness hard-lock in fast-gate
+  const tmpSvgPath = path.join(sDir, 'site-plan.svg');
+  fs.copyFileSync(starterSvg, tmpSvgPath);
+  const t27MissingOv = runCli(['fast-gate', `--campus=${TMP_ID}`, '--skip-cad']);
+  const t27CompileOk = runCli([
+    'compile-site',
+    `--svg=${path.relative(REPO_ROOT, tmpSvgPath).replace(/\\/g, '/')}`,
+    `--overlay=${path.relative(REPO_ROOT, starterBasemap).replace(/\\/g, '/')}`,
+    `--out-overlay=${path.relative(REPO_ROOT, path.join(sDir, 'tmp_ov.png')).replace(/\\/g, '/')}`,
+    '--cell=0.5',
+  ]);
+  const t27GatePass = runCli(['fast-gate', `--campus=${TMP_ID}`, '--skip-cad']);
+  // Mutate site-plan.svg without re-running compile-site -> fast-gate MUST hard-fail with SITE_SVG_HASH_STALE!
+  fs.appendFileSync(tmpSvgPath, '\n<!-- mutated without overlay check -->\n', 'utf8');
+  const t27Stale = runCli(['fast-gate', `--campus=${TMP_ID}`, '--skip-cad']);
+  assertCase(
+    'T27 fast-gate blocks SITE_OVERLAY_LOCK_MISSING, passes after compile-site --overlay, & blocks SITE_SVG_HASH_STALE after edit',
+    t27MissingOv.code !== 0 && t27MissingOv.out.includes('SITE_OVERLAY_LOCK_MISSING')
+      && t27CompileOk.code === 0 && t27GatePass.code === 0
+      && t27Stale.code !== 0 && t27Stale.out.includes('SITE_SVG_HASH_STALE'),
+    `miss=${t27MissingOv.code} comp=${t27CompileOk.code} pass=${t27GatePass.code} stale=${t27Stale.code}`
+  );
+
+  // T28: v4.2 verify_demo3d static bloodline locks (TEMPLATE_CUSTOM_LAWN_MAT + FLICKER_ERR_FOLIAGE_RECV_SHADOW + TEMPLATE_PERIMETER_MOUNTAIN)
+  const badMapFile = path.join(TMP_MAP_DIR, 'bad-template-test.js');
+  fs.writeFileSync(badMapFile, [
+    'imp' + 'ort * as THREE from "../../../../vendor/three/build/three.module.js";',
+    'const customLawnMat = new THREE.MeshStandardMaterial({ color: 0x448833 });',
+    'const hedgeMesh = new THREE.Mesh(); hedgeMesh.receiveShadow = true;',
+    'function buildPerimeterMountains() { return hedgeMesh; }',
+    'export { customLawnMat, buildPerimeterMountains };',
+  ].join('\n'), 'utf8');
+  const t28 = runScript(path.join(TOOLS_DIR, 'verify_demo3d.mjs'), [`--file=${path.relative(REPO_ROOT, badMapFile).replace(/\\/g, '/')}`]);
+  fs.rmSync(badMapFile, { force: true });
+  assertCase(
+    'T28 verify_demo3d hard-blocks TEMPLATE_CUSTOM_LAWN_MAT + FLICKER_ERR_FOLIAGE_RECV_SHADOW + TEMPLATE_PERIMETER_MOUNTAIN',
+    t28.code !== 0
+      && t28.out.includes('TEMPLATE_CUSTOM_LAWN_MAT')
+      && t28.out.includes('FLICKER_ERR_FOLIAGE_RECV_SHADOW')
+      && t28.out.includes('TEMPLATE_PERIMETER_MOUNTAIN'),
+    `code=${t28.code}`
+  );
+
+  // T29: v4.2 Site Compiler v2 vector-polygon + shared-material compilation + >=22mm elevation ladder + auto seam hotspots
+  const { compileSitePlanToThree: compileSiteV2 } = await import(pathToFileURL(path.join(REPO_ROOT, 'packages', 'world-kits', 'src', 'campus-site-compiler.js')).href);
+  const { STARTER_SITE_PLAN } = await import(pathToFileURL(path.join(MAPS_DIR, 'starter-template', 'starter-site-plan.js')).href);
+  const compV2 = compileSiteV2(null, STARTER_SITE_PLAN, { baseY: 0.04, cutoutWater: true });
+  const namesV2 = compV2.group.children.map((c) => c.name);
+  const el = compV2.elevations;
+  const minStep = Math.min(el.asphalt - el.lawn, el.walk - el.asphalt, el.brick - el.walk, el.curbTop - el.brick);
+  assertCase(
+    'T29 Site Compiler v2 outputs 6-layer shared-material vector meshes, >=22mm elevation gaps, and >=5 seam hotspots',
+    namesV2.some((n) => n.endsWith('_UnifiedLawnBase'))
+      && namesV2.some((n) => n.endsWith('_UnifiedAsphalt'))
+      && namesV2.some((n) => n.endsWith('_UnifiedWalkAndPlaza'))
+      && namesV2.some((n) => n.endsWith('_UnifiedRedBrickTrim'))
+      && namesV2.some((n) => n.endsWith('_AutoHedges'))
+      && namesV2.some((n) => n.includes('_AutoCurb_'))
+      && minStep >= 0.022
+      && compV2.seamHotspots.length >= 5,
+    `minStep=${minStep.toFixed(4)} hotspots=${compV2.seamHotspots.length}`
+  );
+
+  console.log(`\nWORKFLOW_V42_SELFTEST_SUMMARY: PASSED=${passed}, FAILED=${failed}`);
   process.exitCode = failed === 0 ? 0 : 1;
 } finally {
   try { fs.rmSync(TMP_MAP_DIR, { recursive: true, force: true }); } catch {}

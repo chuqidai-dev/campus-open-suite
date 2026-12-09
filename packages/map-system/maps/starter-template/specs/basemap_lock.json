@@ -1,0 +1,15 @@
+{
+  "schemaVersion": "basemap-lock/v1",
+  "campus": "starter-template",
+  "updatedAt": "2026-12-09T06:25:13.368Z",
+  "basemapFile": "packages/map-system/maps/starter-template/specs/basemap_orthophoto.png",
+  "basemapSha256": "3b264fd5344766ed224ea308c734f2bbb91dea06e6c812632c9e7d82d0faef7d",
+  "source": "Starter Campus Orthophoto Reference",
+  "bounds": {
+    "minX": -105,
+    "maxX": 105,
+    "minZ": -75,
+    "maxZ": 92
+  },
+  "approved": true
+}

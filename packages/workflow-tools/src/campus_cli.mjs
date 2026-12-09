@@ -22,6 +22,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { REPO_ROOT, TOOLS_DIR, MAPS_DIR, IS_MONOREPO, resolveMapFiles, loadZoneContracts } from './_env.mjs';
@@ -80,40 +81,89 @@ function gitOut(args) {
 }
 
 function cmdHelp() {
-  console.log(`Open-Source 3D Campus Workflow CLI (campus_cli.mjs · v3.4 Model-Agnostic & Controllable)
+  console.log(`Open-Source 3D Campus Workflow CLI (campus_cli.mjs · v4.2 Hard-Locked Planar-Partition Toolchain)
 Usage: node ${path.relative(REPO_ROOT, path.join(TOOLS_DIR, 'campus_cli.mjs')).replace(/\\/g, '/')} <command> [options]
 
 Commands:
   route              --task=tweak|zone|expand|parallel|new
   init-map           --id=<id> --name="<name>" [--dry-run] [--force]
+  basemap-lock       --campus=<id> --base-map=<imgPath> [--bounds=minX,maxX,minZ,maxZ] [--source="..."] [--approve]
   import-osm         --file=<campus.geojson> --map=<id> [--name="<name>"] [--grid=50] [--apply] [--format=json]
   scan-grid          --map=<id> [--grid=50] [--width=300 --depth=300] [--apply] [--format=json]
   status             --map=<id> [--format=table|json] [--no-write]
   shard-zones        --map=<id> --zones="zoneA:L1,zoneB:L1,env:ENV" [--mode=full|incremental] [--per-zone] [--dry-run|--apply]
-  compile-site       --svg=<site.svg> | --plan=<site.json> [--overlay=<basemap.png|jpg>] [--out-overlay=<out.png>] [--min-align=0.75] [--emit-js=<out.js>] [--preview=<out.png>] [--format=text|json]
+  compile-site       --svg=<site.svg> | --plan=<site.json> [--overlay=<basemap.png|jpg>] [--out-overlay=<out.png>] [--min-align=0.70] [--min-hardscape-iou=0.65] [--emit-js=<out.js>] [--preview=<out.png>] [--format=text|json]
   validate-blueprint --file=<path> [--format=text|json]
   fast-gate          --campus=<id> [--stage=2|3a|3bc|review] [--files=...] [--skip-cad] [--format=text|json]
+  road-xray          --campus=<id> [--zone-box=x0,z0,x1,z1] [--out=<dir>]
   iterate            --campus=<id> --round=<1|2|3> [--contact-sheet] [--out=<dir>]
-  check              --campus=<id> [--all-gates] [--with-logic] [--with-flicker] [--with-review]
+  check              --campus=<id> [--all-gates] [--with-logic] [--with-xray] [--with-flicker] [--with-review]
   hygiene            Open-source secret / privacy / hardcoded-path scanner
   devlog             Append verified entry to docs/DEVLOG.md
   publish-git        Pre-commit & pre-push safety guard (default dry-run)`);
+}
+
+function sha256File(fp) {
+  return crypto.createHash('sha256').update(fs.readFileSync(fp)).digest('hex');
+}
+
+function cmdBasemapLock(opts) {
+  const campus = String(opts.campus || opts.map || '').trim().toLowerCase();
+  if (!campus) { console.error('MISSING --campus=<id>'); process.exit(1); }
+  const mf = resolveMapFiles(campus);
+  if (!fs.existsSync(mf.dir)) { console.error(`MAP_NOT_FOUND: ${mf.dir}`); process.exit(1); }
+  const lockPath = path.join(mf.specsDir, 'basemap_lock.json');
+  const existing = fs.existsSync(lockPath) ? JSON.parse(fs.readFileSync(lockPath, 'utf8')) : {};
+  const rawBase = opts['base-map'] ? path.resolve(String(opts['base-map'])) : (existing.basemapFile ? path.resolve(REPO_ROOT, existing.basemapFile) : '');
+  if (!rawBase || !fs.existsSync(rawBase)) {
+    console.error(`BASEMAP_FILE_NOT_FOUND: pass --base-map=<path-to-satellite-or-cad.png|jpg>`);
+    process.exit(1);
+  }
+  if (/minimap-base\.(jpg|jpeg|png)$/i.test(path.basename(rawBase))) {
+    console.error(`FAKE_BASEMAP_REJECTED: "${path.basename(rawBase)}" is a self-generated minimap, NOT an external ground-truth basemap!`);
+    process.exit(1);
+  }
+  let bounds = existing.bounds || null;
+  if (opts.bounds) {
+    const nums = String(opts.bounds).split(',').map((s) => Number(s.trim()));
+    if (nums.length !== 4 || nums.some((n) => !Number.isFinite(n))) {
+      console.error('INVALID --bounds (expected minX,maxX,minZ,maxZ)');
+      process.exit(1);
+    }
+    bounds = { minX: Math.min(nums[0], nums[1]), maxX: Math.max(nums[0], nums[1]), minZ: Math.min(nums[2], nums[3]), maxZ: Math.max(nums[2], nums[3]) };
+  }
+  const approved = opts.approve !== undefined ? true : !!existing.approved;
+  const lockObj = {
+    schemaVersion: 'basemap-lock/v1',
+    campus,
+    updatedAt: new Date().toISOString(),
+    basemapFile: path.relative(REPO_ROOT, rawBase).replace(/\\/g, '/'),
+    basemapSha256: sha256File(rawBase),
+    source: String(opts.source || existing.source || 'External orthophoto / CAD master plan'),
+    bounds,
+    approved,
+  };
+  fs.mkdirSync(mf.specsDir, { recursive: true });
+  fs.writeFileSync(lockPath, JSON.stringify(lockObj, null, 2) + '\n', 'utf8');
+  console.log(`BASEMAP_LOCK | campus=${campus} file=${lockObj.basemapFile} sha256=${lockObj.basemapSha256.slice(0, 12)} approved=${approved}`);
+  console.log(`SAVED_BASEMAP_LOCK: ${lockPath}`);
+  process.exit(0);
 }
 
 function cmdRoute(opts) {
   const task = String(opts.task || 'parallel').trim().toLowerCase();
   const routes = {
     tweak: 'L0 Fast Tweak (<=1m): edit file -> fast-gate --files=<file> --skip-cad -> F5 inspect',
-    zone: 'L1 Single-Zone Refinement: status -> shard-zones --mode=incremental -> blueprint or 6-facade card -> fast-gate --stage=3bc [--format=json] -> verify_shot --zone=<id> --compare-ref -> fast-gate --stage=review -> flicker_gate -> status',
-    expand: 'L2 District Expansion: scan-grid --apply -> status -> audit(CP1) -> plan+shard-zones(--mode=incremental) -> fast-gate --stage=2 -> 3A skeleton(CP2) -> parallel blueprint/6-facade -> review(CP3) -> check --all-gates -> status',
-    parallel: 'L2 Large-Area Parallel High-Precision (v3.4 Recommended): scan-grid --apply -> status -> audit(CP1) -> shard-zones --mode=full(~1 shard/35,000m^2) -> 3A freeze(CP2) -> N parallel blueprint/6-facade Workers -> independent Reviewer verify_shot --zone/--compare-ref + fast-gate --stage=review(CP3) -> check --all-gates -> status',
-    new: 'L2 Brand-New Map: init-map -> scan-grid --apply -> status -> audit(CP1) -> shard-zones --mode=full -> 3A freeze(CP2) -> parallel blueprint/6-facade -> review(CP3) -> check --all-gates -> status -> devlog',
+    zone: 'L1 Single-Zone Refinement: status -> basemap-lock -> blueprint or 6-facade card -> fast-gate --stage=3bc -> road-xray + flicker_gate -> verify_shot --audit-seams --compare-ref -> status',
+    expand: 'L2 District Expansion: basemap-lock --approve -> compile-site --overlay -> scan-grid --apply -> status -> fast-gate -> road-xray + flicker_gate -> verify_shot --audit-seams -> check --all-gates',
+    parallel: 'L2 Large-Area Parallel High-Precision (v4.2 Hard-Locked): basemap-lock --approve -> compile-site --overlay (2D IoU>=0.70) -> scan-grid --apply -> shard-zones -> parallel blueprint/6-facade Workers -> fast-gate + road-xray + flicker_gate -> verify_shot --audit-seams --compare-ref -> check --all-gates',
+    new: 'L2 Brand-New Map (v4.2): init-map -> basemap-lock --approve -> compile-site --overlay -> scan-grid --apply -> blueprint buildings -> check --all-gates -> verify_shot --audit-seams -> status -> devlog',
   };
   if (!routes[task]) {
     console.error('INVALID_TASK: tweak | zone | expand | parallel | new');
     process.exit(1);
   }
-  console.log(`\n================ v3.4 任务路由 (${task}) ================`);
+  console.log(`\n================ v4.2 Hard-Locked 任务路由 (${task}) ================`);
   console.log(`  ${routes[task]}`);
   console.log('=========================================================\n');
 }
@@ -143,6 +193,8 @@ function cmdInitMap(opts) {
     ['manifest.json', 'manifest.json'],
     ['starter-config.js', `${rawId}-config.js`],
     ['starter-plan.js', `${rawId}-plan.js`],
+    ['starter-site-plan.js', `${rawId}-site-plan.js`],
+    ['starter-blueprints.js', `${rawId}-blueprints.js`],
     ['starter-buildings.js', `${rawId}-buildings.js`],
     ['starter-surroundings.js', `${rawId}-surroundings.js`],
     ['starter-world.js', `${rawId}-world.js`],
@@ -158,6 +210,8 @@ function cmdInitMap(opts) {
       .replace(/STARTER/g, upper)
       .replace(/starter-config\.js/g, `${rawId}-config.js`)
       .replace(/starter-plan\.js/g, `${rawId}-plan.js`)
+      .replace(/starter-site-plan\.js/g, `${rawId}-site-plan.js`)
+      .replace(/starter-blueprints\.js/g, `${rawId}-blueprints.js`)
       .replace(/starter-buildings\.js/g, `${rawId}-buildings.js`)
       .replace(/starter-surroundings\.js/g, `${rawId}-surroundings.js`)
       .replace(/starter-world\.js/g, `${rawId}-world.js`);
@@ -502,6 +556,56 @@ function cmdFastGate(opts) {
       }
     }
 
+    // Hard State-Machine Basemap & 2D Overlay Lock Verification (v4.2 Anti-Hallucination Gate)
+    if (!opts['skip-basemap-lock'] && fs.existsSync(mf.specsDir)) {
+      const svgPath = path.join(mf.specsDir, 'site-plan.svg');
+      const baseLockPath = path.join(mf.specsDir, 'basemap_lock.json');
+      const ovLockPath = path.join(mf.specsDir, 'site_overlay_lock.json');
+      const hasSiteSvg = fs.existsSync(svgPath);
+      const hasBaseLock = fs.existsSync(baseLockPath);
+      if (hasSiteSvg || hasBaseLock || opts['require-basemap-lock']) {
+        let baseLock = null;
+        if (!hasBaseLock) {
+          addTicket('BASEMAP_LOCK_MISSING', `maps/${campus}/specs/basemap_lock.json`, 'basemap-lock', 'Missing approved basemap_lock.json before 3D build.', `Run: campus_cli.mjs basemap-lock --campus=${campus} --base-map=<basemap.png> --approve`);
+        } else {
+          try { baseLock = JSON.parse(fs.readFileSync(baseLockPath, 'utf8')); }
+          catch (err) { addTicket('BASEMAP_LOCK_INVALID', `maps/${campus}/specs/basemap_lock.json`, 'basemap-lock', String(err), 'Re-run basemap-lock.'); }
+          if (baseLock) {
+            if (!baseLock.approved) {
+              addTicket('BASEMAP_LOCK_UNAPPROVED', `maps/${campus}/specs/basemap_lock.json`, 'approved', 'Basemap lock is not approved yet.', `Inspect 1:1 basemap alignment and run: campus_cli.mjs basemap-lock --campus=${campus} --approve`);
+            }
+            const bmAbs = baseLock.basemapFile ? path.resolve(REPO_ROOT, baseLock.basemapFile) : '';
+            if (!bmAbs || !fs.existsSync(bmAbs)) {
+              addTicket('BASEMAP_FILE_MISSING', baseLock.basemapFile || 'basemap', 'basemapFile', 'Locked basemap image file no longer exists.', 'Restore basemap image or re-run basemap-lock.');
+            } else if (baseLock.basemapSha256 && sha256File(bmAbs) !== baseLock.basemapSha256) {
+              addTicket('BASEMAP_HASH_STALE', baseLock.basemapFile, 'basemapSha256', 'Basemap image changed after lock was signed.', `Re-verify alignment and re-run basemap-lock --campus=${campus} --approve`);
+            }
+          }
+        }
+        if (hasSiteSvg) {
+          if (!fs.existsSync(ovLockPath)) {
+            addTicket('SITE_OVERLAY_LOCK_MISSING', `maps/${campus}/specs/site_overlay_lock.json`, 'compile-site', 'site-plan.svg has never passed 2D --overlay alignment against the locked basemap.', `Run: campus_cli.mjs compile-site --svg=${path.relative(REPO_ROOT, svgPath).replace(/\\/g, '/')} --overlay=<basemap> --min-align=0.70 --min-hardscape-iou=0.65`);
+          } else {
+            let ovLock = null;
+            try { ovLock = JSON.parse(fs.readFileSync(ovLockPath, 'utf8')); }
+            catch (err) { addTicket('SITE_OVERLAY_LOCK_INVALID', `maps/${campus}/specs/site_overlay_lock.json`, 'compile-site', String(err), 'Re-run compile-site --overlay.'); }
+            if (ovLock) {
+              if (!ovLock.pass) {
+                addTicket('SITE_OVERLAY_LOCK_FAILED', `maps/${campus}/specs/site_overlay_lock.json`, 'pass', `2D overlay alignment failed (match=${ovLock.matchRatio}, outdoorHardscapeIoU=${ovLock.outdoorHardscapeIoU}).`, 'Fix site-plan.svg to match the locked basemap and re-run compile-site --overlay.');
+              }
+              const liveSvgHash = sha256File(svgPath);
+              if (ovLock.sourceSha256 !== liveSvgHash) {
+                addTicket('SITE_SVG_HASH_STALE', `maps/${campus}/specs/site-plan.svg`, 'sourceSha256', 'site-plan.svg was edited without re-running compile-site --overlay!', `Re-run compile-site --svg=${path.relative(REPO_ROOT, svgPath).replace(/\\/g, '/')} --overlay=${baseLock?.basemapFile || '<basemap>'} --emit-js=...`);
+              }
+              if (baseLock?.basemapSha256 && ovLock.basemapSha256 && ovLock.basemapSha256 !== baseLock.basemapSha256) {
+                addTicket('SITE_BASEMAP_HASH_MISMATCH', `maps/${campus}/specs/site_overlay_lock.json`, 'basemapSha256', 'site_overlay_lock.json was checked against a different basemap than basemap_lock.json!', 'Re-run compile-site --overlay using the locked basemap.');
+              }
+            }
+          }
+        }
+      }
+    }
+
     // Persist machine-readable gate status for `campus_cli status`
     if (fs.existsSync(mf.dir)) {
       fs.mkdirSync(mf.specsDir, { recursive: true });
@@ -553,8 +657,13 @@ function cmdCheck(opts) {
   let logicPass = true;
   let flickerPass = false;
   if (runNodeScript(path.join(TOOLS_DIR, 'verify_demo3d.mjs'), []).status !== 0) { fail++; logicPass = false; }
+  // Run basemap + overlay lock check inside fast-gate (--skip-cad because logic_gate runs right below)
+  if (cmdFastGate({ campus, 'skip-cad': true }) !== 0) { fail++; logicPass = false; }
   const lgArgs = [`--campus=${campus}`, ...((all || opts['with-logic']) ? [] : ['--static-only'])];
   if (runNodeScript(path.join(TOOLS_DIR, 'logic_gate.mjs'), lgArgs).status !== 0) { fail++; logicPass = false; }
+  if ((all || opts['with-xray']) && fs.existsSync(path.join(TOOLS_DIR, 'road_xray_gate.mjs'))) {
+    if (runNodeScript(path.join(TOOLS_DIR, 'road_xray_gate.mjs'), [`--campus=${campus}`]).status !== 0) fail++;
+  }
   if (all || opts['with-flicker']) {
     if (runNodeScript(path.join(TOOLS_DIR, 'flicker_gate.mjs'), [`--campus=${campus}`]).status !== 0) fail++;
     else flickerPass = true;
@@ -617,6 +726,7 @@ const { cmd, opts, passthrough } = parseArgs(process.argv.slice(2));
 if (cmd === 'help' || opts.help) cmdHelp();
 else if (cmd === 'route') cmdRoute(opts);
 else if (cmd === 'init-map') cmdInitMap(opts);
+else if (cmd === 'basemap-lock') cmdBasemapLock(opts);
 else if (cmd === 'import-osm') await cmdImportOsm(opts);
 else if (cmd === 'scan-grid') await cmdScanGrid(opts);
 else if (cmd === 'status') await cmdStatus(opts);
@@ -624,6 +734,7 @@ else if (cmd === 'shard-zones') cmdShardZones(opts);
 else if (cmd === 'compile-site') process.exit(runNodeScript(path.join(TOOLS_DIR, 'site_compiler_cli.mjs'), passthrough).status);
 else if (cmd === 'validate-blueprint') await cmdValidateBlueprint(opts);
 else if (cmd === 'fast-gate') process.exit(cmdFastGate(opts));
+else if (cmd === 'road-xray') process.exit(runNodeScript(path.join(TOOLS_DIR, 'road_xray_gate.mjs'), passthrough).status);
 else if (cmd === 'iterate') cmdIterate(opts);
 else if (cmd === 'check') cmdCheck(opts);
 else if (cmd === 'hygiene') process.exit(runNodeScript(path.join(TOOLS_DIR, 'hygiene_scan.mjs'), []).status);

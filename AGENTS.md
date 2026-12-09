@@ -1,13 +1,21 @@
-# AGENTS.md — Open-Source 3D Campus / Virtual Map Toolkit AI Rules Template (v3.4 Model-Agnostic & Controllable)
+# AGENTS.md — Open-Source 3D Campus / Virtual Map Toolkit AI Rules Template (v4.2 Hard-Locked Planar-Partition & Micro-XRay)
 
-> Copy this file to your workspace root as `AGENTS.md` when using ANY AI coding agent (**DeepSeek / Qwen / GPT / Claude / Gemini / Cursor / Cline / Windsurf**) to build your own 3D campus or virtual map. All commands are cross-platform and use relative paths.
+> Copy this file to your workspace root as `AGENTS.md` (and load `skills/campus-builder/SKILL.md`) when using ANY AI coding agent (**Claude / Gemini / Codex / GPT / DeepSeek / Qwen / Cursor / Cline / Windsurf**). All commands are cross-platform and use relative paths.
 >
 > **Single-Source Reference Docs (inside this repo)**:
-> - Full v3.4 Model-Agnostic & Controllable Modeling Methodology & 6 Stage Playcards: `WORKFLOW.md`
-> - Atomic Model-Agnostic Step Prompts (≤1,500 tokens/step for DeepSeek/Cursor/Claude/Gemini): `docs/prompts/README.md`
-> - Declarative Building Blueprint Recipes (`campus-blueprint/v1`): `packages/world-kits/blueprints/README.md`
-> - Full-Stack Art Style Guide (3D Scene / Buildings / Water / `#768` Physical Glass + 3-Time-of-Day Rule / 128×128 Pixel Avatars & Clothing): `docs/ART_STYLE_GUIDE.md`
+> - Executable 5-Step Agent Skill (★ Start Here): `skills/campus-builder/SKILL.md`
+> - Full Modeling Methodology & Playcards: `WORKFLOW.md`
+> - Atomic Model-Agnostic Step Prompts (≤1,500 tokens/step): `docs/prompts/README.md`
+> - Declarative Building Blueprint Recipes (`campus-blueprint/v2`): `packages/world-kits/blueprints/README.md`
+> - Full-Stack Art Style Guide (3D Scene / Buildings / Water / `#768` Physical Glass / 128×128 Pixel Avatars): `docs/ART_STYLE_GUIDE.md`
 > - Monorepo Architecture: `docs/ARCHITECTURE.md`
+
+## 0. v4.2 Five Mechanical Hard Locks (Anti-Hallucination & Zero-Whack-a-Mole)
+1. **Basemap & 2D Overlay `sha256` State-Machine Lock**: Every map with `specs/site-plan.svg` MUST have an approved external `specs/basemap_lock.json` (`campus_cli basemap-lock --approve`; self-generated `*-minimap-base.*` rejected!) AND a fresh `specs/site_overlay_lock.json` (`compile-site --overlay=<basemap> --min-align=0.70 --min-hardscape-iou=0.65`). Editing `site-plan.svg` without re-running `compile-site --overlay` triggers `SITE_SVG_HASH_STALE` (`exit 1`) inside `fast-gate`.
+2. **Site Compiler v2 (Vector Polygons + Shared Singletons — NO Hand-Stacked Ground)**: Author all roads, sidewalks, plazas, brick inlays, water cutouts, and hedges in `specs/site-plan.svg` and compile via `compileSitePlanToThree()`. It generates 6 strictly separated elevation layers (`>=22mm` clear) bound directly to `CAMPUS_LAWN_MAT` (0.30m pixel dots + flowers), `CAMPUS_ASPHALT_MAT`, world-meter granite & running-bond red brick pavers, `0.36m` `CAMPUS_CURB_GRAY_MAT` auto-curbs, and `receiveShadow=false` `CAMPUS_HEDGE_MAT`.
+3. **Template Bloodline & Compact Diorama Static Lock (`verify_demo3d.mjs`)**: Hard-blocks (`exit 1`) custom lawn materials (`TEMPLATE_CUSTOM_LAWN_MAT`), foliage self-shadows (`FLICKER_ERR_FOLIAGE_RECV_SHADOW`), specular clearcoat glass (`FLICKER_ERR_SPECULAR_GLASS`), and perimeter mountain rings (`TEMPLATE_PERIMETER_MOUNTAIN`).
+4. **0.125m Sub-Meter Micro-XRay + Full Anti-Flicker (`road-xray` + `flicker_gate`)**: Scans live 3D geometry for `3D_CURB_HORN_IN_ASPHALT`, `3D_CURB_BREAK_OR_STEP_GAP` (including trapped grass slivers between asphalt and sidewalk), `3D_PAVING_PROTRUDES_PAST_CURB`, `coplanarH=0`, `coplanarV=0`, `reflGlass=0`, and `CONSOLE_ERRORS=0`.
+5. **Automatic 12m Seam Close-Up Inspection (`verify_shot --audit-seams`)**: Auto-extracts top 6 highest-risk curb corners, plaza joints, brick seams, and water edges and shoots 12m close-up contact sheets so close-up seam defects never hide behind 50m overviews.
 
 ## 1. Core vs Custom Boundary (Strict Separation)
 - **Core Toolkit (`core/<topic>` branch)**: `demo3d/main.js`, `demo3d/pixel-*.js`, `demo3d/character.js`, `demo3d/zones/campus-(arch|garden|water|sports|prefab)-kit.js`, `demo3d/zones/campus-material-presets.js`, `tools/*.mjs`. Keep 100% map-agnostic.

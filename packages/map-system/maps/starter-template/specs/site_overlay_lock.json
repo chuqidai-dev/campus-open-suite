@@ -1,0 +1,66 @@
+{
+  "schemaVersion": "site-overlay-lock/v1",
+  "updatedAt": "2026-12-09T06:29:30.848Z",
+  "id": "site-plan",
+  "sourceFile": "packages/map-system/maps/starter-template/specs/site-plan.svg",
+  "sourceSha256": "91d922925b89e272a22d44003f8d54b748b0371fdc2fc85caff6186efcee3331",
+  "basemapFile": "packages/map-system/maps/starter-template/specs/basemap_orthophoto.png",
+  "basemapSha256": "3b264fd5344766ed224ea308c734f2bbb91dea06e6c812632c9e7d82d0faef7d",
+  "bounds": {
+    "minX": -105,
+    "maxX": 105,
+    "minZ": -75,
+    "maxZ": 92
+  },
+  "matchRatio": 0.9962,
+  "outdoorHardscapeIoU": 0.9766,
+  "minAlign": 0.8,
+  "minHardscapeIoU": 0.7,
+  "autoCurbLoops": 3,
+  "propViolations": 0,
+  "seamHotspots": [
+    {
+      "x": 62.2,
+      "z": 50.1,
+      "score": 163.93226906672865,
+      "kind": "curb_corner",
+      "label": "CurbCorner"
+    },
+    {
+      "x": 52.6,
+      "z": 19.6,
+      "score": 160,
+      "kind": "walk_plaza_joint",
+      "label": "WalkPlazaJoint"
+    },
+    {
+      "x": -18.4,
+      "z": 2.6,
+      "score": 138,
+      "kind": "brick_seam",
+      "label": "BrickPlazaSeam"
+    },
+    {
+      "x": -21.4,
+      "z": 19.6,
+      "score": 135,
+      "kind": "water_plaza_edge",
+      "label": "WaterPlazaEdge"
+    },
+    {
+      "x": -25.4,
+      "z": -38.4,
+      "score": 110,
+      "kind": "plaza_lawn_edge",
+      "label": "PlazaLawnEdge"
+    },
+    {
+      "x": -19.4,
+      "z": 51.6,
+      "score": 160,
+      "kind": "walk_plaza_joint",
+      "label": "WalkPlazaJoint"
+    }
+  ],
+  "pass": true
+}

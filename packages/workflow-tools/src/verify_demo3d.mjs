@@ -82,11 +82,33 @@ for (const fp of targets) {
     }
   }
 
-  // 3) Static anti-flicker guard on 3D map/kit/scene files
+  // 3) Static anti-flicker & shared-template bloodline guards on 3D map/kit/scene files
   if (/maps\/|world-kits\/|art-engine\//.test(rel) && !/workflow-tools/.test(rel)) {
     if (/new\s+THREE\.MeshPhysicalMaterial\s*\([^)]*clearcoat\s*:/i.test(stripped)) {
       flickerErr++;
       issues.push(`FLICKER_ERR_SPECULAR_GLASS [${rel}]: Avoid mirror-like clearcoat MeshPhysicalMaterial; use #768 physical glass matte standard material`);
+    }
+    // 3B) Template Bloodline Lock: maps MUST reuse shared CAMPUS_LAWN_MAT (pixel dots + flowers) instead of fabricating custom lawn materials
+    if (/\/maps\/|maps\//.test(rel) && !/campus-materials\.js$|campus-sat-ground\.js$/i.test(rel)) {
+      const customLawnRe = /(?:const|let|var|\b)\s*([A-Za-z0-9_]*(?:lawn|grass|meadow|turf)[A-Za-z0-9_]*)\s*(?:=|:)\s*(?:new\s+THREE\.Mesh(?:Standard|Lambert|Basic)Material|makeDisposableMat|createWatercolorPixelMaterial)\s*\(/gi;
+      let lm;
+      while ((lm = customLawnRe.exec(stripped)) !== null) {
+        const sym = lm[1] || '';
+        if (/stripe|pitch|field|soccer|sport|court|water|bed/i.test(sym)) continue;
+        flickerErr++;
+        issues.push(`TEMPLATE_CUSTOM_LAWN_MAT [${rel}]: Custom lawn material "${sym}" is forbidden; reuse shared CAMPUS_LAWN_MAT (or compileSitePlanToThree) so pixel-dot + flower grass stays unified!`);
+      }
+      // 3C) Static foliage self-shadow flicker guard
+      const hedgeRecvRe = /(?:hedge|shrub|bush|canopy|foliage)[A-Za-z0-9_]*\.receiveShadow\s*=\s*true\b/gi;
+      if (hedgeRecvRe.test(stripped)) {
+        flickerErr++;
+        issues.push(`FLICKER_ERR_FOLIAGE_RECV_SHADOW [${rel}]: Foliage/hedge meshes must set receiveShadow = false to prevent self-shadow shimmer!`);
+      }
+      // 3D) Block perimeter mountain rings / fake hill backdrops (compact rectangular diorama standard)
+      if (/(?:buildPerimeterMountains|addMountainRing|farMountainRing|mountainBackdrop)/i.test(stripped)) {
+        flickerErr++;
+        issues.push(`TEMPLATE_PERIMETER_MOUNTAIN [${rel}]: Perimeter mountain rings are forbidden under the compact rectangular diorama standard!`);
+      }
     }
   }
 }

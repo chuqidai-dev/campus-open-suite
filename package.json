@@ -1,8 +1,8 @@
 {
   "name": "campus-open-suite",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
-  "description": "Modular open-source 3D watercolor-pixel campus platform: Art Engine, World Kits, 128x128 Avatar Studio, Map & Activities Systems, Virtual Community & AI Club Architect, Mini-Games, and Workflow v3.3 Quality Toolchain.",
+  "description": "Modular open-source 3D watercolor-pixel campus platform: Art Engine, World Kits (Site Compiler v2), 128x128 Avatar Studio, Map & Activities Systems, Virtual Community & AI Club Architect, Mini-Games, and Workflow v4.2 Hard-Locked Quality Toolchain.",
   "type": "module",
   "license": "SEE LICENSE IN LICENSE",
   "workspaces": [
@@ -25,9 +25,12 @@
     "scan-grid": "node packages/workflow-tools/src/campus_cli.mjs scan-grid",
     "status": "node packages/workflow-tools/src/campus_cli.mjs status --map=starter-template",
     "shard-zones": "node packages/workflow-tools/src/campus_cli.mjs shard-zones",
+    "basemap-lock": "node packages/workflow-tools/src/campus_cli.mjs basemap-lock",
     "compile-site": "node packages/workflow-tools/src/campus_cli.mjs compile-site",
     "validate:blueprint": "node packages/workflow-tools/src/campus_cli.mjs validate-blueprint",
     "fast-gate": "node packages/workflow-tools/src/campus_cli.mjs fast-gate --campus=starter-template",
+    "road-xray": "node packages/workflow-tools/src/campus_cli.mjs road-xray --campus=starter-template",
+    "audit-seams": "node packages/workflow-tools/src/verify_shot.mjs --campus=starter-template --audit-seams --no-hud",
     "check:starter": "node packages/workflow-tools/src/campus_cli.mjs check --campus=starter-template --all-gates"
   },
   "keywords": [

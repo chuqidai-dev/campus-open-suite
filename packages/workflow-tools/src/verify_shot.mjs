@@ -36,7 +36,8 @@ const hideHud = argv.includes('--no-hud');
 const isolated = argv.includes('--isolated');
 const auditTop = argv.includes('--audit-top');
 const audit4d = argv.includes('--audit-4d');
-const makeSheet = argv.includes('--contact-sheet');
+const auditSeams = argv.includes('--audit-seams');
+const makeSheet = argv.includes('--contact-sheet') || auditSeams;
 const zoneArg = getArg('--zone=', '');
 const zoneHeightArg = parseFloat(getArg('--zone-height=', '14')) || 14;
 const compareRefGlobal = getArg('--compare-ref=', '');
@@ -104,7 +105,65 @@ function buildZoneFacadeShots(cid, zid, rawCompareMap = '', estH = 14) {
   ];
 }
 
+async function buildSeamAuditShots(cid) {
+  const mf = resolveMapFiles(cid);
+  const hotspots = [];
+  const ovLockPath = path.join(mf.specsDir, 'site_overlay_lock.json');
+  if (fs.existsSync(ovLockPath)) {
+    try {
+      const ov = JSON.parse(fs.readFileSync(ovLockPath, 'utf8'));
+      if (Array.isArray(ov.seamHotspots)) hotspots.push(...ov.seamHotspots);
+    } catch {}
+  }
+  if (!hotspots.length && fs.existsSync(path.join(mf.specsDir, 'site-plan.svg'))) {
+    try {
+      const { parseSvgToSitePlan, rasterizeSitePlan, extractSiteSeamHotspots } = await import(
+        pathToFileURL(path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '../../world-kits/src/campus-site-compiler.js')).href
+      );
+      const svgText = fs.readFileSync(path.join(mf.specsDir, 'site-plan.svg'), 'utf8');
+      const compiled = rasterizeSitePlan(parseSvgToSitePlan(svgText, { id: cid, cellSize: 0.25 }));
+      hotspots.push(...extractSiteSeamHotspots(compiled, 6));
+    } catch {}
+  }
+  if (!hotspots.length && mf.planPath && fs.existsSync(mf.planPath)) {
+    try {
+      const pm = await import(pathToFileURL(mf.planPath).href);
+      const pl = Object.values(pm).find((v) => v && typeof v === 'object' && (Array.isArray(v.roundedCorners) || Array.isArray(v.roads)));
+      if (pl) {
+        for (const rc of (pl.roundedCorners || []).slice(0, 3)) {
+          hotspots.push({ x: rc.x, z: rc.z, label: `Corner_${rc.id || 'rc'}` });
+        }
+        for (const cw of (pl.crosswalks || []).slice(0, 2)) {
+          hotspots.push({ x: cw.cx, z: cw.cz, label: `Crosswalk_${cw.id || 'cw'}` });
+        }
+        for (const dk of (pl.decks || []).slice(0, 1)) {
+          hotspots.push({ x: dk.cx, z: dk.cz, label: `Deck_${dk.id || 'dk'}` });
+        }
+      }
+    } catch {}
+  }
+  const base = { campus: cid, y: 0.14, yaw: 0, viewMode: 'free', projection: 'persp' };
+  const offsets = [
+    [-7.5, 9.5, 7.5],
+    [7.5, 9.5, 7.5],
+    [-7.0, 9.0, -7.5],
+    [7.0, 9.5, -7.5],
+    [-8.0, 9.0, 6.5],
+    [6.5, 9.5, 8.0],
+  ];
+  return hotspots.slice(0, 6).map((h, i) => ({
+    file: `seam_${String(i + 1).padStart(2, '0')}_${String(h.label || 'hotspot').replace(/[^A-Za-z0-9_-]/g, '')}.png`,
+    dim: `12m·${h.label || 'Seam'}`,
+    time: 'day',
+    st: { ...base, x: +(h.x || 0), z: +(h.z || 0), camOff: offsets[i % offsets.length] },
+  }));
+}
+
 async function buildAutoShots(cid) {
+  if (auditSeams) {
+    const seamShots = await buildSeamAuditShots(cid);
+    if (seamShots.length) return seamShots;
+  }
   const mf = resolveMapFiles(cid);
   let bounds = { minX: -90, maxX: 90, minZ: -90, maxZ: 90 };
   let spawn = { x: 0, z: 74 };
