@@ -2,6 +2,8 @@ import * as THREE from '../../../../vendor/three/build/three.module.js';
 import { createCampusCar } from '../../../world-kits/src/campus-cars.js';
 import { CAMPUS_HEDGE_MAT } from '../../../world-kits/src/campus-materials.js';
 import { applyCampusPixelShading } from '../../../art-engine/src/pixel-shading.js';
+import { createPixelHuman3D, getCampusOutfitById } from '../../../avatar-studio/src/character.js';
+import { DRINK_CATALOG, NORMAL_DRINK_IDS, AIRDROP_DRINK_IDS } from './shooter-config.js';
 
 /**
  * 《航迹协议 · BUAA VALOR》平行世界真 3D 多层场景容器与亚毫秒射线索引（v3 校园实景车掩体 + 方块灌木版）
@@ -60,6 +62,9 @@ export class ShooterWorld {
     this.recons = [];
     this.tripwires = [];
     this.stims = [];
+    this.decoys = [];
+    this.sonarRings = [];
+    this._barrierTeamFilter = null;
 
     this.spikeGroup = null;
     this.spikeCore = null;
@@ -169,7 +174,7 @@ export class ShooterWorld {
       depthWrite: false,
     }));
     this.matBarrierDef = this._track(new THREE.MeshBasicMaterial({
-      color: 0x52d6ff,
+      color: 0xffa642,
       transparent: true,
       opacity: 0.28,
       side: THREE.DoubleSide,
@@ -182,14 +187,38 @@ export class ShooterWorld {
       side: THREE.DoubleSide,
       depthWrite: false,
     }));
-    this.matDrinkGreen = this._track(new THREE.MeshStandardMaterial({ color: 0x45e08e, emissive: 0x165a34, emissiveIntensity: 0.45, roughness: 0.35 }));
-    this.matDrinkGold  = this._track(new THREE.MeshStandardMaterial({ color: 0xf4c44e, emissive: 0x5c420e, emissiveIntensity: 0.42, roughness: 0.35 }));
-    this.matDrinkCyan  = this._track(new THREE.MeshStandardMaterial({ color: 0x4fd2ff, emissive: 0x144c68, emissiveIntensity: 0.45, roughness: 0.35 }));
+    this.drinkMats = {};
+    for (const dk of Object.values(DRINK_CATALOG)) {
+      this.drinkMats[dk.id] = this._track(new THREE.MeshStandardMaterial({
+        color: dk.meshHex,
+        emissive: dk.emissiveHex,
+        emissiveIntensity: dk.tier === 'airdrop' ? 0.62 : 0.44,
+        roughness: 0.32,
+        metalness: dk.tier === 'airdrop' ? 0.24 : 0.08,
+      }));
+    }
+    this.matDrinkGreen = this.drinkMats.trick;
+    this.matDrinkGold  = this.drinkMats.shield_gold;
+    this.matDrinkCyan  = this.drinkMats.speed;
     this.matDrinkCap   = this._track(new THREE.MeshStandardMaterial({ color: 0xeaf4fa, roughness: 0.32, metalness: 0.45 }));
     this.matDrinkRing  = this._track(new THREE.MeshBasicMaterial({
-      color: 0x52f29c,
+      color: 0x42e0a4,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.68,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    }));
+    this.matDrinkRingCool = this._track(new THREE.MeshBasicMaterial({
+      color: 0x9aaec0,
+      transparent: true,
+      opacity: 0.32,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    }));
+    this.matDrinkRingGold = this._track(new THREE.MeshBasicMaterial({
+      color: 0xf6c84c,
+      transparent: true,
+      opacity: 0.84,
       side: THREE.DoubleSide,
       depthWrite: false,
     }));
@@ -1087,11 +1116,11 @@ export class ShooterWorld {
     const g = new THREE.Group();
     g.position.set(vs.x, baseY, vs.z);
 
-    // 地面翡翠绿补给投放圈（位于贩卖机正前方取货区，仅在空投预警或有饮料待拾取时显示）
+    // 地面翡翠绿自助取饮光环（平时常亮提示可刷校园卡取属性饮料，补货冷却时变暗灰）
     const padRing = new THREE.Mesh(this.geoRing, this.matDrinkRing);
     padRing.scale.setScalar(1.32);
     padRing.position.y = 0.03;
-    padRing.visible = false;
+    padRing.visible = true;
     padRing.renderOrder = 3;
     g.add(padRing);
 
@@ -1162,22 +1191,39 @@ export class ShooterWorld {
         bm.mat.opacity = 0.28;
         bm.beam.visible = true;
         if (bm.warnRing) bm.warnRing.visible = true;
-        if (bm.padRing) bm.padRing.visible = true;
+        if (bm.padRing) {
+          bm.padRing.visible = true;
+          bm.padRing.material = this.matDrinkRingGold;
+        }
       } else {
         if (bm.warnRing) bm.warnRing.visible = false;
         if (bm.ttl <= 0) bm.beam.visible = false;
-        if (bm.padRing) bm.padRing.visible = this.getStationDrinkCount(bm.stationId) > 0;
+        if (bm.padRing) {
+          bm.padRing.visible = true;
+          bm.padRing.material = bm.cooling ? this.matDrinkRingCool : this.matDrinkRing;
+        }
       }
     }
   }
 
+  setVendingCooldownVisual(stationId, cooling) {
+    const bm = this._vendingBeams.find((b) => b.stationId === stationId);
+    if (!bm) return;
+    bm.cooling = !!cooling;
+    if (bm.padRing && !bm.warning) {
+      bm.padRing.visible = true;
+      bm.padRing.material = bm.cooling ? this.matDrinkRingCool : this.matDrinkRing;
+    }
+  }
+
   /**
-   * 单台定点空投刷新：仅在随机选中的 1 台宿舍自动贩卖机前刷出/补满 3 瓶功能回血饮料，并点亮翡翠绿冲天光柱
+   * 单台定点金光空投刷新：在随机选中的 1 台宿舍自动贩卖机前刷出 3 瓶发光属性特饮
+   * （中间槽必出金光/彩虹空投限定特饮，两侧槽出随机校园常驻属性饮品）
    */
-  restockVendingStation(stationId) {
+  restockVendingStation(stationId, forcedDrinkIds = null) {
     const idx = this.vendingStations.findIndex((s) => s.id === stationId);
     if (idx < 0) return 0;
-    return this._restockStationByIndex(idx);
+    return this._restockStationByIndex(idx, forcedDrinkIds);
   }
 
   /**
@@ -1191,44 +1237,48 @@ export class ShooterWorld {
     return total;
   }
 
-  _restockStationByIndex(si) {
+  _restockStationByIndex(si, forcedDrinkIds = null) {
     const st = this.vendingStations[si];
     if (!st) return 0;
-    const DRINK_KINDS = [
-      { kind: 'soda',   name: '冰爽元气汽水', heal: 30, shield: 0,  speedSec: 0,   mat: this.matDrinkGreen, hex: 0x45e08e },
-      { kind: 'tea',    name: '航院能量红茶', heal: 30, shield: 10, speedSec: 0,   mat: this.matDrinkGold,  hex: 0xf4c44e },
-      { kind: 'sports', name: '北航运动补给', heal: 30, shield: 0,  speedSec: 3.5, mat: this.matDrinkCyan,  hex: 0x4fd2ff },
-    ];
     let spawnedTotal = 0;
 
-    // 查找该站当前空缺的槽位 (0, 1, 2)
+    // 清理该站遗留的旧空投瓶并重新放满 3 瓶新鲜特饮
     const occupiedSlots = new Set();
     for (const dk of this.drinkPickups) {
       if (dk.stationId === st.id) occupiedSlots.add(dk.slotIdx);
     }
 
-    // 横向垂直于售货机朝向，在机器取货口正前方紧凑一字排开 3 瓶饮料
+    const pickNormal = () => NORMAL_DRINK_IDS[Math.floor(Math.random() * NORMAL_DRINK_IDS.length)];
+    const pickAirdrop = () => AIRDROP_DRINK_IDS[Math.floor(Math.random() * AIRDROP_DRINK_IDS.length)];
+    const slotDrinkIds = Array.isArray(forcedDrinkIds) && forcedDrinkIds.length >= 3
+      ? forcedDrinkIds
+      : [pickNormal(), pickAirdrop(), pickNormal()];
+
     const perpX = -(st.dirZ || 0);
     const perpZ = (st.dirX || 0);
-    const offsets = [-0.62, 0.0, 0.62];
+    const offsets = [-0.66, 0.0, 0.66];
 
     for (let slotIdx = 0; slotIdx < 3; slotIdx++) {
       if (occupiedSlots.has(slotIdx)) continue;
-      const spec = DRINK_KINDS[slotIdx % DRINK_KINDS.length];
-      const dx = st.x + perpX * offsets[slotIdx] + (st.dirX || 0) * (slotIdx === 1 ? 0.35 : 0.05);
-      const dz = st.z + perpZ * offsets[slotIdx] + (st.dirZ || 0) * (slotIdx === 1 ? 0.35 : 0.05);
+      const drinkId = DRINK_CATALOG[slotDrinkIds[slotIdx]] ? slotDrinkIds[slotIdx] : pickNormal();
+      const spec = DRINK_CATALOG[drinkId];
+      const isSpecial = spec.tier === 'airdrop';
+      const dx = st.x + perpX * offsets[slotIdx] + (st.dirX || 0) * (slotIdx === 1 ? 0.36 : 0.06);
+      const dz = st.z + perpZ * offsets[slotIdx] + (st.dirZ || 0) * (slotIdx === 1 ? 0.36 : 0.06);
       const gy = this.getGroundHeight(dx, dz, 0.4);
 
       const grp = new THREE.Group();
-      grp.position.set(dx, gy + 0.34, dz);
+      grp.position.set(dx, gy + 0.36, dz);
 
-      const can = new THREE.Mesh(this.geoCan, spec.mat);
+      const can = new THREE.Mesh(this.geoCan, this.drinkMats[spec.id] || this.matDrinkCyan);
       can.castShadow = true;
+      if (isSpecial) can.scale.set(1.22, 1.24, 1.22);
       const top = new THREE.Mesh(this.geoCanTop, this.matDrinkCap);
-      top.position.y = 0.19;
-      const halo = new THREE.Mesh(this.geoRing, this.matDrinkRing);
-      halo.scale.setScalar(0.38);
-      halo.position.y = -0.26;
+      top.position.y = isSpecial ? 0.23 : 0.19;
+      if (isSpecial) top.scale.setScalar(1.22);
+      const halo = new THREE.Mesh(this.geoRing, isSpecial ? this.matDrinkRingGold : this.matDrinkRing);
+      halo.scale.setScalar(isSpecial ? 0.52 : 0.38);
+      halo.position.y = -0.28;
       grp.add(can, top, halo);
 
       this.root.add(grp);
@@ -1237,10 +1287,10 @@ export class ShooterWorld {
         stationId: st.id,
         stationName: st.name,
         slotIdx,
+        drinkId: spec.id,
+        tier: spec.tier,
         name: spec.name,
-        heal: spec.heal,
-        shield: spec.shield,
-        speedSec: spec.speedSec,
+        shortName: spec.shortName,
         x: dx,
         y: gy,
         z: dz,
@@ -1254,11 +1304,14 @@ export class ShooterWorld {
     if (bm) {
       bm.warning = false;
       if (bm.warnRing) bm.warnRing.visible = false;
-      if (bm.padRing) bm.padRing.visible = true;
-      bm.mat.color.setHex(0x52f29c);
+      if (bm.padRing) {
+        bm.padRing.visible = true;
+        bm.padRing.material = this.matDrinkRingGold;
+      }
+      bm.mat.color.setHex(0xf6c84c);
       bm.ttl = bm.maxTtl;
       bm.beam.visible = true;
-      bm.mat.opacity = 0.32;
+      bm.mat.opacity = 0.34;
     }
     return spawnedTotal;
   }
@@ -1271,7 +1324,7 @@ export class ShooterWorld {
     this.drinkPickups.splice(idx, 1);
     const bm = this._vendingBeams.find((b) => b.stationId === dk.stationId);
     if (bm && bm.padRing && !bm.warning && this.getStationDrinkCount(dk.stationId) <= 0) {
-      bm.padRing.visible = false;
+      bm.padRing.material = bm.cooling ? this.matDrinkRingCool : this.matDrinkRing;
     }
     return dk;
   }
@@ -1311,6 +1364,7 @@ export class ShooterWorld {
     mesh.scale.set(br.w, br.h, br.d);
     mesh.visible = false;
     mesh.renderOrder = 4;
+    mesh.userData.barrierTeam = br.team || 'def';
     this.root.add(mesh);
     this._barrierMeshes.push(mesh);
 
@@ -1322,6 +1376,7 @@ export class ShooterWorld {
       minZ: br.z - br.d * 0.5,
       maxZ: br.z + br.d * 0.5,
       isBarrier: true,
+      team: br.team || 'def',
     });
   }
 
@@ -1352,9 +1407,64 @@ export class ShooterWorld {
     this.spikeRing = ring;
   }
 
-  setBuyBarriersActive(flag) {
+  setBuyBarriersActive(flag, teamFilter = null) {
     this.barriersActive = !!flag;
-    for (const m of this._barrierMeshes) m.visible = this.barriersActive;
+    this._barrierTeamFilter = teamFilter || null;
+    for (const m of this._barrierMeshes) {
+      const ok = !this._barrierTeamFilter || m.userData.barrierTeam === this._barrierTeamFilter;
+      m.visible = this.barriersActive && ok;
+    }
+  }
+
+  /**
+   * 展开地面声呐扩散环（红牛雷达可乐 / 猫猫嗅觉脉冲）
+   */
+  spawnSonarRing(pos, maxR = 46, colorHex = 0xff6e54) {
+    const mat = new THREE.MeshBasicMaterial({
+      color: colorHex,
+      transparent: true,
+      opacity: 0.78,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(this.geoRing, mat);
+    const gy = this.getGroundHeight(pos.x, pos.z, pos.y ?? 0.3) + 0.14;
+    mesh.position.set(pos.x, gy, pos.z);
+    mesh.scale.setScalar(0.8);
+    mesh.renderOrder = 5;
+    this.root.add(mesh);
+    this.sonarRings.push({ mesh, mat, r: 0.8, maxR, speed: maxR / 0.85 });
+  }
+
+  /**
+   * 彩色泡泡绽放环（捕获、解救、护盾弹开时播放）
+   */
+  spawnBubblePopEffect(pos, colorHex = 0x52e5ff) {
+    this.spawnSonarRing(pos, 4.4, colorHex);
+    this.spawnImpact(new THREE.Vector3(pos.x, (pos.y ?? 0.2) + 1.1, pos.z), new THREE.Vector3(0, 1, 0), true, colorHex);
+  }
+
+  /**
+   * 全息奔跑鼠假影诱饵（鼠喝青苹果泡泡汽水时放出，自动直线奔跑遇墙折射骗猫！）
+   */
+  spawnDecoy(pos, yaw, outfitId = 2, ttl = 4.6) {
+    const outfit = getCampusOutfitById(outfitId);
+    const model = createPixelHuman3D(outfit, { ambientNpc: true, isPlayer: false });
+    const grp = new THREE.Group();
+    grp.add(model);
+    const gy = this.getGroundHeight(pos.x, pos.z, pos.y ?? 0.2);
+    grp.position.set(pos.x, gy, pos.z);
+    grp.rotation.y = yaw;
+    this.root.add(grp);
+    this.decoys.push({
+      grp,
+      model,
+      pos: new THREE.Vector3(pos.x, gy, pos.z),
+      yaw,
+      speed: 6.2,
+      ttl,
+      phase: 0,
+    });
   }
 
   setSitesVisible(flag) {
@@ -1473,7 +1583,17 @@ export class ShooterWorld {
       return false;
     };
     if (checkList(this.staticAABBs)) return true;
-    if (this.barriersActive && checkList(this.barrierAABBs)) return true;
+    if (this.barriersActive) {
+      const filt = this._barrierTeamFilter;
+      for (let i = 0; i < this.barrierAABBs.length; i++) {
+        const c = this.barrierAABBs[i];
+        if (filt && c.team !== filt) continue;
+        if (feetY >= c.maxY - 0.38 || headY <= c.minY + 0.14) continue;
+        if (x + radius > c.minX && x - radius < c.maxX && z + radius > c.minZ && z - radius < c.maxZ) {
+          return true;
+        }
+      }
+    }
     // 主世界特殊阻挡仅在一层地面起作用（二层架空台上不受一层栏杆阻挡）
     if (feetY < 1.2 && this.isBlockedFn(x, z, radius, feetY)) return true;
     return false;
@@ -1667,14 +1787,14 @@ export class ShooterWorld {
     this.smokes.push({ x, y: y + radius * 0.45, z, r: radius, ttl: duration, maxTtl: duration, mesh, mat, team });
   }
 
-  spawnSlowZone(x, y, z, radius = 4.2, duration = 7.0, ownerId = '') {
-    const mat = new THREE.MeshBasicMaterial({ color: 0x74e8ff, transparent: true, opacity: 0.36, side: THREE.DoubleSide, depthWrite: false });
+  spawnSlowZone(x, y, z, radius = 4.2, duration = 7.0, ownerId = '', team = 'cat') {
+    const mat = new THREE.MeshBasicMaterial({ color: 0x52e092, transparent: true, opacity: 0.40, side: THREE.DoubleSide, depthWrite: false });
     const mesh = new THREE.Mesh(this.geoRing, mat);
     mesh.position.set(x, y + 0.08, z);
     mesh.scale.setScalar(radius);
     mesh.renderOrder = 3;
     this.root.add(mesh);
-    this.slowZones.push({ x, y, z, r: radius, ttl: duration, maxTtl: duration, mesh, mat, ownerId });
+    this.slowZones.push({ x, y, z, r: radius, ttl: duration, maxTtl: duration, mesh, mat, ownerId, team });
   }
 
   spawnStimZone(x, y, z, radius = 5.0, duration = 10.0, team = 'atk') {
@@ -1737,9 +1857,10 @@ export class ShooterWorld {
     this.tripwires.push({ pos: pos.clone(), r: 2.5, ttl: 45, ownerId, team, mesh, mat, triggered: false });
   }
 
-  isInsideSlowZone(x, z) {
+  isInsideSlowZone(x, z, actorTeam = null) {
     for (let i = 0; i < this.slowZones.length; i++) {
       const s = this.slowZones[i];
+      if (actorTeam && s.team && s.team === actorTeam) continue;
       const dx = x - s.x, dz = z - s.z;
       if (dx * dx + dz * dz <= s.r * s.r) return true;
     }
@@ -1913,6 +2034,44 @@ export class ShooterWorld {
       tw.ttl -= dt;
       if (tw.ttl <= 0 || tw.triggered) { this.root.remove(tw.mesh); tw.mat.dispose(); this.tripwires.splice(i, 1); }
     }
+
+    // 声呐扩散波纹更新
+    for (let i = this.sonarRings.length - 1; i >= 0; i--) {
+      const sr = this.sonarRings[i];
+      sr.r += sr.speed * dt;
+      sr.mesh.scale.setScalar(sr.r);
+      sr.mat.opacity = Math.max(0, 0.78 * (1 - sr.r / sr.maxR));
+      if (sr.r >= sr.maxR) {
+        this.root.remove(sr.mesh);
+        sr.mat.dispose();
+        this.sonarRings.splice(i, 1);
+      }
+    }
+
+    // 青苹果汽水全息奔跑鼠假影更新
+    for (let i = this.decoys.length - 1; i >= 0; i--) {
+      const dc = this.decoys[i];
+      dc.ttl -= dt;
+      dc.phase += dt * 11;
+      const fx = -Math.sin(dc.yaw);
+      const fz = -Math.cos(dc.yaw);
+      const nx = dc.pos.x + fx * dc.speed * dt;
+      const nz = dc.pos.z + fz * dc.speed * dt;
+      if (!this.isPositionBlocked(nx, nz, 0.38, dc.pos.y, false)) {
+        dc.pos.x = nx;
+        dc.pos.z = nz;
+        dc.pos.y = this.getGroundHeight(nx, nz, dc.pos.y + 0.3);
+      } else {
+        dc.yaw += Math.PI * 0.58;
+      }
+      dc.grp.position.set(dc.pos.x, dc.pos.y + Math.abs(Math.sin(dc.phase)) * 0.08, dc.pos.z);
+      dc.grp.rotation.y = dc.yaw;
+      if (dc.ttl <= 0) {
+        this.spawnBubblePopEffect(dc.pos, 0x3ac46e);
+        this.root.remove(dc.grp);
+        this.decoys.splice(i, 1);
+      }
+    }
   }
 
   clearRoundEntities() {
@@ -1938,16 +2097,25 @@ export class ShooterWorld {
     clearPool(this.grenades);
     clearPool(this.recons, ['ring', 'ringMat']);
     clearPool(this.tripwires);
+    clearPool(this.sonarRings);
+    for (const dc of this.decoys) {
+      if (dc.grp) this.root.remove(dc.grp);
+    }
+    this.decoys.length = 0;
     for (const dk of this.drinkPickups) {
       if (dk.mesh) this.root.remove(dk.mesh);
     }
     this.drinkPickups.length = 0;
     for (const bm of this._vendingBeams) {
       bm.warning = false;
+      bm.cooling = false;
       bm.ttl = 0;
       bm.beam.visible = false;
       if (bm.warnRing) bm.warnRing.visible = false;
-      if (bm.padRing) bm.padRing.visible = false;
+      if (bm.padRing) {
+        bm.padRing.visible = true;
+        bm.padRing.material = this.matDrinkRing;
+      }
     }
     this.setSpikeVisual(false, null, 0);
   }

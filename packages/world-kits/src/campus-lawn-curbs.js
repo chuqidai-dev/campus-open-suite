@@ -14,7 +14,7 @@ import {
 } from './campus-materials.js';
 
 /**
- * 开源 3D 校园 · 全校草坪统一连续花岗岩收边（Curb）生成与断口桥接系统 v2
+ * 北航学院路 3D 校园 · 全校草坪统一连续花岗岩收边（Curb）生成与断口桥接系统 v2
  *
  * 思路（精确顶面矢量边界提取 + 4m 空间三角形网格 O(1) 毫米级同高程可见面裁决 + 连续折线倒角合批）：
  * 1. 扫描静态合批前的全校地面及可步行平台层（含新主楼 3.6m 庭院平台），按类别登记真实朝上顶部三角形（草坪 / 铺装 / 沥青 / 现有路缘 / 水体 / 建筑实体）；
@@ -42,6 +42,11 @@ const ALL_PAVING_HEX = new Set([
 
 function inSportsField(x, z) {
   return x > -145.5 && x < 28.5 && z > -78.5 && z < 102.5;
+}
+
+// 绿园内部园路与草地已自带与路面齐平的浅暖石平铺收边，严禁叠加高出地面的 3D 抬高路缘石
+function inGreenGarden(x, z) {
+  return x >= -148.5 && x <= 100.2 && z >= -476.2 && z <= -345.5;
 }
 
 function pointInTri2D(px, pz, ax, az, bx, bz, cx, cz) {
@@ -575,7 +580,7 @@ export function buildUnifiedCampusLawnCurbs(root) {
       const mx = e.ax + (e.bx - e.ax) * tm;
       const mz = e.az + (e.bz - e.az) * tm;
 
-      if (inSportsField(mx, mz)) { flushRun(s); continue; }
+      if (inSportsField(mx, mz) || inGreenGarden(mx, mz)) { flushRun(s); continue; }
       if (isNearWater(mx, mz, e.y, 0.72) || isInsideBuildingAtY(mx, mz, e.y)) { flushRun(s); continue; }
       // 紧容差 0.075m：精准避让既有路缘石实体本身，同时 100% 捕获并桥接哪怕 0.25~0.8m 的转角断口
       if (findExistingCurbNear(mx, mz, e.y, 0.075) !== null) { flushRun(s); continue; }

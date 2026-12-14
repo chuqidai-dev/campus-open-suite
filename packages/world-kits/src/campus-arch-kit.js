@@ -1812,41 +1812,11 @@ export function createArchKitBuilder(parent, {
   }
 
   // ==================================================
-  // 原语 I3：屋顶整洁机电设备核 / 电梯机房 + 百叶遮蔽围屏（拒绝杂乱无序空调块！）
-  //   - 实心主核 + 顶沿暗缝压顶 + 一侧百叶排风遮蔽栅 + 可选对称金属排风帽
+  // 原语 I3（已按「简洁屋顶硬红线」停用为空操作：全站屋顶严禁制作机电设备核/排风帽/百叶围屏）
+  // 保留导出签名以兼容旧调用，实际不向屋顶添加任何设备几何。
   // ==================================================
-  function addRooftopServiceCore({
-    cx, cz,
-    w = 5.4,
-    d = 7.2,
-    y = 9.0,
-    h = 2.2,
-    wallMat = P.stoneLightGray,
-    capMat = P.stoneDarkTrim,
-    louverMat = P.mullionDark,
-    withVents = true,
-  }) {
-    // 实心电梯/空调机房主体（底向下咬入屋面板 0.12m 零缝隙）
-    addBox(cx, y + h * 0.5 - 0.06, cz, w, h + 0.12, d, wallMat, { castShadow: true, receiveShadow: true });
-    // 屋顶檐口收边压顶
-    addBox(cx, y + h + 0.07, cz, w + 0.22, 0.14, d + 0.22, capMat, { castShadow: true, receiveShadow: true });
-    // 东西双侧建筑感百叶散热窗栅（清晰建筑肌理，拒绝纯白空盒子！）
-    const slatN = Math.max(3, Math.round((h - 0.65) / 0.28));
-    for (const sx of [-1, 1]) {
-      addBox(cx + sx * (w * 0.5 + 0.03), y + h * 0.52, cz, 0.06, h * 0.62, d * 0.66, P.coreDark, { castShadow: false, receiveShadow: true });
-      for (let i = 0; i < slatN; i++) {
-        const sy = y + 0.42 + ((h - 0.74) * i) / Math.max(1, slatN - 1);
-        addBox(cx + sx * (w * 0.5 + 0.07), sy, cz, 0.08, 0.07, d * 0.62, louverMat, { castShadow: false, receiveShadow: true });
-      }
-    }
-    // 可选 2 枚低矮规整金属静音排风帽
-    if (withVents) {
-      for (const sz of [-1, 1]) {
-        const vz = cz + sz * Math.min(d * 0.24, 1.8);
-        addCyl(cx, y + h + 0.34, vz, 0.42, 0.40, P.metalSteel, { castShadow: true, receiveShadow: true });
-        addCyl(cx, y + h + 0.58, vz, 0.56, 0.10, capMat, { castShadow: true, receiveShadow: true });
-      }
-    }
+  function addRooftopServiceCore() {
+    // 遵 AGENTS.md / ART_STYLE_GUIDE.md 简洁屋顶红线：屋顶一律不放置机电间、冷机、百叶围屏与排风帽
   }
 
   // ==================================================

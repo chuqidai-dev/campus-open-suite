@@ -313,15 +313,12 @@ function createBuaaPodiumTex() {
   ctx.strokeStyle = '#8b877d';
   ctx.lineWidth = 6;
   ctx.strokeRect(6, 6, 180, 244);
+  // 简约双同心圆环象征徽标
   ctx.strokeStyle = '#3f4752';
   ctx.lineWidth = 5;
   ctx.beginPath(); ctx.arc(96, 102, 42, 0, Math.PI * 2); ctx.stroke();
-  ctx.lineWidth = 2.5;
-  ctx.beginPath(); ctx.arc(96, 102, 31, 0, Math.PI * 2); ctx.stroke();
-  ctx.fillStyle = '#3f4752';
-  ctx.beginPath();
-  ctx.moveTo(96, 76); ctx.lineTo(114, 114); ctx.lineTo(96, 105); ctx.lineTo(78, 114); ctx.closePath();
-  ctx.fill();
+  ctx.lineWidth = 3.5;
+  ctx.beginPath(); ctx.arc(96, 102, 26, 0, Math.PI * 2); ctx.stroke();
   ctx.font = 'bold 15px "Microsoft YaHei", sans-serif';
   ctx.textAlign = 'center';
   ctx.fillText('安全保卫处', 96, 178);

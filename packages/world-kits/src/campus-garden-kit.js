@@ -356,7 +356,7 @@ export function createGardenPalette({ disposable = true, MAT = null, overrides =
     boulder:      mk({ color: hex.boulder, roughness: 0.92, flatShading: true }),
     grassBlade:   mk({ color: 0xffffff, roughness: 0.90, side: THREE.DoubleSide }),
     flowerMat:    mk({ color: 0xffffff, roughness: 0.76, flatShading: true }),
-    shrubMat:     mk({ color: 0xffffff, vertexColors: true, roughness: 0.88 }),
+    shrubMat:     mk({ color: 0xffffff, vertexColors: true, roughness: 0.88, shadowSide: THREE.DoubleSide }),
   };
 }
 
@@ -1037,12 +1037,13 @@ export function createGardenKitBuilder(parent, {
     const cTmp = new THREE.Color();
     const dummy = new THREE.Object3D();
 
-    // 2. 多色低模灌木球合批（1 DrawCall）
+    // 2. 多色低模灌木球合批（1 DrawCall；严守 receiveShadow=false + shadowSide=DoubleSide 零闪烁零白缝）
     if (shrubs.length > 0) {
       const sGeo = createCampusPixelCanopyGeometry();
       const sInst = new THREE.InstancedMesh(sGeo, P.shrubMat, shrubs.length);
+      sInst.name = `${name}_Shrubs`;
       sInst.castShadow = true;
-      sInst.receiveShadow = true;
+      sInst.receiveShadow = false;
       sInst.userData.noBuildingFade = true;
       for (let i = 0; i < shrubs.length; i++) {
         const s = shrubs[i];
@@ -1073,8 +1074,9 @@ export function createGardenKitBuilder(parent, {
       gGeo.setAttribute('position', new THREE.BufferAttribute(gPos, 3));
       gGeo.computeVertexNormals();
       const gInst = new THREE.InstancedMesh(gGeo, P.grassBlade, grassTufts.length);
+      gInst.name = `${name}_GrassTufts`;
       gInst.castShadow = false;
-      gInst.receiveShadow = true;
+      gInst.receiveShadow = false;
       gInst.userData.noBuildingFade = true;
       for (let i = 0; i < grassTufts.length; i++) {
         const g = grassTufts[i];
@@ -1162,4 +1164,147 @@ export function createGardenKitBuilder(parent, {
     auditCourtyard,
     flush,
   };
+}
+
+// ==================================================
+// 5. Solidified Stylized Kit: Crisp Faceted Stepped Limestone Terrace + Overhanging Lawn Cap
+// ==================================================
+/**
+ * Builds multi-tier crisp flat-faceted warm limestone terraces with overhanging CAMPUS_LAWN_MAT turf caps
+ * and flat warm stepping stairs (replaces noisy photorealistic boulder piles to preserve unified cozy art style).
+ */
+export function buildStylizedSteppedTerrace(parent, {
+  name = 'StylizedSteppedTerrace',
+  tiers = [],
+  stairs = [],
+  grassLipHex = 0x458e36,
+} = {}) {
+  const grp = new THREE.Group();
+  grp.name = name;
+  grp.userData.noBuildingFade = true;
+
+  const matGrassLip = new THREE.MeshStandardMaterial({ color: grassLipHex, roughness: 0.90 });
+  const matStairLt  = new THREE.MeshStandardMaterial({ color: 0xe5ddc9, roughness: 0.86, flatShading: true });
+  const matStairMd  = new THREE.MeshStandardMaterial({ color: 0xd5cbb5, roughness: 0.88, flatShading: true });
+  const wallMatCache = new Map();
+  const getWallMat = (hex) => {
+    const k = hex ?? 0xdfd3bc;
+    if (!wallMatCache.has(k)) {
+      wallMatCache.set(k, new THREE.MeshStandardMaterial({ color: k, roughness: 0.92, flatShading: true }));
+    }
+    return wallMatCache.get(k);
+  };
+
+  const signedAreaXZ = (poly) => {
+    let a = 0;
+    for (let i = 0; i < poly.length; i++) {
+      const p0 = poly[i], p1 = poly[(i + 1) % poly.length];
+      a += p0[0] * p1[1] - p1[0] * p0[1];
+    }
+    return a * 0.5;
+  };
+
+  tiers.forEach((tier, ti) => {
+    const poly = tier?.poly;
+    if (!Array.isArray(poly) || poly.length < 3) return;
+    const N = poly.length;
+    const outSign = signedAreaXZ(poly) > 0 ? 1 : -1;
+    const norms = new Array(N);
+    for (let i = 0; i < N; i++) {
+      const prev = poly[(i - 1 + N) % N];
+      const next = poly[(i + 1) % N];
+      const ex = next[0] - prev[0], ez = next[1] - prev[1];
+      const el = Math.hypot(ex, ez) || 1;
+      norms[i] = [(ez / el) * outSign, (-ex / el) * outSign];
+    }
+
+    const pos = [], uv = [];
+    const pushQuad = (a, b, c, d, ua, va, ub, vb, uc, vc, ud, vd, desNx, desNy, desNz) => {
+      const abx = b[0] - a[0], aby = b[1] - a[1], abz = b[2] - a[2];
+      const acx = c[0] - a[0], acy = c[1] - a[1], acz = c[2] - a[2];
+      const crx = aby * acz - abz * acy;
+      const cry = abz * acx - abx * acz;
+      const crz = abx * acy - aby * acx;
+      const flip = (crx * desNx + cry * desNy + crz * desNz) < 0;
+      if (!flip) {
+        pos.push(...a, ...b, ...c, ...a, ...c, ...d);
+        uv.push(ua, va, ub, vb, uc, vc, ua, va, uc, vc, ud, vd);
+      } else {
+        pos.push(...a, ...c, ...b, ...a, ...d, ...c);
+        uv.push(ua, va, uc, vc, ub, vb, ua, va, ud, vd, uc, vc);
+      }
+    };
+
+    const yBot = (tier.baseY ?? 0) - 0.06;
+    const yTop = (tier.topY ?? 0.9) - 0.03;
+    const batterBot = tier.batterBot ?? 0.16;
+    const batterTop = tier.batterTop ?? -0.02;
+    let arcS = 0;
+    for (let i = 0; i < N; i++) {
+      const j = (i + 1) % N;
+      const p0 = poly[i], p1 = poly[j];
+      const n0 = norms[i], n1 = norms[j];
+      const segLen = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
+      const u0 = arcS / 5.2, u1 = (arcS + segLen) / 5.2;
+      arcS += segLen;
+      const b0 = [p0[0] + n0[0] * batterBot, yBot, p0[1] + n0[1] * batterBot];
+      const b1 = [p1[0] + n1[0] * batterBot, yBot, p1[1] + n1[1] * batterBot];
+      const t1 = [p1[0] + n1[0] * batterTop, yTop, p1[1] + n1[1] * batterTop];
+      const t0 = [p0[0] + n0[0] * batterTop, yTop, p0[1] + n0[1] * batterTop];
+      pushQuad(b0, b1, t1, t0, u0, 0.02, u1, 0.02, u1, 0.45, u0, 0.45, (n0[0] + n1[0]) * 0.5, 0.18, (n0[1] + n1[1]) * 0.5);
+    }
+
+    const wallGeo = new THREE.BufferGeometry();
+    wallGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    wallGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    wallGeo.computeVertexNormals();
+    const wallMesh = new THREE.Mesh(wallGeo, getWallMat(tier.wallTint));
+    wallMesh.name = `${name}_Wall_${tier.id || ti}`;
+    wallMesh.castShadow = true;
+    wallMesh.receiveShadow = true;
+    grp.add(wallMesh);
+
+    const overhang = tier.capOverhang ?? 0.10;
+    const capThick = tier.capThick ?? 0.13;
+    const capSh = new THREE.Shape();
+    for (let i = 0; i < N; i++) {
+      const cx = poly[i][0] + norms[i][0] * overhang;
+      const cz = poly[i][1] + norms[i][1] * overhang;
+      if (i === 0) capSh.moveTo(cx, -cz); else capSh.lineTo(cx, -cz);
+    }
+    capSh.closePath();
+    const capGeo = new THREE.ExtrudeGeometry(capSh, { depth: capThick, bevelEnabled: false });
+    capGeo.rotateX(-Math.PI / 2);
+    const capMesh = new THREE.Mesh(capGeo, [CAMPUS_LAWN_MAT, matGrassLip]);
+    capMesh.name = `${name}_Cap_${tier.id || ti}`;
+    capMesh.position.y = (tier.topY ?? 0.9) - capThick;
+    capMesh.castShadow = true;
+    capMesh.receiveShadow = true;
+    grp.add(capMesh);
+  });
+
+  stairs.forEach((st, si) => {
+    const dx = st.x1 - st.x0, dz = st.z1 - st.z0;
+    const len = Math.hypot(dx, dz) || 1;
+    const yaw = -Math.atan2(dz, dx);
+    const steps = Math.max(2, Math.round(st.steps || Math.ceil(Math.abs(st.y1 - st.y0) / 0.24)));
+    const w = st.width || 1.8;
+    const treadLen = len / steps;
+    for (let k = 0; k < steps; k++) {
+      const frac = (k + 0.5) / steps;
+      const topY = st.y0 + (st.y1 - st.y0) * ((k + 1) / steps);
+      const stepH = Math.max(0.18, topY - st.y0 + 0.06);
+      const geo = new THREE.BoxGeometry(treadLen + 0.08, stepH, w);
+      const mesh = new THREE.Mesh(geo, (k % 2 === 0) ? matStairLt : matStairMd);
+      mesh.name = `${name}_Stair_${si}_${k}`;
+      mesh.position.set(st.x0 + dx * frac, st.y0 - 0.06 + stepH * 0.5, st.z0 + dz * frac);
+      mesh.rotation.y = yaw;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      grp.add(mesh);
+    }
+  });
+
+  if (parent) parent.add(grp);
+  return grp;
 }

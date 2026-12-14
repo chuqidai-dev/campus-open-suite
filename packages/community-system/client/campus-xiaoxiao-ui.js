@@ -1,14 +1,14 @@
 import { getLang } from './i18n.js';
-import { trackFeature } from '../../art-engine/src/campus-analytics.js';
+import { trackFeature, getVisitorId } from '../../art-engine/src/campus-analytics.js';
 
 /**
- * hibuaa · AI 助手「肖肖学姐」模拟微信对话窗与云端长期记忆子模块
+ * CampusSuite · AI 助手「肖肖学姐」模拟微信对话窗与云端长期记忆子模块
  * 从 demo3d/campus-online-ui.js 渐进拆出（遵循 AGENTS.md `ctx` 依赖注入范式，保持 100% 行为等价）。
  */
 
 const LOCAL_XIAOXIAO_HIST_KEY = 'campus3d_xiaoxiao_history_v1';
 
-const XIAOXIAO_WELCOME_MSG = '学弟/学妹你好呀～我是北航学院路校区的 AI 助手肖肖学姐！✨\n不管是找教学楼、食堂好吃的、宿舍生活日常，还是学习科研问题，都可以随时像发微信一样问我哦～';
+const XIAOXIAO_WELCOME_MSG = '学弟/学妹你好呀～我是北航学院路校区的 AI 助手肖肖学姐！\n不管是找教学楼、食堂好吃的、宿舍生活日常，还是学习科研问题，都可以随时像发微信一样问我哦～';
 
 const XIAOXIAO_SYSTEM_PROMPT = [
   '你是「肖肖学姐」，北京航空航天大学（北航）学院路校区一位温柔热情、幽默接地气的大四学姐兼校园 AI 助手。',
@@ -95,7 +95,16 @@ export function initCampusXiaoxiaoUI(ctx) {
     memories: [],
   };
   let xiaoxiaoBusy = false;
-  let xiaoxiaoQuota = { configured: false, enabled: false, limit: 10, used: 0, remaining: 0, model: '' };
+  let xiaoxiaoQuota = { configured: false, enabled: false, isGuest: false, limit: 10, used: 0, remaining: 0, model: '' };
+
+  function buildXiaoxiaoHeaders(extra = {}) {
+    const headers = { ...extra };
+    try {
+      const vid = getVisitorId();
+      if (vid) headers['x-campus-vid'] = vid;
+    } catch {}
+    return headers;
+  }
 
   const saveXiaoxiaoHistory = () => {
     if (isGuestMode()) return;
@@ -194,19 +203,23 @@ export function initCampusXiaoxiaoUI(ctx) {
       return;
     }
     if (wxTitleEl) wxTitleEl.textContent = '肖肖学姐';
-    const aiApiCfg = getAiApiCfg() || {};
-    if (String(aiApiCfg.apiKey || '').trim()) {
-      wxSubtitleEl.textContent = `个人 API · ${aiApiCfg.model || '已配置'}`;
-    } else if (xiaoxiaoQuota.configured && xiaoxiaoQuota.enabled) {
-      wxSubtitleEl.textContent = `北航 AI 学姐 · 今日免费 ${xiaoxiaoQuota.remaining}/${xiaoxiaoQuota.limit}`;
+    if (xiaoxiaoQuota.configured && xiaoxiaoQuota.enabled) {
+      if (isGuestMode()) {
+        wxSubtitleEl.textContent = `校园 AI 助手 · 游客今日 ${xiaoxiaoQuota.remaining}/${xiaoxiaoQuota.limit}`;
+      } else {
+        wxSubtitleEl.textContent = `校园 AI 助手 · 今日免费 ${xiaoxiaoQuota.remaining}/${xiaoxiaoQuota.limit}`;
+      }
     } else {
-      wxSubtitleEl.textContent = '北航 AI 学姐助手';
+      wxSubtitleEl.textContent = '校园 AI 助手';
     }
   }
 
   async function refreshXiaoxiaoQuota() {
     try {
-      const r = await fetch('/api/xiaoxiao/quota', { credentials: 'same-origin' });
+      const r = await fetch('/api/xiaoxiao/quota', {
+        credentials: 'same-origin',
+        headers: buildXiaoxiaoHeaders(),
+      });
       if (r.ok) {
         const d = await r.json().catch(() => null);
         if (d) {
@@ -405,7 +418,7 @@ export function initCampusXiaoxiaoUI(ctx) {
     }
     if (wxMemRefreshSummaryBtn) {
       wxMemRefreshSummaryBtn.disabled = xiaoxiaoSummarizing;
-      wxMemRefreshSummaryBtn.textContent = xiaoxiaoSummarizing ? '总结中…' : '🔄 更新摘要';
+      wxMemRefreshSummaryBtn.textContent = xiaoxiaoSummarizing ? '总结中…' : '更新摘要';
     }
 
     const items = Array.isArray(xiaoxiaoMemory.memories) ? xiaoxiaoMemory.memories : [];
@@ -476,12 +489,20 @@ export function initCampusXiaoxiaoUI(ctx) {
   function syncXiaoxiaoMemEditorState() {
     const isEdit = xiaoxiaoEditingMemId !== null;
     if (wxMemEditBarEl) wxMemEditBarEl.classList.toggle('show', isEdit);
-    if (wxMemEditLabelEl && isEdit) wxMemEditLabelEl.textContent = '✏️ 正在修改已保存的记忆';
+    if (wxMemEditLabelEl && isEdit) wxMemEditLabelEl.textContent = '正在修改已保存的记忆';
     if (wxMemSaveBtn) wxMemSaveBtn.textContent = isEdit ? '保存' : '添加';
   }
 
   function openXiaoxiaoMemoryView() {
-    if (isGuestMode()) return;
+    if (isGuestMode()) {
+      if (wxMoreMenu) wxMoreMenu.classList.remove('open');
+      closeXiaoxiaoChat();
+      requireAuth('登录后可查看并管理肖肖学姐云端记忆', () => {
+        openXiaoxiaoChat();
+        openXiaoxiaoMemoryView();
+      });
+      return;
+    }
     xiaoxiaoMemoryOpen = true;
     xiaoxiaoEditingMemId = null;
     if (wxMemInputEl) {
@@ -542,7 +563,7 @@ export function initCampusXiaoxiaoUI(ctx) {
       wxMemInputEl.style.height = '';
       syncXiaoxiaoMemEditorState();
       renderXiaoxiaoMemoryView();
-      showBanner(isEdit ? '✅ 记忆已修改，下次对话立即生效' : '✅ 记忆已保存，下次对话会自动结合上下文发送');
+      showBanner(isEdit ? '记忆已修改，下次对话立即生效' : '记忆已保存，下次对话会自动结合上下文发送');
     } catch {
       showBanner('网络异常，保存记忆失败');
     } finally {
@@ -572,10 +593,10 @@ export function initCampusXiaoxiaoUI(ctx) {
           totalMessages: Number(d.totalMessages || xiaoxiaoTotalMsgs),
           memories: Array.isArray(d.memories) ? d.memories : xiaoxiaoMemory.memories,
         };
-        showBanner('✅ 已根据历史聊天记录更新记忆摘要');
+        showBanner('已根据历史聊天记录更新记忆摘要');
       } else if (d.needClientSummarize && String(aiApiCfg.apiKey || '').trim()) {
         await clientGenerateMemorySummary();
-        showBanner('✅ 已使用个人 API 更新记忆摘要');
+        showBanner('已使用个人 API 更新记忆摘要');
       } else {
         showBanner(d.error || '更新记忆摘要失败');
       }
@@ -599,7 +620,7 @@ export function initCampusXiaoxiaoUI(ctx) {
       const moreBtn = el(
         'button',
         'wx-load-more-btn',
-        xiaoxiaoLoadingMore ? '正在加载更早记录…' : `⬆️ 加载更早的聊天记录（共 ${xiaoxiaoTotalMsgs} 条）`
+        xiaoxiaoLoadingMore ? '正在加载更早记录…' : `加载更早的聊天记录（共 ${xiaoxiaoTotalMsgs} 条）`
       );
       moreBtn.type = 'button';
       moreBtn.disabled = xiaoxiaoLoadingMore;
@@ -619,18 +640,27 @@ export function initCampusXiaoxiaoUI(ctx) {
       const av = el('div', 'wx-avatar');
       av.appendChild(isMe ? renderMeAvatarCanvas() : renderXiaoxiaoAvatarCanvas());
       const bub = el('div', 'wx-bubble', m.content);
-      if (!m.isWelcome && !m.needApiBtn) {
+      if (!m.isWelcome && !m.needApiBtn && !m.needLoginBtn) {
         bub.dataset.i18nSkip = '1';
       }
       if (m.needApiBtn) {
         bub.appendChild(el('br'));
-        const cfgBtn = el('button', 'wx-bubble-cfg-btn', '⚙️ 前往填写 API 设置');
+        const cfgBtn = el('button', 'wx-bubble-cfg-btn', '前往填写 API 设置');
         cfgBtn.type = 'button';
         cfgBtn.onclick = () => {
           closeXiaoxiaoChat();
           showSettings(false, { expandApi: true });
         };
         bub.appendChild(cfgBtn);
+      } else if (m.needLoginBtn) {
+        bub.appendChild(el('br'));
+        const loginBtn = el('button', 'wx-bubble-cfg-btn', '注册 / 登录解锁更多次数');
+        loginBtn.type = 'button';
+        loginBtn.onclick = () => {
+          closeXiaoxiaoChat();
+          requireAuth('注册或登录后可享更多每日额度与云端记忆', () => openXiaoxiaoChat());
+        };
+        bub.appendChild(loginBtn);
       }
       row.append(av, bub);
       wxMsgListEl.appendChild(row);
@@ -653,10 +683,6 @@ export function initCampusXiaoxiaoUI(ctx) {
   function openXiaoxiaoChat() {
     if (!xiaoxiaoOverlay) return;
     trackFeature('ui_xiaoxiao');
-    if (isGuestMode()) {
-      requireAuth('未注册游客无法使用肖肖学姐，请先注册或登录', () => openXiaoxiaoChat());
-      return;
-    }
     if (isModalOpen()) closeModal();
     closeForumDrawer();
     closeCamDropdown();
@@ -676,8 +702,10 @@ export function initCampusXiaoxiaoUI(ctx) {
     renderXiaoxiaoMessages();
     syncXiaoxiaoSubtitle();
     refreshXiaoxiaoQuota();
-    loadCloudXiaoxiaoHistory(true);
-    loadCloudXiaoxiaoMemory();
+    if (!isGuestMode()) {
+      loadCloudXiaoxiaoHistory(true);
+      loadCloudXiaoxiaoMemory();
+    }
   }
 
   function closeXiaoxiaoChat() {
@@ -694,11 +722,6 @@ export function initCampusXiaoxiaoUI(ctx) {
   }
 
   async function sendXiaoxiaoMessage() {
-    if (isGuestMode()) {
-      closeXiaoxiaoChat();
-      requireAuth('未注册游客无法使用肖肖学姐，请先注册或登录');
-      return;
-    }
     if (!wxInputEl || xiaoxiaoBusy) return;
     const text = wxInputEl.value.trim();
     if (!text) return;
@@ -713,18 +736,17 @@ export function initCampusXiaoxiaoUI(ctx) {
     xiaoxiaoHistory.push(userMsgObj);
     saveXiaoxiaoHistory();
 
-    const aiApiCfg = getAiApiCfg() || {};
-    const hasOwnKey = Boolean(String(aiApiCfg.apiKey || '').trim());
-    if (!hasOwnKey && !(xiaoxiaoQuota.configured && xiaoxiaoQuota.enabled)) {
+    // 统一走平台免费 AI 额度，无需用户填写 API Key
+    if (!(xiaoxiaoQuota.configured && xiaoxiaoQuota.enabled)) {
       await refreshXiaoxiaoQuota();
     }
-    const useServerFree = !hasOwnKey && xiaoxiaoQuota.configured && xiaoxiaoQuota.enabled;
+    const useServerFree = Boolean(xiaoxiaoQuota.configured && xiaoxiaoQuota.enabled);
 
-    if (!hasOwnKey && !useServerFree) {
+    if (!useServerFree) {
       xiaoxiaoHistory.push({
         role: 'assistant',
-        content: '还没有配置你的专属 API Key 哦～点击下方按钮或右上角齿轮「系统设置」，填入你的 API 地址与密钥并点「测试接入」就可以跟我聊天啦！',
-        needApiBtn: true,
+        content: '平台免费 AI 服务正在准备中，请稍后再来找我聊吧～',
+        needApiBtn: false,
         ts: Date.now(),
       });
       saveXiaoxiaoHistory();
@@ -735,158 +757,49 @@ export function initCampusXiaoxiaoUI(ctx) {
     xiaoxiaoBusy = true;
     if (wxSendBtn) wxSendBtn.disabled = true;
     if (wxTitleEl) wxTitleEl.textContent = '对方正在输入...';
-    if (wxSubtitleEl) wxSubtitleEl.textContent = hasOwnKey ? aiApiCfg.model : '校园免费通道';
+    if (wxSubtitleEl) wxSubtitleEl.textContent = '平台免费额度';
     renderXiaoxiaoMessages();
 
     try {
       let reply = '';
       let assistantMsgObj = null;
-      if (useServerFree) {
-        // 服务端自动拼接云端永久历史上下文 + 记忆摘要 + 已保存的记忆 + 知识库，并在成功后永久落库
-        const recent = xiaoxiaoHistory
-          .filter((m) => !m.isWelcome && !m.needApiBtn && (m.role === 'user' || m.role === 'assistant'))
-          .slice(-16)
-          .map((m) => ({ role: m.role, content: m.content }));
-        const res = await fetch('/api/xiaoxiao/chat', {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: { 'Content-Type': 'application/json', 'x-campus': '1' },
-          body: JSON.stringify({ message: text, history: recent }),
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          if (data.quota) xiaoxiaoQuota = { ...xiaoxiaoQuota, ...data.quota };
-          const err = new Error(data.error || `请求失败 (${res.status})`);
-          err.showApiBtn = Boolean(data.quotaExhausted || res.status === 503);
-          throw err;
-        }
-        reply = String(data.reply || '').trim();
-        if (data.userMsg && data.userMsg.id) {
-          userMsgObj.id = data.userMsg.id;
-          userMsgObj.ts = data.userMsg.ts || userMsgObj.ts;
-        }
-        assistantMsgObj = data.assistantMsg && data.assistantMsg.id
-          ? data.assistantMsg
-          : { role: 'assistant', content: reply, ts: Date.now() };
-        xiaoxiaoTotalMsgs += 2;
+      const recent = xiaoxiaoHistory
+        .filter((m) => !m.isWelcome && !m.needApiBtn && !m.needLoginBtn && (m.role === 'user' || m.role === 'assistant'))
+        .slice(-16)
+        .map((m) => ({ role: m.role, content: m.content }));
+      const res = await fetch('/api/xiaoxiao/chat', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: buildXiaoxiaoHeaders({ 'Content-Type': 'application/json', 'x-campus': '1' }),
+        body: JSON.stringify({ message: text, history: recent }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
         if (data.quota) xiaoxiaoQuota = { ...xiaoxiaoQuota, ...data.quota };
-      } else {
-        // 个人 API Key 模式：发给模型前先过服务端阿里云 AI 安全护栏（llm_query_moderation），拦截高/中风险与越狱指令
-        try {
-          const qGuardRes = await fetch('/api/moderation/llm', {
-            method: 'POST',
-            credentials: 'same-origin',
-            headers: { 'Content-Type': 'application/json', 'x-campus': '1' },
-            body: JSON.stringify({ stage: 'query', text }),
-          });
-          if (qGuardRes.ok) {
-            const qGuard = await qGuardRes.json().catch(() => null);
-            if (qGuard && qGuard.blocked) {
-              const gErr = new Error(qGuard.advice || qGuard.error || '你的提问包含不合规内容，请换一种方式提问吧～');
-              gErr.isGuardBlocked = true;
-              throw gErr;
-            }
-          }
-        } catch (guardErr) {
-          if (guardErr && guardErr.message && !/failed to fetch|networkerror/i.test(guardErr.message)) {
-            throw guardErr;
-          }
-        }
-
-        // 拉取最新云端记忆与校园知识库，结合记忆摘要 + 已保存记忆 + 最近 16 条上下文发送
-        await loadCloudXiaoxiaoMemory();
-        let sysPrompt = XIAOXIAO_SYSTEM_PROMPT;
-        const extra = [];
-        const memSection = buildClientMemoryPromptSection();
-        if (memSection) extra.push(memSection);
-        try {
-          const kbRes = await fetch(`/api/xiaoxiao/kb?q=${encodeURIComponent(text)}`, { credentials: 'same-origin' });
-          if (kbRes.ok) {
-            const kb = await kbRes.json().catch(() => null);
-            if (kb) {
-              if (kb.knowledgeText) extra.push('【校园知识库实时资料（请优先参考回答，若与问题无关可忽略）】\n' + kb.knowledgeText);
-              if (kb.eventsText) extra.push('【北航近期已核实真实校园活动】\n' + kb.eventsText);
-            }
-          }
-        } catch {}
-        const curLang = getLang();
-        if (curLang === 'en') extra.push('Language preference: Please reply naturally and concisely in English.');
-        else if (curLang === 'fr') extra.push('Préférence de langue : Merci de répondre naturellement et de façon concise en français.');
-        if (extra.length) sysPrompt = `${XIAOXIAO_SYSTEM_PROMPT}\n\n${extra.join('\n\n')}`;
-
-        const contextMsgs = [
-          { role: 'system', content: sysPrompt },
-          ...xiaoxiaoHistory
-            .filter((m) => !m.isWelcome && !m.needApiBtn && (m.role === 'user' || m.role === 'assistant'))
-            .slice(-17)
-            .map((m) => ({ role: m.role, content: m.content })),
-        ];
-        reply = await requestCompletion(contextMsgs, aiApiCfg, 600);
-        // 个人 API Key 模式回复展示前先过服务端阿里云输出安全护栏（llm_response_moderation）
-        try {
-          const rGuardRes = await fetch('/api/moderation/llm', {
-            method: 'POST',
-            credentials: 'same-origin',
-            headers: { 'Content-Type': 'application/json', 'x-campus': '1' },
-            body: JSON.stringify({ stage: 'response', text: reply }),
-          });
-          if (rGuardRes.ok) {
-            const rGuard = await rGuardRes.json().catch(() => null);
-            if (rGuard && rGuard.blocked) {
-              reply = rGuard.advice || '抱歉呀，这个问题暂时不太方便回答，我们可以聊聊北航校园生活、选课、食堂或社团活动哦～';
-            }
-          }
-        } catch {}
-        assistantMsgObj = { role: 'assistant', content: reply, ts: Date.now() };
-
-        // 将本轮对话同步写入云端数据库永久保存，跨设备可见
-        try {
-          const sv = await fetch('/api/xiaoxiao/messages', {
-            method: 'POST',
-            credentials: 'same-origin',
-            headers: { 'Content-Type': 'application/json', 'x-campus': '1' },
-            body: JSON.stringify({
-              userContent: text,
-              userTs: userMsgObj.ts,
-              assistantContent: reply,
-              assistantTs: assistantMsgObj.ts,
-              triggerSummary: Boolean(xiaoxiaoQuota.configured && xiaoxiaoQuota.enabled),
-            }),
-          });
-          if (sv.ok) {
-            const sd = await sv.json().catch(() => null);
-            if (sd && Array.isArray(sd.saved)) {
-              if (sd.saved[0]?.id) userMsgObj.id = sd.saved[0].id;
-              if (sd.saved[1]?.id) assistantMsgObj.id = sd.saved[1].id;
-            }
-          }
-        } catch {}
-        xiaoxiaoTotalMsgs += 2;
+        const err = new Error(data.error || `请求失败 (${res.status})`);
+        err.isGuardBlocked = true;
+        err.needLogin = Boolean(data.needLogin);
+        throw err;
       }
+      reply = String(data.reply || '').trim();
+      if (data.userMsg && data.userMsg.id) {
+        userMsgObj.id = data.userMsg.id;
+        userMsgObj.ts = data.userMsg.ts || userMsgObj.ts;
+      }
+      assistantMsgObj = data.assistantMsg && data.assistantMsg.id
+        ? data.assistantMsg
+        : { role: 'assistant', content: reply, ts: Date.now() };
+      xiaoxiaoTotalMsgs += 2;
+      if (data.quota) xiaoxiaoQuota = { ...xiaoxiaoQuota, ...data.quota };
 
       xiaoxiaoHistory.push(assistantMsgObj || { role: 'assistant', content: reply, ts: Date.now() });
       saveXiaoxiaoHistory();
-
-      // 个人 Key 且未走服务端自动总结时，按阈值异步用个人 Key 更新云端记忆摘要
-      if (hasOwnKey && !(xiaoxiaoQuota.configured && xiaoxiaoQuota.enabled)) {
-        const nextPending = (xiaoxiaoMemory.unsummarizedCount || 0) + 2;
-        xiaoxiaoMemory.unsummarizedCount = nextPending;
-        const needThreshold = xiaoxiaoMemory.summary ? 4 : 2;
-        if (nextPending >= needThreshold && !xiaoxiaoSummarizing) {
-          xiaoxiaoSummarizing = true;
-          void clientGenerateMemorySummary()
-            .catch(() => {})
-            .finally(() => {
-              xiaoxiaoSummarizing = false;
-              if (xiaoxiaoMemoryOpen) renderXiaoxiaoMemoryView();
-            });
-        }
-      }
     } catch (err) {
       xiaoxiaoHistory.push({
         role: 'assistant',
-        content: err && (err.showApiBtn || err.isGuardBlocked) ? err.message : `哎呀，对话出错啦：${err.message || err}`,
-        needApiBtn: err && err.isGuardBlocked ? false : (hasOwnKey || Boolean(err && err.showApiBtn)),
+        content: err && err.isGuardBlocked ? err.message : `哎呀，对话出错啦：${err.message || err}`,
+        needApiBtn: false,
+        needLoginBtn: Boolean(err && err.needLogin),
         ts: Date.now(),
       });
     } finally {
@@ -930,6 +843,16 @@ export function initCampusXiaoxiaoUI(ctx) {
   if (wxActClearBtn) {
     wxActClearBtn.onclick = async () => {
       if (wxMoreMenu) wxMoreMenu.classList.remove('open');
+      if (isGuestMode()) {
+        if (!window.confirm('确认清空本次游客会话的聊天记录吗？')) return;
+        xiaoxiaoHistory = [{ role: 'assistant', content: XIAOXIAO_WELCOME_MSG, ts: Date.now(), isWelcome: true }];
+        xiaoxiaoHasMore = false;
+        xiaoxiaoOldestId = 0;
+        xiaoxiaoTotalMsgs = 0;
+        renderXiaoxiaoMessages();
+        showBanner('已清空聊天记录');
+        return;
+      }
       if (!window.confirm('确认清空云端与本机保存的全部聊天记录吗？（已手动保存的记忆不会被删除）')) return;
       try {
         await fetch('/api/xiaoxiao/history', {

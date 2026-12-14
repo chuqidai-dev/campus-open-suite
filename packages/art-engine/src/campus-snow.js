@@ -41,16 +41,16 @@ const ICE_MARK_MAX_AGE_S = 3.2;
 
 // 学院路一级可开车主干道（与服务端 tools/online.js 共享同一套世界坐标矩形）
 export const PRIMARY_DRIVABLE_ROADS = [
-  { minX: -163, maxX: 506, minZ: -645, maxZ: -623 },     // 北四环中路
+  { minX: -163, maxX: 506, minZ: -669, maxZ: -647 },     // 北四环中路（1:1北展24m）
   { minX: -156, maxX: 496, minZ: -491, maxZ: -477 },     // 校园北路
   { minX: -156, maxX: 118, minZ: -341.2, maxZ: -332.5 }, // 校园中路西段
   { minX: 260, maxX: 496, minZ: -345, maxZ: -331 },      // 校园中路东段
   { minX: -156, maxX: 496, minZ: -123.5, maxZ: -108.5 }, // 校园南路（含东门与南路连接段）
   { minX: -163, maxX: 506, minZ: 94.5, maxZ: 105.5 },    // 南边界路
-  { minX: -163, maxX: -149, minZ: -645, maxZ: 105 },     // 校园西路
-  { minX: 104.5, maxX: 119.5, minZ: -634, maxZ: 105 },   // 校园东路（含东路南延段）
+  { minX: -163, maxX: -149, minZ: -669, maxZ: 105 },     // 校园西路
+  { minX: 104.5, maxX: 119.5, minZ: -658, maxZ: 105 },   // 校园东路（含东路南延段）
   { minX: 259.5, maxX: 272.5, minZ: -116, maxZ: 105 },   // 科技园路
-  { minX: 486, maxX: 506, minZ: -645, maxZ: 105 },       // 学院路
+  { minX: 486, maxX: 506, minZ: -669, maxZ: 105 },       // 学院路
 ];
 
 export function isOnPrimaryDrivableRoad(wx, wz) {
@@ -524,7 +524,7 @@ export function createCampusSnowSystem({
   onSelfSnowballKo,
   isOnline,
   isTouchDevice = false,
-  initialEnabled = true,
+  initialEnabled = false,
 }) {
   const root = new THREE.Group();
   root.name = 'Campus_Snow_System';
@@ -2646,7 +2646,8 @@ export function createCampusSnowSystem({
         if (list[0].dist <= 18) ringTarget = list[0];
       }
     }
-    if (ringTarget) {
+    // 非雪球瞄准态下，远程玩家脚下光圈已由全局选中光圈 Campus_Player_SelectRing 统一绘制，避免双环叠加
+    if (ringTarget && (aiming || ringTarget.kind !== 'remote')) {
       const tx = ringTarget.kind === 'remote'
         ? ringTarget.entry.wx
         : (ringTarget.root || ringTarget.ped?.root).position.x;
@@ -2846,6 +2847,9 @@ export function createCampusSnowSystem({
     setEnabled(on) {
       enabled = !!on;
       if (!enabled) {
+        active = false;
+        snowMix = 0.0;
+        CAMPUS_3TO2_UNIFORMS.uSnowAmount.value = 0.0;
         exitAimMode();
         clearLockedTarget();
         hideSnowmanLabel();

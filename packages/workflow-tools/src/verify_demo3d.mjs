@@ -133,11 +133,37 @@ for (const fp of targets) {
         let bm;
         while ((bm = bikeCallRe.exec(stripped)) !== null) {
           const callTxt = bm[0];
-          if (/\brotY\s*:/.test(callTxt) || /\bkind\s*:\s*['"](?:ebike|scooter|bike|moto)['"]/i.test(callTxt)) {
+          if (/\brotY\s*[:,\}]/.test(callTxt) || /\bkind\s*:[^\n,}]*['"](?:ebike|scooter|bike|moto)['"]/i.test(callTxt)) {
             flickerErr++;
             issues.push(`TEMPLATE_VEHICLE_API_MISUSE [${rel}]: addCampusBikesBatch items MUST use { x, y, z, yaw, color, isScooter } (never rotY or kind:'ebike')!`);
           }
         }
+        if (/\baddCampusBikesBatch\s*\(/.test(stripped)) {
+          const pushRe = /\.push\s*\(\s*\{[\s\S]{0,280}?\}\s*\)/g;
+          let pm;
+          while ((pm = pushRe.exec(stripped)) !== null) {
+            if (/\brotY\s*[:,\}]/.test(pm[0]) && /\b(?:bike|ebike|scooter)\b/i.test(pm[0])) {
+              flickerErr++;
+              issues.push(`TEMPLATE_VEHICLE_API_MISUSE [${rel}]: bike batch item uses rotY/kind instead of { x, y, z, yaw, color, isScooter }!`);
+            }
+          }
+        }
+      }
+      // 3F) Stylized Tree & Ground Style Lock: block custom_specimen tree bypasses & ad-hoc photorealistic Voronoi/cobble CanvasTexture paving
+      if (/_campus3to2Patched\s*=\s*['"]custom_specimen['"]/.test(stripped)) {
+        flickerErr++;
+        issues.push(`TEMPLATE_CUSTOM_SPECIMEN_TREE [${rel}]: Setting _campus3to2Patched='custom_specimen' to bypass Campus_CozyTrees is forbidden; use unified createCozyTreeGroup() (supports broadleaf/oil_pine/magnolia/cedar/cypress/shrub)!`);
+      }
+      if (/(?:voronoi|crackedStone|cobbleStone|photorealPaving)/i.test(stripped) && /CanvasTexture/.test(stripped)) {
+        flickerErr++;
+        issues.push(`TEMPLATE_PHOTOREAL_GROUND_TEX [${rel}]: Ad-hoc photorealistic Voronoi/cobble CanvasTexture ground paving breaks unified watercolor-pixel style; reuse shared paving singletons or compileSitePlanToThree()!`);
+      }
+      // 3G) Clean Roofline Hard Lock (zero exemptions): forbid rooftop mechanical/equipment clutter on all buildings
+      const roofEquipRe = /\b(?:solar(?:Panel|Array|Heater|Water|Roof|Cell|Frame|Tube|Tank|PV|Mat)\w*|make[A-Za-z]*Solar(?:Array|Roof|Panel)\w*|waterHeater\w*|coolingTower\w*|wRoofAc\w*|roof(?:Ac|AC|Hvac|HVAC|Chiller|Fan|Vent|Mech|Equip|Unit|Condenser|Cooler|Louver|Exhaust|Duct|Pipe|Solar|Heater|Tank|Mach|Plant|Walkway|StairBulkhead|Pent(?:house)?|Catwalk|Ladder)\w*|addRoof(?:Mech|Hvac|Ac|AC|Chiller|Vent|Equip|Fan|Solar|Heater|Walkway|StairBulkhead|Pent(?:house)?|Catwalk|Ladder)\w*|pushRooftop[A-Za-z]*|rooftop(?:Ac|AC|Hvac|HVAC|Solar|Unit|Equip|Chiller|Vent|Fan|Heater|Mech|Walkway|Catwalk)\w*|create[A-Za-z]*Roof(?:Louver|Hvac|Equip|Solar|Walkway)\w*|mat(?:Lib)?(?:RoofLouver|RoofHvac|RoofWalkway|RoofVent|RoofEquip|RoofPent|RoofPipe|Solar|Chiller|Hvac)\w*|addHvac[A-Za-z]*|hvac(?:Base|Pad|Unit|Cluster|Box|Screen|DarkMetal)\w*|penthouseWall\w*)\b/g;
+      const roofHits = [...new Set(stripped.match(roofEquipRe) || [])];
+      if (roofHits.length > 0) {
+        flickerErr++;
+        issues.push(`TEMPLATE_ROOFTOP_EQUIPMENT [${rel}]: Rooftop equipment clutter [${roofHits.slice(0, 6).join(', ')}] is forbidden under the Clean Roofline Hard Lock! Keep roofs purely architectural (deck/tiles, eaves, parapets, skylights, or green roof terraces).`);
       }
     }
   }

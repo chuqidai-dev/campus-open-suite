@@ -583,7 +583,7 @@ function patchStandardMat(mat, cacheKey, fragBlock) {
 // ==================================================
 // 2. 768×768 全校地面光栅图：烘焙踩秃图 + 安全草坪补植占位（比 1536×1536 提速 4 倍）
 // ==================================================
-function buildCampusGroundRasterAndExtraFlora(root) {
+function buildCampusGroundRasterAndExtraFlora(root, options = {}) {
   const MIN_X = -164, MAX_X = 506, MIN_Z = -640, MAX_Z = 108;
   const GW = 768, GH = 768;
   const cellMap = new Uint8Array(GW * GH);
@@ -705,13 +705,31 @@ function buildCampusGroundRasterAndExtraFlora(root) {
   };
 
   const nonLawnMeshes = [];
+  const autoCuratedBoxes = [];
   const box = new THREE.Box3();
+  const curatedTmpBox = new THREE.Box3();
   const instMat = new THREE.Matrix4();
   const instWorld = new THREE.Matrix4();
   const instBox = new THREE.Box3();
   const tmpPos = new THREE.Vector3();
 
   root.traverse((obj) => {
+    if (obj.userData && (obj.userData.curatedFoliage === true || obj.userData.noAutoScatter === true || Array.isArray(obj.userData.noAutoScatterBox))) {
+      const explicit = obj.userData.noAutoScatterBox;
+      if (Array.isArray(explicit) && explicit.length === 4 && explicit.every(Number.isFinite)) {
+        autoCuratedBoxes.push([
+          Math.min(explicit[0], explicit[2]),
+          Math.min(explicit[1], explicit[3]),
+          Math.max(explicit[0], explicit[2]),
+          Math.max(explicit[1], explicit[3]),
+        ]);
+      } else {
+        curatedTmpBox.setFromObject(obj);
+        if (!curatedTmpBox.isEmpty()) {
+          autoCuratedBoxes.push([curatedTmpBox.min.x, curatedTmpBox.min.z, curatedTmpBox.max.x, curatedTmpBox.max.z]);
+        }
+      }
+    }
     if (!obj.isMesh || !obj.geometry || !obj.material) return;
     const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
 
@@ -837,7 +855,15 @@ function buildCampusGroundRasterAndExtraFlora(root) {
     wt.needsUpdate = true;
     CAMPUS_3TO2_UNIFORMS.uLawnWear.value = wt;
     CAMPUS_3TO2_UNIFORMS.uLawnWearBounds.value.set(MIN_X, MIN_Z, 1 / (MAX_X - MIN_X), 1 / (MAX_Z - MIN_Z));
-    CAMPUS_GROUND_RASTER = { cellMap, roadMask, heightMap, GW, GH, MIN_X, MAX_X, MIN_Z, MAX_Z };
+    const mergedCuratedBoxes = [
+      ...autoCuratedBoxes,
+      ...(Array.isArray(options.excludeBoxes) ? options.excludeBoxes : []),
+    ];
+    CAMPUS_GROUND_RASTER = { cellMap, roadMask, heightMap, GW, GH, MIN_X, MAX_X, MIN_Z, MAX_Z, curatedBoxes: mergedCuratedBoxes };
+  }
+
+  if (options.disableExtraScatter === true) {
+    return { extraTrees: 0, lushShrubs: 0, curatedBoxes: CAMPUS_GROUND_RASTER.curatedBoxes.length };
   }
 
   // 在开阔纯草坪安全区生成补充乔木与灌木占位（由 replaceCampusTrees 统一实例化为 cozy 树）
@@ -856,7 +882,14 @@ function buildCampusGroundRasterAndExtraFlora(root) {
     }
     return true;
   };
-  const inSportsFieldExclusion = (wx, wz) => (wx > -145 && wx < 28 && wz > -78 && wz < 102);
+  const allCuratedBoxes = CAMPUS_GROUND_RASTER.curatedBoxes;
+  const inSportsFieldExclusion = (wx, wz) => {
+    for (let i = 0; i < allCuratedBoxes.length; i++) {
+      const b = allCuratedBoxes[i];
+      if (wx > b[0] && wx < b[2] && wz > b[1] && wz < b[3]) return true;
+    }
+    return false;
+  };
 
   const extraTreePool = [];
   const placedTreePts = existingTreePts.slice();
@@ -980,7 +1013,7 @@ function buildCampusGroundRasterAndExtraFlora(root) {
 /**
  * 扫描全校草坪、绿篱、树干、松柏/灌木占位与地面铺装材质，注入统一着色并生成地面光栅
 */
-export function applyCampus3to2FoliagePass(root) {
+export function applyCampus3to2FoliagePass(root, options = {}) {
   const fragBush = makeSolidFoliageBlock('bush');
   const fragCone = makeSolidFoliageBlock('cone');
   const fragHedge = makeSolidFoliageBlock('hedge');
@@ -988,6 +1021,7 @@ export function applyCampus3to2FoliagePass(root) {
   const stats = { coneMats: 0, hedgeMats: 0, bushMats: 0, barkMats: 0, lawnMats: 0, pavingMats: 0 };
 
   if (patchStandardMat(CAMPUS_LAWN_MAT, 'campus_t3_lawn_v8', LAWN_FRAGMENT_BLOCK)) stats.lawnMats++;
+  CAMPUS_HEDGE_MAT.shadowSide = THREE.DoubleSide;
   CAMPUS_HEDGE_MAT.userData._bakeHeightUV = true;
   if (patchStandardMat(CAMPUS_HEDGE_MAT, 'campus_t3_hedge_v15', fragHedge)) stats.hedgeMats++;
   if (patchStandardMat(CAMPUS_BARK_MAT, 'campus_t3_bark_v7', BARK_FRAGMENT_BLOCK)) stats.barkMats++;
@@ -1023,6 +1057,7 @@ export function applyCampus3to2FoliagePass(root) {
       }
 
       if (m.userData?.campusPhotinia) {
+        m.shadowSide = THREE.DoubleSide;
         m.userData._bakeHeightUV = true;
         if (patchStandardMat(m, 'campus_t3_photinia_v8', PHOTINIA_SHRUB_FRAGMENT_BLOCK)) stats.bushMats++;
         continue;
@@ -1053,6 +1088,7 @@ export function applyCampus3to2FoliagePass(root) {
       }
 
       if (gType === 'ConeGeometry' && hsl.h >= 0.16 && hsl.h <= 0.45 && hsl.s >= 0.18 && hsl.l <= 0.62) {
+        m.shadowSide = THREE.DoubleSide;
         if (patchStandardMat(m, 'campus_t3_cone_v7', fragCone)) stats.coneMats++;
         continue;
       }
@@ -1061,6 +1097,7 @@ export function applyCampus3to2FoliagePass(root) {
         (gType === 'IcosahedronGeometry' || gType === 'DodecahedronGeometry' || gType === 'SphereGeometry') &&
         hsl.h >= 0.20 && hsl.h <= 0.44 && hsl.s >= 0.28 && hsl.l >= 0.04 && hsl.l <= 0.58
       ) {
+        m.shadowSide = THREE.DoubleSide;
         m.color.copy(CAMPUS_HEDGE_MAT.color);
         m.userData._bakeHeightUV = true;
         if (patchStandardMat(m, 'campus_t3_bush_v8', fragBush)) stats.bushMats++;
@@ -1085,6 +1122,7 @@ export function applyCampus3to2FoliagePass(root) {
               obj.material = CAMPUS_HEDGE_MAT;
               stats.hedgeMats++;
             } else {
+              m.shadowSide = THREE.DoubleSide;
               m.color.copy(CAMPUS_HEDGE_MAT.color);
               m.userData._bakeHeightUV = true;
               if (patchStandardMat(m, 'campus_t3_hedge_v9', fragHedge)) stats.hedgeMats++;
@@ -1113,6 +1151,7 @@ export function applyCampus3to2FoliagePass(root) {
               obj.material = CAMPUS_HEDGE_MAT;
               stats.bushMats++;
             } else {
+              m.shadowSide = THREE.DoubleSide;
               m.color.copy(CAMPUS_HEDGE_MAT.color);
               m.userData._bakeHeightUV = true;
               if (patchStandardMat(m, 'campus_t3_hedge_v9', fragHedge)) stats.bushMats++;
@@ -1145,7 +1184,7 @@ export function applyCampus3to2FoliagePass(root) {
   const curbRes = buildUnifiedCampusLawnCurbs(root);
   stats.lawnCurbs = curbRes.stats;
 
-  const vegStats = buildCampusGroundRasterAndExtraFlora(root);
+  const vegStats = buildCampusGroundRasterAndExtraFlora(root, options);
   stats.extraTrees = vegStats.extraTrees;
   stats.lushShrubs = vegStats.lushShrubs;
   return stats;

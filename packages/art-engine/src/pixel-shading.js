@@ -72,9 +72,11 @@ const PX_VERT_SNOW_PARS = /* glsl */ `
 #define PX_HAS_WORLD_SNOW
 varying vec3 vPxWPos;
 varying vec3 vPxWNorm;
+#ifdef PX_ENABLE_GLASS
 varying vec2 vPxPaneUv;
 varying vec3 vPxPaneCell;
 varying float vPxUseLocalPane;
+#endif
 `;
 
 const PX_VERT_SNOW_PASS = /* glsl */ `
@@ -82,22 +84,28 @@ const PX_VERT_SNOW_PASS = /* glsl */ `
 {
   vec4 pxWp = vec4( transformed, 1.0 );
   vec3 pxWn = objectNormal;
-  vec3 pxObjCenter = ( modelMatrix * vec4( 0.0, 0.0, 0.0, 1.0 ) ).xyz;
-  vec3 pxLocalScaled = mat3( modelMatrix ) * transformed;
+  #ifdef PX_ENABLE_GLASS
+    vec3 pxObjCenter = ( modelMatrix * vec4( 0.0, 0.0, 0.0, 1.0 ) ).xyz;
+    vec3 pxLocalScaled = mat3( modelMatrix ) * transformed;
+  #endif
   #ifdef USE_INSTANCING
     pxWp = instanceMatrix * pxWp;
     pxWn = mat3( instanceMatrix ) * pxWn;
-    pxObjCenter = ( modelMatrix * vec4( instanceMatrix[ 3 ].xyz, 1.0 ) ).xyz;
-    pxLocalScaled = mat3( modelMatrix ) * ( mat3( instanceMatrix ) * transformed );
+    #ifdef PX_ENABLE_GLASS
+      pxObjCenter = ( modelMatrix * vec4( instanceMatrix[ 3 ].xyz, 1.0 ) ).xyz;
+      pxLocalScaled = mat3( modelMatrix ) * ( mat3( instanceMatrix ) * transformed );
+    #endif
   #endif
   pxWp = modelMatrix * pxWp;
   vPxWPos = pxWp.xyz;
   vPxWNorm = normalize( mat3( modelMatrix ) * pxWn );
-  float pxTrueW = 2.0 * max( abs( pxLocalScaled.x ), abs( pxLocalScaled.z ) );
-  float pxTrueH = 2.0 * abs( pxLocalScaled.y );
-  vPxPaneUv = uv;
-  vPxPaneCell = pxObjCenter;
-  vPxUseLocalPane = ( pxTrueW > 0.45 && pxTrueW < 5.8 && pxTrueH > 0.55 && pxTrueH < 5.5 ) ? 1.0 : 0.0;
+  #ifdef PX_ENABLE_GLASS
+    float pxTrueW = 2.0 * max( abs( pxLocalScaled.x ), abs( pxLocalScaled.z ) );
+    float pxTrueH = 2.0 * abs( pxLocalScaled.y );
+    vPxPaneUv = uv;
+    vPxPaneCell = pxObjCenter;
+    vPxUseLocalPane = ( pxTrueW > 0.45 && pxTrueW < 5.8 && pxTrueH > 0.55 && pxTrueH < 5.5 ) ? 1.0 : 0.0;
+  #endif
 }
 `;
 
@@ -119,17 +127,21 @@ uniform float uCamFocusDist;
 uniform float uSnowAmount;
 uniform float uSnowAllow;
 uniform float uPlaygroundFlood;
+#ifdef PX_ENABLE_GLASS
 uniform float uGlassMode;
 uniform samplerCube uGlassEnvMap;
 uniform float uGlassEnvMix;
 uniform vec3 uGlassEnvCenter;
 uniform vec3 uGlassEnvBoxHalf;
+#endif
 #ifdef PX_HAS_WORLD_SNOW
 varying vec3 vPxWPos;
 varying vec3 vPxWNorm;
+#ifdef PX_ENABLE_GLASS
 varying vec2 vPxPaneUv;
 varying vec3 vPxPaneCell;
 varying float vPxUseLocalPane;
+#endif
 #endif
 float pxSnowHash2( vec2 p ) {
   vec3 p3 = fract( vec3( p.xyx ) * 0.1031 );
@@ -277,6 +289,7 @@ vec3 pxToon( vec3 pbr, vec3 albedo, vec3 n, vec3 emissive, vec3 viewPos ) {
   // 2) 镀膜选色与背阴解耦：背阴面石材变暗但玻璃照样映亮天光；高饱和镀膜蓝玻自动做清透青钴蓝滤色，中性玻映原色蓝白，暗玻守深邃本体色；
   // 3) 三时段严格区分：白天上方晴空×下方建筑剪影、黄昏上方晚霞×下方暖影+初亮暖窗、夜晚严格零倒影转纯深蓝静窗+暖金发光！
   // uGlassMode: 1.0 = 建筑立面窗墙/幕墙；2.0 = 玻璃金字塔/天窗/入口雨棚（0 额外 DrawCall / 0 闪烁 / 全端稳锁 60 FPS）
+  #ifdef PX_ENABLE_GLASS
   if ( uGlassMode > 0.5 && vPxWPos.x < 1050.0 && vPxWPos.y > 0.6 && vPxWPos.y < 140.0 ) {
     vec3 wN = normalize( vPxWNorm );
     vec3 toCam = cameraPosition - vPxWPos;
@@ -306,12 +319,17 @@ vec3 pxToon( vec3 pbr, vec3 albedo, vec3 n, vec3 emissive, vec3 viewPos ) {
     vec2 wCell = floor( wGrid );
     vec2 wFrac = fract( wGrid );
     bool isExactPane = ( vPxUseLocalPane > 0.98 );
+    vec2 fwGrid = isExactPane ? fwidth( vPxPaneUv ) : fwidth( wGrid );
     if ( isExactPane ) {
       float instH = abs( wN.x ) > 0.5 ? vPxPaneCell.z : vPxPaneCell.x;
       wCell = vec2( floor( instH * 2.0 + 0.5 ), floor( vPxPaneCell.y * 2.0 + 0.5 ) );
       wFrac = clamp( vPxPaneUv, 0.0, 1.0 );
     }
-    float intFade = smoothstep( 235.0, 36.0, camDist );
+    // 屏幕导数奈奎斯特频带衰减：近/中景窗格 ≥10px 时 paneNyquist=1.00（100% 保持原貌），
+    // 远景（>120m）或正交俯视窗格缩至 ≤4px 时平滑归零逐格随机跳变，彻底根治远景/正交窗墙高频闪烁！
+    float gridPixelRate = max( fwGrid.x, fwGrid.y );
+    float paneNyquist = smoothstep( 0.42, 0.10, gridPixelRate );
+    float intFade = smoothstep( 210.0, 36.0, camDist ) * paneNyquist;
     float paneWarpX = ( pxSnowHash2( wCell + vec2( 11.3, 29.7 ) ) - 0.5 ) * 0.10 * intFade;
     float paneWarpY = ( pxSnowHash2( wCell + vec2( 47.9, 61.3 ) ) - 0.5 ) * 0.085 * intFade;
     float paneToneJitter = ( pxSnowHash2( wCell + vec2( 93.1, 7.4 ) ) - 0.5 ) * 0.14 * intFade;
@@ -333,16 +351,19 @@ vec3 pxToon( vec3 pbr, vec3 albedo, vec3 n, vec3 emissive, vec3 viewPos ) {
       float az = atan( archReflDir.z, archReflDir.x + 1e-5 );
       float wallSlide = dot( vPxWPos.xz, vec2( -wN.z, wN.x ) ) * 0.36;
       float oppX = az * 48.0 + wallSlide + paneWarpX * 26.0;
-      float bldgBlock = floor( oppX * 0.045 );
-      float bldgFrac = fract( oppX * 0.045 );
+      float bldgU = oppX * 0.045;
+      float bldgBlock = floor( bldgU );
+      float bldgFrac = fract( bldgU );
+      float bldgNyquist = smoothstep( 0.45, 0.10, fwidth( bldgU ) );
       float bldgH0 = pxSnowHash2( vec2( bldgBlock, 3.7 ) );
       float bldgH1 = pxSnowHash2( vec2( bldgBlock + 1.0, 3.7 ) );
-      // 相邻楼体屋顶高度在 9.5m ~ 20.5m 间呈真实阶梯起伏（偶留低矮庭院豁口让蓝天下探），边缘柔滑防锯齿
+      // 相邻楼体屋顶高度在 9.5m ~ 20.5m 间呈真实阶梯起伏（偶留低矮庭院豁口让蓝天下探），边缘柔滑且远景奈奎斯特收敛防锯齿
       float hCur = bldgH0 < 0.18 ? 7.8 : mix( 11.2, 20.4, bldgH0 );
       float hNxt = bldgH1 < 0.18 ? 7.8 : mix( 11.2, 20.4, bldgH1 );
-      float oppRoofY = mix( hCur, hNxt, smoothstep( 0.88, 1.0, bldgFrac ) );
-      // 低层树冠有机波浪剪影（高度 ~3.6m ~ 7.6m）
-      float treeTopY = 4.6 + 1.6 * sin( oppX * 0.24 + 0.8 ) + 0.9 * cos( oppX * 0.53 - 0.5 );
+      float oppRoofY = mix( 15.2, mix( hCur, hNxt, smoothstep( 0.86, 1.0, bldgFrac ) ), bldgNyquist );
+      // 低层树冠有机波浪剪影（高度 ~3.6m ~ 7.6m，带远景奈奎斯特衰减）
+      float treeWaveAA = smoothstep( 0.45, 0.12, fwidth( oppX * 0.085 ) );
+      float treeTopY = 4.6 + ( 1.6 * sin( oppX * 0.24 + 0.8 ) + 0.9 * cos( oppX * 0.53 - 0.5 ) ) * treeWaveAA;
 
       // fwidth 屏幕导数抗锯齿天际线切分（中高层 aboveSkyline=1 纯映天，中低层 aboveSkyline=0 映对面建筑！）
       float skyCutAA = clamp( fwidth( rayHitY - oppRoofY ) * 1.35 + 0.85, 0.85, 3.6 );
@@ -374,18 +395,24 @@ vec3 pxToon( vec3 pbr, vec3 albedo, vec3 n, vec3 emissive, vec3 viewPos ) {
       upperSky = mix( upperSky, antiSolarRich, antiSolarBand * 0.28 );
 
       // (d) 下方：对面建筑立面倒影（浅亮层间石材横带 × 深蓝窗格影带 × 屋顶暗檐 + 底层树冠剪影 + 广场亮底！）
-      // 全部条纹自带 fwidth() 自动平滑抗锯齿并在远景淡出，绝不闪烁！
+      // 全部条纹自带 fwidth() 真奈奎斯特抗锯齿并在超频时收敛到解析均值，绝不产生摩尔纹或闪烁！
       float oppFloorPhase = rayHitY * 0.28;
       float oppBayPhase = oppX * 0.26;
-      float floorAA = clamp( fwidth( oppFloorPhase ) * 1.5, 0.08, 0.48 );
-      float bayAA = clamp( fwidth( oppBayPhase ) * 1.5, 0.08, 0.48 );
+      float fwFloor = fwidth( oppFloorPhase );
+      float fwBay = fwidth( oppBayPhase );
+      float floorAA = clamp( fwFloor * 1.5, 0.08, 0.48 );
+      float bayAA = clamp( fwBay * 1.5, 0.08, 0.48 );
       float flrF = fract( oppFloorPhase );
       float bayF = fract( oppBayPhase );
-      // 层间受光浅石材横带（约占每层 36%）与深凹窗洞带（约占 64%），并随建筑块体明暗交替
-      float isSpandrel = 1.0 - smoothstep( 0.18 - floorAA, 0.18 + floorAA, flrF ) * ( 1.0 - smoothstep( 0.82 - floorAA, 0.82 + floorAA, flrF ) );
-      float isMullion = 1.0 - smoothstep( 0.14 - bayAA, 0.14 + bayAA, bayF ) * ( 1.0 - smoothstep( 0.86 - bayAA, 0.86 + bayAA, bayF ) );
+      // 层间受光浅石材横带（约占每层 36%）与深凹窗洞带（约占 64%），超奈奎斯特频率平滑收敛至均值（0.36/0.28）
+      float rawSpandrel = 1.0 - smoothstep( 0.18 - floorAA, 0.18 + floorAA, flrF ) * ( 1.0 - smoothstep( 0.82 - floorAA, 0.82 + floorAA, flrF ) );
+      float rawMullion = 1.0 - smoothstep( 0.14 - bayAA, 0.14 + bayAA, bayF ) * ( 1.0 - smoothstep( 0.86 - bayAA, 0.86 + bayAA, bayF ) );
+      float isSpandrel = mix( 0.36, rawSpandrel, smoothstep( 0.52, 0.14, fwFloor ) );
+      float isMullion = mix( 0.28, rawMullion, smoothstep( 0.52, 0.14, fwBay ) );
       float oppStructMask = clamp( max( isSpandrel, isMullion * 0.72 ), 0.0, 1.0 ) * intFade;
-      float bldgSunLit = 0.76 + 0.38 * pxSnowHash2( vec2( bldgBlock, 11.1 ) );
+      float lit0 = 0.76 + 0.38 * pxSnowHash2( vec2( bldgBlock, 11.1 ) );
+      float lit1 = 0.76 + 0.38 * pxSnowHash2( vec2( bldgBlock + 1.0, 11.1 ) );
+      float bldgSunLit = mix( 0.95, mix( lit0, lit1, smoothstep( 0.84, 1.0, bldgFrac ) ), bldgNyquist );
       // 对面楼浅石材反射（实拍里那种发亮的浅银米石带！）vs 对面深凹窗洞/阴影带（深钢蓝！）
       vec3 oppStoneDay = vec3( 0.64, 0.78, 0.90 ) * bldgSunLit;
       vec3 oppWinDay   = vec3( 0.14, 0.30, 0.48 ) * bldgSunLit;
@@ -485,7 +512,7 @@ vec3 pxToon( vec3 pbr, vec3 albedo, vec3 n, vec3 emissive, vec3 viewPos ) {
         float rOn = pxSnowHash2( wCell + vec2( 17.3, 41.9 ) );
         float rCol = pxSnowHash2( wCell + vec2( 83.1, 19.7 ) );
         float thresh = mix( 0.66, 0.36, clamp( 1.0 - uDayFactor, 0.0, 1.0 ) );
-        isLit = step( thresh, rOn );
+        isLit = mix( ( 1.0 - thresh ) * 0.65, step( thresh, rOn ), smoothstep( 0.58, 0.18, gridPixelRate ) );
         winCol = rCol < 0.66
           ? vec3( 1.05, 0.78, 0.38 )   // 温馨琥珀暖黄
           : ( rCol < 0.88 ? vec3( 1.08, 0.92, 0.66 ) : vec3( 0.66, 0.84, 1.05 ) ); // 书桌暖白 / 偶见自习清白
@@ -526,6 +553,7 @@ vec3 pxToon( vec3 pbr, vec3 albedo, vec3 n, vec3 emissive, vec3 viewPos ) {
     }
   }
   #endif
+  #endif
   #if NUM_POINT_LIGHTS > 0
     // 夜景路灯/小操场补光：连续平滑受光避免地面生硬台阶圈（变量声明于 unroll 循环外防多光源重定义！）
     IncidentLight pl;
@@ -555,16 +583,20 @@ vec3 pxToon( vec3 pbr, vec3 albedo, vec3 n, vec3 emissive, vec3 viewPos ) {
     col += base * RECIPROCAL_PI * sacc;
   #endif
   col += emissive;
+  if ( uPxMix >= 0.995 ) return col;
   return mix( pbr, col, uPxMix );
 }
 `;
 
-function wrapCacheKey(mat, prevCompile, suffix) {
+function wrapCacheKey(mat, prevCompile, suffixOrFn) {
   const prevKey = mat.customProgramCacheKey;
   const hasCustom = typeof prevKey === 'function' && prevKey !== THREE.Material.prototype.customProgramCacheKey;
   // 没有自定义 key 时，three 默认用 onBeforeCompile.toString() 区分程序；这里保留原函数源码，避免不同片区的自定义着色器撞同一个程序
   const prevSrc = typeof prevCompile === 'function' ? prevCompile.toString() : '';
-  mat.customProgramCacheKey = hasCustom ? () => prevKey.call(mat) + suffix : () => prevSrc + suffix;
+  const getSuffix = typeof suffixOrFn === 'function' ? suffixOrFn : () => suffixOrFn;
+  mat.customProgramCacheKey = hasCustom
+    ? () => prevKey.call(mat) + getSuffix(mat)
+    : () => prevSrc + getSuffix(mat);
 }
 
 function patchToon(mat) {
@@ -586,28 +618,64 @@ function patchToon(mat) {
     shader.uniforms.uSnowAllow = { value: allowSnow ? 1.0 : 0.0 };
     const isSkylightGlass = !!(mat.userData && (mat.userData._isSkylightGlass || mat.userData._archGlassPreset === 'frost_white'));
     const isWindowGlass = !isSkylightGlass && !!(mat.userData && (mat.userData._archGlassPreset || mat.userData._isWindowGlass));
-    shader.uniforms.uGlassMode = { value: isSkylightGlass ? 2.0 : (isWindowGlass ? 1.0 : 0.0) };
+    const isGlass = isSkylightGlass || isWindowGlass;
+    if (isGlass) {
+      shader.uniforms.uGlassMode = { value: isSkylightGlass ? 2.0 : 1.0 };
+    }
     let vs = shader.vertexShader;
     let fs = shader.fragmentShader;
     if (!fs.includes('#include <opaque_fragment>') || !fs.includes('#include <shadowmap_pars_fragment>')) return;
+    const definesPrefix = isGlass ? '#define PX_ENABLE_GLASS\n' : '';
     if (vs.includes('#include <common>') && vs.includes('#include <worldpos_vertex>') && !vs.includes('vPxWPos')) {
-      vs = vs
+      vs = definesPrefix + vs
         .replace('#include <common>', '#include <common>\n' + PX_VERT_SNOW_PARS)
         .replace('#include <worldpos_vertex>', PX_VERT_SNOW_PASS);
       shader.vertexShader = vs;
-      fs = '#define PX_HAS_WORLD_SNOW\n' + fs;
+      fs = '#define PX_HAS_WORLD_SNOW\n' + definesPrefix + fs;
+    } else if (definesPrefix) {
+      fs = definesPrefix + fs;
     }
     fs = fs.replace('#include <shadowmap_pars_fragment>', '#include <shadowmap_pars_fragment>\n' + PX_FRAG_PARS);
     const emissive = fs.includes('totalEmissiveRadiance') ? 'totalEmissiveRadiance' : 'vec3( 0.0 )';
-    fs = fs.replace(
-      '#include <opaque_fragment>',
-      `outgoingLight = pxToon( outgoingLight, diffuseColor.rgb, normal, ${emissive}, vViewPosition );
+    // 零画质损提速：默认 normal/high 档 uPxMix == 1.0，直接用 uniform 分支跳过 Three.js 原生 PBR/Lambert/Phong 光照块与重复的第一次 5-tap 阴影采样，
+    // 仅在 ultra 混合模式（uPxMix = 0.36）或直出模式（uPxMix = 0）执行原生 PBR；画面 100% 逐像素等价！
+    const lightTag = fs.includes('#include <lights_physical_fragment>')
+      ? '#include <lights_physical_fragment>'
+      : (fs.includes('#include <lights_lambert_fragment>')
+        ? '#include <lights_lambert_fragment>'
+        : (fs.includes('#include <lights_phong_fragment>') ? '#include <lights_phong_fragment>' : ''));
+    const lightIdx = lightTag ? fs.indexOf(lightTag) : -1;
+    const opaqueIdx = fs.indexOf('#include <opaque_fragment>');
+    const midSlice = (lightIdx >= 0 && opaqueIdx > lightIdx) ? fs.slice(lightIdx, opaqueIdx) : '';
+    const afterOpaque = opaqueIdx >= 0 ? fs.slice(opaqueIdx + '#include <opaque_fragment>'.length) : '';
+    const afterNeedsLightLocals = /\b(geometryPosition|geometryViewDir|geometryClearcoatNormal|reflectedLight|totalDiffuse|totalSpecular)\b|\bmaterial\./.test(afterOpaque);
+    const outDeclMatches = midSlice.match(/\bvec3\s+outgoingLight\s*=/g);
+    if (lightIdx >= 0 && opaqueIdx > lightIdx && !afterNeedsLightLocals && outDeclMatches && outDeclMatches.length === 1) {
+      const patchedMid = midSlice.replace(/\bvec3\s+outgoingLight\s*=/, 'outgoingLight =');
+      fs = fs.slice(0, lightIdx)
+        + 'vec3 outgoingLight = vec3( 0.0 );\nif ( uPxMix < 0.995 ) {\n'
+        + patchedMid
+        + '}\nvec3 geometryNormal = normal;\n'
+        + `outgoingLight = pxToon( outgoingLight, diffuseColor.rgb, normal, ${emissive}, vViewPosition );\n`
+        + '#include <opaque_fragment>\n'
+        + alphaStmt
+        + fs.slice(opaqueIdx + '#include <opaque_fragment>'.length);
+    } else {
+      fs = fs.replace(
+        '#include <opaque_fragment>',
+        `outgoingLight = pxToon( outgoingLight, diffuseColor.rgb, normal, ${emissive}, vViewPosition );
 #include <opaque_fragment>
 ${alphaStmt}`
-    );
+      );
+    }
     shader.fragmentShader = fs;
   };
-  wrapCacheKey(mat, prev, transparent ? '|pxToonT8' : (isBike ? '|pxToonBike5' : '|pxToon7'));
+  wrapCacheKey(mat, prev, (m) => {
+    const ud = m?.userData;
+    const hasGlass = !!(ud && (ud._isSkylightGlass || ud._archGlassPreset || ud._isWindowGlass));
+    const base = transparent ? '|pxToonT9' : (isBike ? '|pxToonBike6' : '|pxToon8');
+    return `${base}${hasGlass ? 'G' : ''}`;
+  });
   mat.userData._pxShade = 'toon';
   mat.needsUpdate = true;
 }

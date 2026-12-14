@@ -1,56 +1,68 @@
 import * as THREE from '../../../../vendor/three/build/three.module.js';
 
 /**
- * 《航迹协议 · BUAA VALOR》纯第一人称 FPS 控制器
- * - PC：PointerLock 鼠键直控 + 瓦罗兰特急停移动模型（高起停阻尼、Shift 静步、Ctrl 下蹲降眼高、Space 跳跃攀箱）
- * - 移动端：兼容虚拟摇杆 + 右半屏划屏瞄准 + 触控动作接口
- * - 复用校园 getGroundHeight + 战区静态/掩体/屏障碰撞体系
+ * 《猫鼠北航 · BUAA CAT & MOUSE》双视角丝滑控制器（第一人称 FPS ↔ 越肩第三人称 TPS 自由切换）
+ * - 双方玩家随时按 V 键（或手机触控按钮）在「沉浸第一人称」与「越肩第三人称」间 0ms 无缝切换
+ * - 第三人称内置防穿墙射线回拉（world.raycastStatic），绝不穿进宿舍楼、汽车或灌木内部
+ * - 动态支持：角色基础速度、闪电水加速、迷你奶茶缩身眼高、维C弹跳汁高跳上车顶、金光护盾击退与泡泡禁闭观望
  */
 
 const EYE_STAND = 1.54;
 const EYE_CROUCH = 0.88;
 const PLAYER_RADIUS = 0.38;
-const BASE_RUN_SPEED = 5.75;
-const WALK_SPEED = 3.15;
-const CROUCH_SPEED = 2.65;
-const JUMP_SPEED = 6.55;
 const GRAVITY = 18.6;
+const TPS_DESIRED_DIST = 3.15;
+const TPS_SHOULDER_RIGHT = 0.36;
+const TPS_UP_OFFSET = 0.30;
 
 export class ShooterFPSController {
   constructor(domElement, world) {
     this.domElement = domElement;
     this.world = world;
 
-    // 第一人称武器使用独立前景清深场景渲染，世界相机 near=0.14 既倍增深度精度防远景闪烁，far=225 精准覆盖公寓战区全长(211m)及周边天际线
-    this.camera = new THREE.PerspectiveCamera(75, window.innerWidth / Math.max(1, window.innerHeight), 0.14, 225);
+    this.camera = new THREE.PerspectiveCamera(75, window.innerWidth / Math.max(1, window.innerHeight), 0.14, 235);
     this.camera.rotation.order = 'YXZ';
 
-    this.position = new THREE.Vector3(-22, 0.08, -179); // 脚底世界坐标
+    this.position = new THREE.Vector3(-22, 0.08, -179);
     this.velocity = new THREE.Vector3();
-    this.yaw = 0;       // 0 表示面朝 -Z（正北）
-    this.pitch = 0;     // 俯仰角 [-1.42, +1.42]
+    this.yaw = 0;
+    this.pitch = 0;
     this.eyeHeight = EYE_STAND;
+    this.eyeScale = 1.0;
     this.grounded = true;
     this.crouching = false;
     this.walking = false;
 
-    // 技能动力学状态
+    // 双视角切换状态：默认越肩第三人称（直接展示猫耳/鼠耳/变身与地形视野），按 V 自由切第一人称
+    this.viewMode = 'tps'; // 'tps' | 'fps'
+    this._tpsDist = TPS_DESIRED_DIST;
+    this._tmpPivot = new THREE.Vector3();
+    this._tmpDesired = new THREE.Vector3();
+    this._tmpRayDir = new THREE.Vector3();
+
+    // 技能/饮料动力学状态
     this.dashVel = new THREE.Vector3();
     this.dashTime = 0;
+    this.knockVel = new THREE.Vector3();
+    this.knockTime = 0;
     this.concussTime = 0;
-    this.slowFactor = 1.0;
     this.stimBoost = false;
     this.jumpPadCd = 0;
     this.onJumpPad = null;
+    this.onJump = null;
+    this.onViewModeChange = null;
 
-    // 视角冲击/后坐力叠加（与手动鼠标解耦，停火可平滑回正）
-    this.recoilPitchOffset = 0;
-    this.recoilYawOffset = 0;
-    this.deathFallActive = false;
-    this.deathFallElapsed = 0;
-    this.deathRollSign = 1;
-    this.deathCamRoll = 0;
-    this.deathPitchBoost = 0;
+    // 动态参数（由 match 每帧同步）
+    this.baseRunSpeed = 6.05;
+    this.baseWalkSpeed = 3.35;
+    this.baseCrouchSpeed = 3.15;
+    this.baseJumpSpeed = 6.85;
+    this.speedMul = 1.0;
+    this.jumpMul = 1.0;
+    this.immuneSlow = false;
+    this.actorTeam = 'mouse';
+    this.bubbleLocked = false; // 被泡泡困住或淘汰观战时不可移动，但可 360° 自由转镜头看队友！
+
     this.targetFov = 75;
     this.sensitivity = 0.0021;
 
@@ -66,7 +78,7 @@ export class ShooterFPSController {
     this.onPointerLockError = null;
     this.enabled = false;
     this.allowLook = true;
-    this.frozen = false; // 回合结束或死亡冻结
+    this.frozen = false;
     this._attached = false;
     this._lockVerifyTimer = 0;
     this._draggingFallback = false;
@@ -125,13 +137,15 @@ export class ShooterFPSController {
     };
     this._onMouseMove = (e) => {
       if (!this.enabled || !this.allowLook) return;
+      const minPitch = this.viewMode === 'tps' ? -0.95 : -1.40;
+      const maxPitch = this.viewMode === 'tps' ? 0.85 : 1.40;
       if (this.pointerLocked) {
         const fovMul = this.camera.fov / 75;
         this.yaw -= e.movementX * this.sensitivity * fovMul;
         this.pitch = THREE.MathUtils.clamp(
           this.pitch - e.movementY * this.sensitivity * fovMul,
-          -1.42,
-          1.42
+          minPitch,
+          maxPitch
         );
       } else if (this._draggingFallback && this._dragPointerId == null) {
         if (typeof e.buttons === 'number' && e.buttons === 0) {
@@ -147,12 +161,35 @@ export class ShooterFPSController {
     };
   }
 
+  toggleViewMode() {
+    this.viewMode = this.viewMode === 'tps' ? 'fps' : 'tps';
+    if (this.viewMode === 'tps') {
+      this.pitch = THREE.MathUtils.clamp(this.pitch, -0.95, 0.85);
+    }
+    this.onViewModeChange?.(this.viewMode);
+    return this.viewMode;
+  }
+
+  setViewMode(mode) {
+    const next = mode === 'fps' ? 'fps' : 'tps';
+    if (this.viewMode !== next) {
+      this.viewMode = next;
+      if (this.viewMode === 'tps') {
+        this.pitch = THREE.MathUtils.clamp(this.pitch, -0.95, 0.85);
+      }
+      this.onViewModeChange?.(this.viewMode);
+    }
+    return this.viewMode;
+  }
+
   _applyDragDelta(dx, dy) {
     if (!this.enabled || !this.allowLook || this.pointerLocked) return;
+    const minPitch = this.viewMode === 'tps' ? -0.95 : -1.40;
+    const maxPitch = this.viewMode === 'tps' ? 0.85 : 1.40;
     const fovMul = this.camera.fov / 75;
     const sens = this.sensitivity * this.dragSensitivityMul * fovMul;
     this.yaw -= dx * sens;
-    this.pitch = THREE.MathUtils.clamp(this.pitch - dy * sens, -1.42, 1.42);
+    this.pitch = THREE.MathUtils.clamp(this.pitch - dy * sens, minPitch, maxPitch);
   }
 
   startDragLook(clientX, clientY, pointerId = null) {
@@ -250,9 +287,7 @@ export class ShooterFPSController {
     }
     try {
       const ret = this.domElement.requestPointerLock();
-      if (fromUserGesture) {
-        this._scheduleLockVerify();
-      }
+      if (fromUserGesture) this._scheduleLockVerify();
       if (ret && typeof ret.then === 'function') {
         Promise.resolve(ret).then(() => {
           if (!this.enabled) return;
@@ -314,15 +349,20 @@ export class ShooterFPSController {
 
   addTouchLook(dx, dy) {
     if (!this.enabled || !this.allowLook) return;
+    const minPitch = this.viewMode === 'tps' ? -0.95 : -1.40;
+    const maxPitch = this.viewMode === 'tps' ? 0.85 : 1.40;
     const fovMul = this.camera.fov / 75;
     this.yaw -= dx * 0.0046 * fovMul;
-    this.pitch = THREE.MathUtils.clamp(this.pitch - dy * 0.0042 * fovMul, -1.42, 1.42);
+    this.pitch = THREE.MathUtils.clamp(this.pitch - dy * 0.0042 * fovMul, minPitch, maxPitch);
   }
 
   triggerJump() {
-    if (this.grounded && !this.frozen) {
-      this.velocity.y = JUMP_SPEED;
+    if (this.grounded && !this.frozen && !this.bubbleLocked) {
+      this.keyToggleCrouch = false;
+      this.crouching = false;
+      this.velocity.y = this.baseJumpSpeed * this.jumpMul;
       this.grounded = false;
+      this.onJump?.(this.jumpMul > 1.25);
     }
   }
 
@@ -332,54 +372,38 @@ export class ShooterFPSController {
     this.velocity.set(0, 0, 0);
     this.dashVel.set(0, 0, 0);
     this.dashTime = 0;
+    this.knockVel.set(0, 0, 0);
+    this.knockTime = 0;
     this.concussTime = 0;
     this.yaw = yaw;
-    this.pitch = 0;
-    this.recoilPitchOffset = 0;
-    this.recoilYawOffset = 0;
-    this.deathFallActive = false;
-    this.deathFallElapsed = 0;
-    this.deathCamRoll = 0;
-    this.deathPitchBoost = 0;
+    this.pitch = this.viewMode === 'tps' ? -0.14 : 0;
     this.eyeHeight = EYE_STAND;
+    this.eyeScale = 1.0;
     this.grounded = true;
     this.crouching = false;
     this.touchCrouch = false;
     this.keyToggleCrouch = false;
-    this._syncCamera();
+    this.bubbleLocked = false;
+    this._tpsDist = TPS_DESIRED_DIST;
+    this._syncCamera(0.016);
   }
 
-  /**
-   * 玩家被击杀时触发第一人称倒地跌落镜头（眼高降至地面 0.28m + 侧倾滚转 + 仰望天空）
-   */
-  triggerDeathFall(attackerPos = null) {
-    this.deathFallActive = true;
-    this.deathFallElapsed = 0;
-    let sign = Math.random() < 0.5 ? -1 : 1;
-    if (attackerPos) {
-      const dx = attackerPos.x - this.position.x;
-      const dz = attackerPos.z - this.position.z;
-      const rightX = Math.cos(this.yaw);
-      const rightZ = -Math.sin(this.yaw);
-      sign = (dx * rightX + dz * rightZ) >= 0 ? -1 : 1;
-    }
-    this.deathRollSign = sign;
-  }
-
-  applyDash(speed = 19.5, duration = 0.24) {
+  applyDash(speed = 16.0, duration = 0.28, forceForward = false) {
     const forward = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
     const right = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
     let inZ = 0, inX = 0;
-    if (this.keys.has('KeyW')) inZ += 1;
-    if (this.keys.has('KeyS')) inZ -= 1;
-    if (this.keys.has('KeyD')) inX += 1;
-    if (this.keys.has('KeyA')) inX -= 1;
-    if (Math.abs(this.touchMove.x) > 0.1 || Math.abs(this.touchMove.z) > 0.1) {
-      inX = this.touchMove.x;
-      inZ = -this.touchMove.z;
+    if (!forceForward) {
+      if (this.keys.has('KeyW')) inZ += 1;
+      if (this.keys.has('KeyS')) inZ -= 1;
+      if (this.keys.has('KeyD')) inX += 1;
+      if (this.keys.has('KeyA')) inX -= 1;
+      if (Math.abs(this.touchMove.x) > 0.1 || Math.abs(this.touchMove.z) > 0.1) {
+        inX = this.touchMove.x;
+        inZ = -this.touchMove.z;
+      }
     }
     const dir = new THREE.Vector3();
-    if (Math.abs(inX) < 0.05 && Math.abs(inZ) < 0.05) {
+    if (forceForward || (Math.abs(inX) < 0.05 && Math.abs(inZ) < 0.05)) {
       dir.copy(forward);
     } else {
       dir.addScaledVector(forward, inZ).addScaledVector(right, inX).normalize();
@@ -388,14 +412,18 @@ export class ShooterFPSController {
     this.dashTime = duration;
   }
 
+  applyKnockback(vx, vy, vz, duration = 0.34) {
+    this.knockVel.set(vx, 0, vz);
+    this.knockTime = duration;
+    if (vy > 0) {
+      this.velocity.y = Math.max(this.velocity.y, vy);
+      this.grounded = false;
+    }
+  }
+
   applyUpdraft(vy = 10.6) {
     this.velocity.y = vy;
     this.grounded = false;
-  }
-
-  applyRecoilKick(pitchRad, yawRad) {
-    this.recoilPitchOffset = Math.min(0.28, this.recoilPitchOffset + pitchRad);
-    this.recoilYawOffset = THREE.MathUtils.clamp(this.recoilYawOffset + yawRad, -0.16, 0.16);
   }
 
   setTargetFov(fov) {
@@ -408,60 +436,43 @@ export class ShooterFPSController {
   }
 
   getEyePosition(out = new THREE.Vector3()) {
-    return out.set(this.position.x, this.position.y + this.eyeHeight, this.position.z);
+    return out.set(this.position.x, this.position.y + this.eyeHeight * this.eyeScale, this.position.z);
   }
 
   getForwardDirection(out = new THREE.Vector3()) {
-    this.camera.getWorldDirection(out);
-    return out;
+    const cp = Math.cos(this.pitch);
+    return out.set(-Math.sin(this.yaw) * cp, Math.sin(this.pitch), -Math.cos(this.yaw) * cp).normalize();
   }
 
   getHorizontalSpeed() {
     return Math.hypot(this.velocity.x, this.velocity.z);
   }
 
-  update(dt, weaponSpeedMul = 1.0, recoilRecoverRate = 6.5) {
-    // 1. FOV 平滑插值（开镜/狙击镜丝滑缩放）
+  update(dt) {
+    // 1. FOV 平滑插值（闪电水疾跑 FOV 略微拉宽更有速度感！）
     if (Math.abs(this.camera.fov - this.targetFov) > 0.05) {
-      this.camera.fov += (this.targetFov - this.camera.fov) * (1 - Math.exp(-16 * dt));
+      this.camera.fov += (this.targetFov - this.camera.fov) * (1 - Math.exp(-12 * dt));
       this.camera.updateProjectionMatrix();
     }
-
-    // 2. 后坐力视角偏移快速回正
-    const recDecay = Math.exp(-recoilRecoverRate * dt);
-    this.recoilPitchOffset *= recDecay;
-    this.recoilYawOffset *= recDecay;
-    if (Math.abs(this.recoilPitchOffset) < 0.0002) this.recoilPitchOffset = 0;
-    if (Math.abs(this.recoilYawOffset) < 0.0002) this.recoilYawOffset = 0;
 
     if (this.concussTime > 0) this.concussTime = Math.max(0, this.concussTime - dt);
     if (this.jumpPadCd > 0) this.jumpPadCd = Math.max(0, this.jumpPadCd - dt);
 
-    // 检测光子跃迁跳板：脚踩即弹射上高台
-    if (!this.frozen && this.enabled && this.world && this.jumpPadCd <= 0) {
-      const jp = this.world.checkJumpPad(this.position.x, this.position.y, this.position.z);
-      if (jp) {
-        this.jumpPadCd = 0.85;
-        this.velocity.set(jp.vx, jp.vy, jp.vz);
-        this.grounded = false;
-        if (this.onJumpPad) this.onJumpPad(jp);
-      }
-    }
+    const canMove = !this.frozen && !this.bubbleLocked && this.enabled;
 
-    // 3. 移动与急停解算（支持按住 Ctrl 下蹲、按 Z 一键切换蹲/站避免浏览器 Ctrl+W 误关页、移动端触控蹲）
-    if (!this.frozen && this.enabled) {
+    if (canMove) {
       this.crouching = this.touchCrouch || this.keyToggleCrouch || this.keys.has('ControlLeft') || this.keys.has('ControlRight');
       this.walking = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
 
       const targetEye = this.crouching ? EYE_CROUCH : EYE_STAND;
       this.eyeHeight += (targetEye - this.eyeHeight) * (1 - Math.exp(-16 * dt));
 
-      const inSlow = this.world ? this.world.isInsideSlowZone(this.position.x, this.position.z) : false;
-      const slowMul = (inSlow ? 0.52 : 1.0) * (this.concussTime > 0 ? 0.65 : 1.0) * (this.stimBoost ? 1.14 : 1.0);
+      const inSlow = (!this.immuneSlow && this.world) ? this.world.isInsideSlowZone(this.position.x, this.position.z, this.actorTeam) : false;
+      const slowMul = (inSlow ? 0.50 : 1.0) * (this.concussTime > 0 ? 0.58 : 1.0) * this.speedMul;
 
-      let maxSpeed = BASE_RUN_SPEED * weaponSpeedMul;
-      if (this.crouching) maxSpeed = CROUCH_SPEED * weaponSpeedMul;
-      else if (this.walking) maxSpeed = WALK_SPEED * weaponSpeedMul;
+      let maxSpeed = this.baseRunSpeed;
+      if (this.crouching) maxSpeed = this.baseCrouchSpeed;
+      else if (this.walking && !this.catSprintHeld) maxSpeed = this.baseWalkSpeed;
       maxSpeed *= slowMul;
 
       let inZ = 0, inX = 0;
@@ -491,13 +502,16 @@ export class ShooterFPSController {
         wishZ = 0;
       }
 
-      if (this.dashTime > 0) {
+      if (this.knockTime > 0) {
+        this.knockTime = Math.max(0, this.knockTime - dt);
+        this.velocity.x = this.knockVel.x;
+        this.velocity.z = this.knockVel.z;
+      } else if (this.dashTime > 0) {
         this.dashTime = Math.max(0, this.dashTime - dt);
         this.velocity.x = this.dashVel.x;
         this.velocity.z = this.dashVel.z;
       } else {
-        // 瓦罗兰特极利落急停：起停响应快，反方向急停 80ms 内精准停步
-        const rate = this.grounded ? (wishLen > 0.05 ? 26.0 : 34.0) : 5.5;
+        const rate = this.grounded ? (wishLen > 0.05 ? 22.0 : 28.0) : 6.0;
         const alpha = 1 - Math.exp(-rate * dt);
         this.velocity.x += (wishX - this.velocity.x) * alpha;
         this.velocity.z += (wishZ - this.velocity.z) * alpha;
@@ -507,30 +521,16 @@ export class ShooterFPSController {
         }
       }
 
-      // 跳跃（起跳自动解除 Z 切换蹲伏）
       if (this.keys.has('Space') && this.grounded) {
-        this.keyToggleCrouch = false;
-        this.crouching = false;
-        this.velocity.y = JUMP_SPEED;
-        this.grounded = false;
+        this.triggerJump();
       }
     } else {
-      this.velocity.x *= Math.exp(-18 * dt);
-      this.velocity.z *= Math.exp(-18 * dt);
-      if (this.deathFallActive) {
-        this.deathFallElapsed += dt;
-        const p = Math.min(1, this.deathFallElapsed / 0.42);
-        const ease = 1 - Math.pow(1 - p, 2);
-        const thudP = Math.max(0, Math.min(1, (this.deathFallElapsed - 0.36) / 0.16));
-        const bounce = Math.sin(thudP * Math.PI) * 0.05;
-        const targetEye = 0.28 + bounce;
-        this.eyeHeight += (targetEye - this.eyeHeight) * (1 - Math.exp(-14 * dt));
-        this.deathCamRoll = this.deathRollSign * 0.52 * ease;
-        this.deathPitchBoost = 0.26 * ease;
-      }
+      this.velocity.x *= Math.exp(-16 * dt);
+      this.velocity.z *= Math.exp(-16 * dt);
+      this.crouching = false;
     }
 
-    // 4. 水平分轴滑动碰撞
+    // 水平分轴滑动碰撞
     const nx = this.position.x + this.velocity.x * dt;
     if (!this.world || !this.world.isPositionBlocked(nx, this.position.z, PLAYER_RADIUS, this.position.y, this.crouching)) {
       this.position.x = nx;
@@ -544,7 +544,7 @@ export class ShooterFPSController {
       this.velocity.z = 0;
     }
 
-    // 5. 垂直重力与地面/斜坡/二层平台平滑贴合（下坡防弹跳吸附）
+    // 垂直重力与地面/校巴车顶/灌木顶平滑贴合
     const wasGrounded = this.grounded;
     this.velocity.y -= GRAVITY * dt;
     this.position.y += this.velocity.y * dt;
@@ -557,14 +557,76 @@ export class ShooterFPSController {
       this.grounded = false;
     }
 
-    this._syncCamera();
+    this._syncCamera(dt);
   }
 
-  _syncCamera() {
-    this.camera.position.set(this.position.x, this.position.y + this.eyeHeight, this.position.z);
-    const totalPitch = THREE.MathUtils.clamp(this.pitch + this.recoilPitchOffset + (this.deathPitchBoost || 0), -1.46, 1.46);
-    const totalYaw = this.yaw + this.recoilYawOffset;
-    this.camera.rotation.set(totalPitch, totalYaw, this.deathCamRoll || 0, 'YXZ');
+  _syncCamera(dt = 0.016) {
+    const effEye = Math.max(0.68, this.eyeHeight * this.eyeScale);
+    const useTps = this.viewMode === 'tps' || this.bubbleLocked;
+
+    if (!useTps) {
+      this.camera.position.set(this.position.x, this.position.y + effEye, this.position.z);
+      this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
+      this.camera.updateMatrixWorld();
+      return;
+    }
+
+    // 越肩第三人称：带射线防穿墙平滑回拉（零穿模、零跳闪）
+    const cp = Math.cos(this.pitch);
+    const fwdX = -Math.sin(this.yaw) * cp;
+    const fwdY = Math.sin(this.pitch);
+    const fwdZ = -Math.cos(this.yaw) * cp;
+    const rightX = Math.cos(this.yaw);
+    const rightZ = -Math.sin(this.yaw);
+
+    const shoulderOff = this.bubbleLocked ? 0.0 : TPS_SHOULDER_RIGHT;
+    const desiredPull = this.bubbleLocked ? 4.3 : TPS_DESIRED_DIST;
+
+    this._tmpPivot.set(
+      this.position.x + rightX * shoulderOff,
+      this.position.y + effEye * 0.94 + 0.14,
+      this.position.z + rightZ * shoulderOff
+    );
+    this._tmpDesired.set(
+      this._tmpPivot.x - fwdX * desiredPull,
+      Math.max(this.position.y + 0.45, this._tmpPivot.y - fwdY * desiredPull + TPS_UP_OFFSET),
+      this._tmpPivot.z - fwdZ * desiredPull
+    );
+
+    this._tmpRayDir.copy(this._tmpDesired).sub(this._tmpPivot);
+    const fullDist = this._tmpRayDir.length();
+    let clampedDist = fullDist;
+    if (fullDist > 0.05 && this.world) {
+      this._tmpRayDir.divideScalar(fullDist);
+      const hit = this.world.raycastStatic(this._tmpPivot, this._tmpRayDir, fullDist + 0.2);
+      if (hit && hit.dist < fullDist) {
+        clampedDist = Math.max(0.55, hit.dist - 0.24);
+      }
+      // 二次碰撞步进防穿售货机/雨棚/窄门洞
+      const steps = 6;
+      for (let i = 1; i <= steps; i++) {
+        const d = (clampedDist * i) / steps;
+        const cx = this._tmpPivot.x + this._tmpRayDir.x * d;
+        const cy = this._tmpPivot.y + this._tmpRayDir.y * d;
+        const cz = this._tmpPivot.z + this._tmpRayDir.z * d;
+        if (this.world.isPositionBlocked(cx, cz, 0.30, Math.max(0.1, cy - 0.45), false)) {
+          clampedDist = Math.max(0.55, d - 0.26);
+          break;
+        }
+      }
+    } else if (fullDist > 0.05) {
+      this._tmpRayDir.divideScalar(fullDist);
+    }
+
+    const lerpRate = clampedDist < this._tpsDist ? 26.0 : 10.0;
+    this._tpsDist += (clampedDist - this._tpsDist) * (1 - Math.exp(-lerpRate * Math.max(0.001, dt)));
+
+    this.camera.position.copy(this._tmpPivot).addScaledVector(this._tmpRayDir, this._tpsDist);
+    this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
     this.camera.updateMatrixWorld();
   }
+
+  // 兼容旧接口空方法
+  triggerDeathFall() {}
+  applyRecoilKick() {}
 }

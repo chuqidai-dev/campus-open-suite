@@ -58,9 +58,20 @@ async function runGate2AStatic(mapId) {
   zoneContracts = loaded.zoneContracts;
   for (const e of loaded.errors) errors.push(e);
 
+  const redlinePath = path.join(mf.specsDir || path.join(mf.dir, 'specs'), 'redline.json');
+  let redlineSpec = null;
+  if (fs.existsSync(redlinePath)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(redlinePath, 'utf8'));
+      if (Array.isArray(parsed?.redlinePoly) && parsed.redlinePoly.length >= 3) redlineSpec = parsed;
+    } catch (err) {
+      errors.push(`REDLINE_JSON_ERR: ${String(err?.message || err)}`);
+    }
+  }
+
   if (!mf.planPath) {
     warnings.push(`NO_PLAN_FILE: maps/${mapId}/ has no *-plan.js CAD source`);
-    return { errors, warnings, zoneContracts, plan: null };
+    return { errors, warnings, zoneContracts, plan: null, redlineSpec };
   }
   const mod = await import(pathToFileURL(mf.planPath).href);
   const plan = Object.values(mod).find((v) => v && typeof v === 'object' && (v.buildings || v.roads || v.waterBodies));
@@ -68,7 +79,20 @@ async function runGate2AStatic(mapId) {
 
   if (!plan) {
     errors.push(`PLAN_EXPORT_MISSING: ${path.relative(REPO_ROOT, mf.planPath)}`);
-    return { errors, warnings, zoneContracts, plan: null };
+    return { errors, warnings, zoneContracts, plan: null, redlineSpec };
+  }
+  if (!redlineSpec) {
+    const poly = plan.redlinePoly || mod.CAMPUS_REDLINE_POLY || null;
+    if (Array.isArray(poly) && poly.length >= 3) {
+      redlineSpec = {
+        campus: mapId,
+        redlinePoly: poly,
+        offCampusExclZones: Array.isArray(plan.offCampusExclZones) ? plan.offCampusExclZones : [],
+        buildingBufferM: 3.5,
+        foliageBufferM: 6.0,
+        sandboxMaxAbsX: 880,
+      };
+    }
   }
   if (validator) {
     const res = validator(plan);
@@ -201,7 +225,7 @@ async function runGate2AStatic(mapId) {
     if (!linked) warnings.push(`DISCONNECTED_WATERFRONT_DECK: ${dk.id} at (${dk.cx}, ${dk.cz})`);
   }
 
-  return { errors, warnings, zoneContracts, plan };
+  return { errors, warnings, zoneContracts, plan, redlineSpec };
 }
 
 function runGate2CIP(mapId) {
@@ -218,7 +242,7 @@ function runGate2CIP(mapId) {
   return issues;
 }
 
-async function runGate2BLive(mapId, port, zoneContracts = []) {
+async function runGate2BLive(mapId, port, zoneContracts = [], redlineSpec = null) {
   const chrome = await launchHeadlessChrome(1280, 800, 'logic_gate');
   try {
     await chrome.send('Page.navigate', { url: `http://127.0.0.1:${port}${DEV_ENTRY_URL_PATH}?campus=${encodeURIComponent(mapId)}` });
@@ -229,21 +253,71 @@ async function runGate2BLive(mapId, port, zoneContracts = []) {
     }
     await sleep(240);
 
-    const live = await chrome.ev(`((contracts) => {
+    const live = await chrome.ev(`((contracts, redline) => {
       const dbg = window.__pixelDebug;
       const scene = dbg?.scene;
-      if (!scene) return { totalMeshes: 0, instancedMeshes: 0, foliageRecvShadow: 0, zoneOverflow: 0, callCount: 0, issues: [{ level: 'error', code: 'SCENE_NOT_BOOTED' }] };
+      if (!scene) return { totalMeshes: 0, instancedMeshes: 0, foliageRecvShadow: 0, zoneOverflow: 0, offCampusDetail: 0, callCount: 0, issues: [{ level: 'error', code: 'SCENE_NOT_BOOTED' }] };
       scene.updateMatrixWorld(true);
-      let totalMeshes = 0, instancedMeshes = 0, foliageRecvShadow = 0, zoneOverflow = 0;
+      let totalMeshes = 0, instancedMeshes = 0, foliageRecvShadow = 0, zoneOverflow = 0, offCampusDetail = 0;
       const issues = [];
+      const hasRedline = !!(redline && Array.isArray(redline.redlinePoly) && redline.redlinePoly.length >= 3);
+      const rPoly = hasRedline ? redline.redlinePoly : null;
+      const exclZones = hasRedline && Array.isArray(redline.offCampusExclZones) ? redline.offCampusExclZones : [];
+      const bldgBuf = Number.isFinite(redline?.buildingBufferM) ? redline.buildingBufferM : 3.5;
+      const folBuf = Number.isFinite(redline?.foliageBufferM) ? redline.foliageBufferM : 6.0;
+      const ptInPoly = (px, pz, poly) => {
+        let inside = false;
+        for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+          const xi = poly[i][0], zi = poly[i][1], xj = poly[j][0], zj = poly[j][1];
+          if (((zi > pz) !== (zj > pz)) && (px < ((xj - xi) * (pz - zi)) / (zj - zi + 1e-12) + xi)) inside = !inside;
+        }
+        return inside;
+      };
+      const distPoly = (px, pz, poly) => {
+        let best = Infinity;
+        for (let i = 0; i < poly.length; i++) {
+          const a = poly[i], b = poly[(i + 1) % poly.length];
+          const dx = b[0] - a[0], dz = b[1] - a[1], l2 = dx * dx + dz * dz;
+          let t = l2 > 1e-12 ? ((px - a[0]) * dx + (pz - a[1]) * dz) / l2 : 0;
+          if (t < 0) t = 0; else if (t > 1) t = 1;
+          const d = Math.hypot(px - (a[0] + t * dx), pz - (a[1] + t * dz));
+          if (d < best) best = d;
+        }
+        return best;
+      };
+      const skipOffRe = /ghibli|sky|snow|player|npc|pedestrian|shadow|outline|marker|decal|cursor|citybackdrop|backdrop|overpass|bridge|road|asphalt|curb|sidewalk|crosswalk|median|divider|apron|lamp|pole|signal|sign|fence|wall|rail|gate/i;
       scene.traverse((obj) => {
-        if (!obj.isMesh && !obj.isInstancedMesh) return;
+        if (!obj.visible || (!obj.isMesh && !obj.isInstancedMesh)) return;
         totalMeshes++;
         if (obj.isInstancedMesh) instancedMeshes++;
         const nm = (obj.name || '').toLowerCase();
         if (/(tree|canopy|leaf|foliage|shrub|hedge|reed|lotus|lily|flower)/.test(nm) && obj.receiveShadow === true) {
           foliageRecvShadow++;
           issues.push({ level: 'error', code: 'FOLIAGE_SELF_SHADOW', name: obj.name });
+        }
+        if (hasRedline && obj.geometry && !skipOffRe.test((obj.name || '') + ' ' + (obj.parent?.name || ''))) {
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          const hasGlass = mats.some((m) => m && (m.userData?._isWindowGlass || m.userData?._isSkylightGlass));
+          const hasTex = mats.some((m) => m && m.map && !m.userData?._watercolorFoliage);
+          const isLawn = mats.some((m) => m && (m.customProgramCacheKey?.()?.includes?.('lawn') || /lawn|meadow|turf/i.test(m.name || '')));
+          const isFol = /(cozytree|tree|canopy|shrub|hedge|pine|cedar|foliage)/.test(nm) && !/lawn|ground|pad|bed|soil|curb|pit|wall/.test(nm);
+          if (!obj.geometry.boundingBox) obj.geometry.computeBoundingBox?.();
+          const bb = obj.geometry.boundingBox;
+          if (bb && !obj.isInstancedMesh) {
+            const wb = bb.clone().applyMatrix4(obj.matrixWorld);
+            const cx = (wb.min.x + wb.max.x) * 0.5, cz = (wb.min.z + wb.max.z) * 0.5;
+            const sy = wb.max.y - wb.min.y, spanXZ = Math.max(wb.max.x - wb.min.x, wb.max.z - wb.min.z);
+            const ez = exclZones.find((z) => cx > z.minX + 0.4 && cx < z.maxX - 0.4 && cz > z.minZ + 0.4 && cz < z.maxZ - 0.4);
+            const inside = ptInPoly(cx, cz, rPoly);
+            const dist = inside ? 0 : distPoly(cx, cz, rPoly);
+            if ((ez || (!inside && dist > bldgBuf)) && !isFol && !isLawn && (hasGlass || (hasTex && sy >= 2.2 && spanXZ <= 120))) {
+              offCampusDetail++;
+              issues.push({ level: 'error', code: 'OFF_CAMPUS_DETAIL_VIOLATION', name: obj.name || '(unnamed)' });
+            } else if (!inside && dist > folBuf && ((isLawn && spanXZ >= 4 && spanXZ <= 220) || (isFol && sy >= 0.5))) {
+              offCampusDetail++;
+              issues.push({ level: 'error', code: 'OFF_CAMPUS_DETAIL_VIOLATION', name: obj.name || '(unnamed)' });
+            }
+          }
         }
       });
       for (const c of (contracts || [])) {
@@ -270,8 +344,8 @@ async function runGate2BLive(mapId, port, zoneContracts = []) {
         }
       }
       const callCount = dbg.renderer?.info?.render?.calls ?? 0;
-      return { totalMeshes, instancedMeshes, foliageRecvShadow, zoneOverflow, callCount, issues };
-    })(${JSON.stringify(zoneContracts)})`);
+      return { totalMeshes, instancedMeshes, foliageRecvShadow, zoneOverflow, offCampusDetail, callCount, issues };
+    })(${JSON.stringify(zoneContracts)}, ${JSON.stringify(redlineSpec)})`);
 
     return { ...live, consoleErrors: chrome.consoleErrors };
   } finally {
@@ -307,11 +381,11 @@ async function main() {
       report.push(`- **Gate 2C IP Compliance**: ${g2c.length} issues`);
 
       if (!staticOnly && srv) {
-        const g2b = await runGate2BLive(cid, srv.port, g2a.zoneContracts);
+        const g2b = await runGate2BLive(cid, srv.port, g2a.zoneContracts, g2a.redlineSpec);
         const liveErrs = (g2b.issues || []).filter((x) => x.level === 'error').length + (g2b.consoleErrors?.length || 0);
         hardErrors += liveErrs;
-        console.log(`  [2B Live 3D] meshes=${g2b.totalMeshes} (instanced=${g2b.instancedMeshes}), drawCalls=${g2b.callCount}, foliageShadowErr=${g2b.foliageRecvShadow}, zoneOverflow=${g2b.zoneOverflow}, consoleErr=${g2b.consoleErrors?.length || 0}`);
-        report.push(`- **Gate 2B Live 3D**: meshes=${g2b.totalMeshes}, instanced=${g2b.instancedMeshes}, drawCalls=${g2b.callCount}, zoneOverflow=${g2b.zoneOverflow}, consoleErrors=${g2b.consoleErrors?.length || 0}`);
+        console.log(`  [2B Live 3D] meshes=${g2b.totalMeshes} (instanced=${g2b.instancedMeshes}), drawCalls=${g2b.callCount}, foliageShadowErr=${g2b.foliageRecvShadow}, zoneOverflow=${g2b.zoneOverflow}, offCampusDetail=${g2b.offCampusDetail || 0}, consoleErr=${g2b.consoleErrors?.length || 0}`);
+        report.push(`- **Gate 2B Live 3D**: meshes=${g2b.totalMeshes}, instanced=${g2b.instancedMeshes}, drawCalls=${g2b.callCount}, zoneOverflow=${g2b.zoneOverflow}, offCampusDetail=${g2b.offCampusDetail || 0}, consoleErrors=${g2b.consoleErrors?.length || 0}`);
       }
 
       if (detailPlan) {

@@ -35,12 +35,14 @@ const STRUCT_AUDIT_EXPR = `(() => {
   const vPlanesX = [];
   const vPlanesZ = [];
   let foliageShadowLeaks = 0;
+  let foliageShadowSideBad = 0;
+  const sampleShadowSideBad = [];
   let badTex = 0;
   let reflGlass = 0;
   let totalMeshes = 0;
 
   scene.updateMatrixWorld(true);
-  scene.traverse((obj) => {
+  scene.traverseVisible((obj) => {
     if (!obj.visible || (!obj.isMesh && !obj.isInstancedMesh)) return;
     if (obj.userData?.isSky || obj.name === 'ShowcaseAvatarCast') return;
     totalMeshes++;
@@ -48,9 +50,19 @@ const STRUCT_AUDIT_EXPR = `(() => {
     if (/(tree|canopy|leaf|foliage|shrub|hedge|reed|lotus|lily|flower)/.test(nm) && obj.receiveShadow === true) {
       foliageShadowLeaks++;
     }
+    const isFoliageShadowCaster = /(tree|canopy|leaf|foliage|shrub|hedge|pine|cedar)/.test(nm)
+      && !/(lawn|ground|pad|bed|soil|curb|pit|trunk|stem|branch|entry|porch|door|roof|gate|shed|awning|portico|corridor|shelter|stall|booth|kiosk|stage|stand|pavilion|dock|station|flower)/.test(nm)
+      && obj.castShadow === true && obj.receiveShadow === false;
     const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
     for (const m of mats) {
       if (!m) continue;
+      if (isFoliageShadowCaster && !m.transparent) {
+        const hasDoubleShadow = (m.shadowSide === 2) || (m.shadowSide == null && m.side === 2);
+        if (!hasDoubleShadow) {
+          foliageShadowSideBad++;
+          if (sampleShadowSideBad.length < 8) sampleShadowSideBad.push({ name: obj.name || '(unnamed)', side: m.side ?? 0, shadowSide: m.shadowSide ?? null });
+        }
+      }
       if (m.map && m.map.image && !m.map.isDataTexture && m.map.generateMipmaps === false && m.map.minFilter !== 1003) {
         badTex++;
       }
@@ -138,6 +150,8 @@ const STRUCT_AUDIT_EXPR = `(() => {
     sampleCoplanar: diffMatH.slice(0, 8),
     sampleCoplanarV: coplanarV.slice(0, 8),
     foliageShadowLeaks,
+    foliageShadowSideBad,
+    sampleShadowSideBad,
     badTex,
     reflGlass,
   };
@@ -161,8 +175,9 @@ async function main() {
       const res = await chrome.ev(STRUCT_AUDIT_EXPR);
       const errs = chrome.errors || [];
       fs.writeFileSync(path.join(outDir, `${cid}_flicker_report.json`), JSON.stringify({ campus: cid, ...res, consoleErrors: errs }, null, 2));
-      console.log(`[${cid}] meshes=${res.totalMeshes} slabs=${res.checkedSlabs} coplanarH(diff=${res.diffMatCoplanarH},all=${res.coplanarH}) coplanarV=${res.coplanarV} foliageRecvShadow=${res.foliageShadowLeaks} badTex=${res.badTex} reflGlass=${res.reflGlass} consoleErr=${errs.length}`);
-      if (res.error || res.diffMatCoplanarH > 0 || res.coplanarV > 0 || res.foliageShadowLeaks > 0 || res.badTex > 0 || res.reflGlass > 0 || errs.length > 0) {
+      console.log(`[${cid}] meshes=${res.totalMeshes} slabs=${res.checkedSlabs} coplanarH(diff=${res.diffMatCoplanarH},all=${res.coplanarH}) coplanarV=${res.coplanarV} foliageRecvShadow=${res.foliageShadowLeaks} shadowSideBad=${res.foliageShadowSideBad || 0} badTex=${res.badTex} reflGlass=${res.reflGlass} consoleErr=${errs.length}`);
+      if (res.error || res.diffMatCoplanarH > 0 || res.coplanarV > 0 || res.foliageShadowLeaks > 0 || (res.foliageShadowSideBad || 0) > 0 || res.badTex > 0 || res.reflGlass > 0 || errs.length > 0) {
+        if (res.sampleShadowSideBad?.length) console.error('  shadowSideBad:', JSON.stringify(res.sampleShadowSideBad));
         if (res.sampleCoplanar?.length) console.error('  coplanarH:', JSON.stringify(res.sampleCoplanar));
         if (res.sampleCoplanarV?.length) console.error('  coplanarV:', JSON.stringify(res.sampleCoplanarV));
         if (errs.length) console.error('  consoleErrors:', errs);

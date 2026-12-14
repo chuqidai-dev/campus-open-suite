@@ -1,7 +1,7 @@
 import * as THREE from '../../../vendor/three/build/three.module.js';
 
 /**
- * 开源校园校区 · 全校统一细化低模自行车 & 校园电动车资产库（v15.2）
+ * 北航学院路校区 · 全校统一细化低模自行车 & 校园电动车资产库（v15.2）
  *
  * 设计目标：
  * 1. 全地图 100% 统一画风与真实 1:1 比例（标准 26 寸校园通勤/共享单车：长 1.61m、轴距 1.00m、车把高 1.01m；
@@ -34,6 +34,16 @@ export const CAMPUS_SCOOTER_PALETTE = [
   0xd85244, // 复古红电车
   0xe9c242, // 暖黄电车
   0x6aa597, // 豆绿电车
+];
+
+// 沙河独有「电动滑板车」科技感专属配色板（仅在沙河校区投放）
+export const CAMPUS_KICKSCOOTER_PALETTE = [
+  0x28303a, // 极夜碳黑（配亮红/青细节）
+  0x2c82c9, // 北航星空蓝
+  0xe4e9ef, // 极简科技银白
+  0x27b5a5, // 清爽薄荷青
+  0xe86c32, // 沙河活力橙
+  0x5a6572, // 航空钛灰
 ];
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -380,6 +390,86 @@ function buildDetailedScooterGeos(splitMoving = false) {
 }
 
 // ==================================================
+// 2b. 沙河独有「电动滑板车」低模模板（y=0 小胎接地，+Z 车头朝向，站立骑行）
+//     真实校园电动滑板车比例：长 1.12m、平把宽 0.48m、把高 1.14m、防滑长底板 y=0.13m、紧凑小轮 R=0.115m
+// ==================================================
+function buildDetailedKickScooterGeos(splitMoving = false) {
+  const dark = [];
+  const frame = [];
+  const silver = [];
+  const accent = [];
+  const wheelParts = splitMoving ? [] : null;
+
+  const WY = 0.115;   // 10 寸实心胎半径 = 0.082 + 0.033 = 0.115m -> 底部精准落于 y = 0.000m
+  const ZF = 0.43;    // 前轮中心 Z
+  const ZR = -0.43;   // 后轮中心 Z
+
+  // 1) 前后紧凑耐磨橡胶胎 + 金属轮毂 + 碟刹环
+  if (splitMoving) {
+    addWheelTorus(wheelParts, 0, 0, 0.082, 0.033, 4, 10, 0x22272e);
+    addCyl(wheelParts, 0, 0, 0, 0.056, 0.056, 0.052, 6, 0, 0, Math.PI * 0.5, 0xd4dce4);
+  } else {
+    for (const wz of [ZR, ZF]) {
+      addWheelTorus(dark, WY, wz, 0.082, 0.033, 4, 10);
+      addCyl(silver, 0, WY, wz, 0.056, 0.056, 0.052, 6, 0, 0, Math.PI * 0.5);
+    }
+  }
+
+  // 2) 宽厚防滑长底板 + 底部一体化电池盒 + 两侧亮青科技饰边条
+  addBox(dark,   0, 0.134, -0.02, 0.188, 0.022, 0.64);                        // 顶面防滑磨砂踏板垫（站脚基准 y≈0.145）
+  addBox(frame,  0, 0.104, -0.02, 0.194, 0.044, 0.66);                        // 主体铝合金电池底盘（支持按车独立上色）
+  for (const sx of [-1, 1]) {
+    addBox(accent, sx * 0.100, 0.108, -0.02, 0.010, 0.016, 0.54, 0, 0, 0, 0x2de0d0); // 侧边青色科技反光灯带
+  }
+
+  // 3) 后弧形刹车挡泥板 + 后轮双叉 + 醒目红色刹车尾灯
+  addFenderArc(frame, WY, ZR, 0.132, 0.022, Math.PI * 0.06, Math.PI * 0.68, 1.45);
+  for (const sx of [-1, 1]) {
+    addTube(dark, [sx * 0.056, 0.108, -0.30], [sx * 0.042, WY, ZR], 0.014, 0.012, 4);
+  }
+  addBox(accent, 0, 0.192, -0.548, 0.056, 0.026, 0.022, 0.25, 0, 0, 0xf22e2e);
+
+  // 4) 前斜颈 + 双臂减震前叉 + 前泥板 + 金属折叠锁扣 + 细挺斜向主立管
+  addTube(frame, [0, 0.115, 0.28], [0, 0.285, 0.38], 0.026, 0.024, 5);        // 前鹅颈连接梁
+  for (const sx of [-1, 1]) {
+    addTube(silver, [sx * 0.042, 0.265, 0.39], [sx * 0.042, WY, ZF], 0.014, 0.012, 4);
+  }
+  addFenderArc(dark, WY, ZF, 0.130, 0.018, Math.PI * 0.25, Math.PI * 0.56, 1.35);
+  addCyl(silver, 0, 0.325, 0.372, 0.032, 0.032, 0.065, 6, -0.14, 0, 0);        // 金属快拆折叠锁扣
+  addTube(frame, [0, 0.31, 0.375], [0, 1.135, 0.255], 0.022, 0.020, 6);       // 优雅微后倾立杆（高 1.135m）
+
+  // 5) 顶置数码仪表头 + 高亮 LED 圆形前大灯 + 宽 T 字平把 + 橡胶握把 + 刹车拨片
+  addBox(dark, 0, 1.148, 0.268, 0.078, 0.046, 0.118, -0.14, 0, 0);            // 龙头中控数码仪表盒
+  addBox(accent, 0, 1.174, 0.260, 0.048, 0.008, 0.066, -0.14, 0, 0, 0x38d8ff);// 蓝青数显速度屏
+  addCyl(accent, 0, 1.135, 0.332, 0.024, 0.024, 0.026, 8, Math.PI * 0.5, 0, 0, 0xfff8dc); // 前高亮 LED 大灯
+  addTube(silver, [-0.24, 1.135, 0.250], [0.24, 1.135, 0.250], 0.013, 0.013, 5); // T 字横把
+  for (const sx of [-1, 1]) {
+    addTube(dark, [sx * 0.135, 1.135, 0.250], [sx * 0.252, 1.135, 0.246], 0.020, 0.020, 6); // 两侧防滑橡胶握把
+  }
+  addTube(silver, [-0.14, 1.122, 0.278], [-0.21, 1.115, 0.286], 0.006, 0.006, 4); // 左刹车拨片
+  addBox(accent, 0.145, 1.150, 0.236, 0.026, 0.018, 0.024, 0, 0, 0, 0xf25238);    // 右拇指加速拨片（橙红点缀）
+
+  // 6) 停放态左侧细脚撑
+  if (!splitMoving) {
+    addTube(silver, [-0.095, 0.105, -0.18], [-0.165, 0.012, -0.20], 0.009, 0.008, 4);
+  }
+
+  for (const g of dark) if (g.userData._col === undefined) g.userData._col = 0x242a32;
+  for (const g of silver) if (g.userData._col === undefined) g.userData._col = 0xd2dae2;
+  const out = {
+    detail: mergeGeoList([...dark, ...silver, ...accent], true),
+    frame: mergeGeoList(frame),
+  };
+  if (splitMoving) {
+    out.wheel = mergeGeoList(wheelParts, true);
+    out.wheelRadius = WY;
+    out.zF = ZF;
+    out.zR = ZR;
+  }
+  return out;
+}
+
+// ==================================================
 // 3. 模块级共享几何与材质缓存（全校零重复分配，每批仅 2 次 InstancedMesh DrawCall）
 // ==================================================
 let _cache = null;
@@ -393,7 +483,7 @@ function getSharedBikeAssets() {
   const matFrame = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.42, metalness: 0.26 });
   // 骑行中的独立车体材质禁用雪层（已拍雪上车），停放车列保留冬雪覆盖
   const matRideDetail = matDetail.clone();
-  // 标记为小型载具（自行车/电瓶车）描边类别，且不并入通用建筑顶点色合批，确保后处理绘制利落简洁的 1px 外轮廓描边
+  // 标记为小型载具（自行车/电瓶车/电动滑板车）描边类别，且不并入通用建筑顶点色合批，确保后处理绘制利落简洁的 1px 外轮廓描边
   matDetail.userData._pxOutlineClass = 'bike';
   matDetail.userData._noVColBake = true;
   matFrame.userData._pxOutlineClass = 'bike';
@@ -404,8 +494,10 @@ function getSharedBikeAssets() {
   _cache = {
     bike: buildDetailedBikeGeos(false),
     scooter: buildDetailedScooterGeos(false),
+    kickScooter: buildDetailedKickScooterGeos(false),
     rideBike: null,
     rideScooter: null,
+    rideKickScooter: null,
     mats: {
       detail: matDetail,
       rideDetail: matRideDetail,
@@ -780,9 +872,11 @@ export function updateCampusBikeRespawns(dt, scene = null) {
 export function getCampusBikeStats() {
   let bikes = 0;
   let scooters = 0;
+  let kickScooters = 0;
   let hiddenCount = 0;
   for (const r of _activeBikeRecs) {
-    if (r.isScooter) scooters++;
+    if (r.isKickScooter) kickScooters++;
+    else if (r.isScooter) scooters++;
     else bikes++;
     if (r.hidden) hiddenCount++;
   }
@@ -791,6 +885,7 @@ export function getCampusBikeStats() {
     activeCount: _activeBikeRecs.length,
     bikes,
     scooters,
+    kickScooters,
     hiddenCount,
   };
 }
@@ -927,24 +1022,28 @@ function createPoliceScooterKit() {
 }
 
 /**
- * 构建用于玩家/联机角色真实骑乘的独立单车/电动车实例（支持车轮转动、曲柄脚踏同步、转向倾角、校园卫士警用摩托执法涂装与零额外几何分配）
+ * 构建用于玩家/联机角色真实骑乘的独立单车/电动车/沙河电动滑板车实例（支持车轮转动、曲柄脚踏同步、转向倾角、校园卫士警用摩托执法涂装与零额外几何分配）
  */
-export function createRideableVehicleMesh({ isScooter = false, colorHex = null, scale = 1.0, policeLivery = false } = {}) {
+export function createRideableVehicleMesh({ isScooter = false, isKickScooter = false, colorHex = null, scale = 1.0, policeLivery = false } = {}) {
   const assets = getSharedBikeAssets();
-  if (isScooter && !assets.rideScooter) {
+  const useKick = !!isKickScooter;
+  const useScooter = !useKick && !!isScooter;
+  if (useKick && !assets.rideKickScooter) {
+    assets.rideKickScooter = buildDetailedKickScooterGeos(true);
+  } else if (useScooter && !assets.rideScooter) {
     assets.rideScooter = buildDetailedScooterGeos(true);
-  } else if (!isScooter && !assets.rideBike) {
+  } else if (!useKick && !useScooter && !assets.rideBike) {
     assets.rideBike = buildDetailedBikeGeos(true);
   }
 
-  const rideGeos = isScooter ? assets.rideScooter : assets.rideBike;
-  const pal = isScooter ? CAMPUS_SCOOTER_PALETTE : CAMPUS_BIKE_PALETTE;
+  const rideGeos = useKick ? assets.rideKickScooter : (useScooter ? assets.rideScooter : assets.rideBike);
+  const pal = useKick ? CAMPUS_KICKSCOOTER_PALETTE : (useScooter ? CAMPUS_SCOOTER_PALETTE : CAMPUS_BIKE_PALETTE);
   const hex = (colorHex !== null && colorHex !== undefined)
     ? ((Number(colorHex) >>> 0) & 0xffffff)
     : pal[0];
 
   const group = new THREE.Group();
-  group.name = isScooter ? 'Rideable_Scooter' : 'Rideable_Bike';
+  group.name = useKick ? 'Rideable_KickScooter' : (useScooter ? 'Rideable_Scooter' : 'Rideable_Bike');
   group.rotation.order = 'YXZ';
   group.scale.setScalar(Number.isFinite(scale) && scale > 0.2 ? scale : 1.0);
   group.userData.noBuildingFade = true;
@@ -974,7 +1073,7 @@ export function createRideableVehicleMesh({ isScooter = false, colorHex = null, 
   wheelR.userData.noBuildingFade = true;
 
   let crank = null;
-  if (!isScooter && rideGeos.crank) {
+  if (!useScooter && !useKick && rideGeos.crank) {
     crank = new THREE.Mesh(rideGeos.crank, assets.mats.rideDetail);
     crank.position.set(0, rideGeos.bbY, rideGeos.bbZ);
     crank.castShadow = false;
@@ -986,6 +1085,7 @@ export function createRideableVehicleMesh({ isScooter = false, colorHex = null, 
   const sh = getRideShadowAssets();
   const shadow = new THREE.Mesh(sh.geo, sh.mat);
   shadow.position.set(0, 0.015, 0);
+  if (useKick) shadow.scale.set(0.76, 1, 0.72);
   shadow.renderOrder = -1;
   shadow.userData.noBuildingFade = true;
 
@@ -994,7 +1094,7 @@ export function createRideableVehicleMesh({ isScooter = false, colorHex = null, 
   let policeKit = null;
   let isPoliceActive = false;
   const setPoliceLivery = (enabled) => {
-    const want = Boolean(enabled && isScooter);
+    const want = Boolean(enabled && useScooter);
     if (want === isPoliceActive) return;
     isPoliceActive = want;
     if (want) {
@@ -1009,11 +1109,12 @@ export function createRideableVehicleMesh({ isScooter = false, colorHex = null, 
       if (policeKit) policeKit.visible = false;
     }
   };
-  if (policeLivery && isScooter) setPoliceLivery(true);
+  if (policeLivery && useScooter) setPoliceLivery(true);
 
   const ctrl = {
     group,
-    isScooter: !!isScooter,
+    isScooter: useScooter,
+    isKickScooter: useKick,
     get policeLivery() { return isPoliceActive; },
     setPoliceLivery,
     colorHex: hex,
@@ -1084,7 +1185,9 @@ function createInstancedKind(assets, kindGeos, list, _castShadow) {
     imDetail.setMatrixAt(i, _dummy.matrix);
     imFrame.setMatrixAt(i, _dummy.matrix);
 
-    const pal = it.isScooter ? CAMPUS_SCOOTER_PALETTE : CAMPUS_BIKE_PALETTE;
+    const pal = it.isKickScooter
+      ? CAMPUS_KICKSCOOTER_PALETTE
+      : (it.isScooter ? CAMPUS_SCOOTER_PALETTE : CAMPUS_BIKE_PALETTE);
     const hex = it.color !== undefined
       ? it.color
       : pal[Math.abs(it.styleIdx ?? i) % pal.length];
@@ -1093,7 +1196,8 @@ function createInstancedKind(assets, kindGeos, list, _castShadow) {
 
     const rec = {
       id: _rawBikeRecs.length,
-      isScooter: !!it.isScooter,
+      isScooter: !it.isKickScooter && !!it.isScooter,
+      isKickScooter: !!it.isKickScooter,
       colorHex: (Number(hex) >>> 0) & 0xffffff,
       scale: sc,
       lean,
@@ -1148,8 +1252,10 @@ export function addCampusBikesBatch(parent, items, opts = {}) {
   const castShadow = opts.castShadow !== false;
   const bikes = [];
   const scooters = [];
+  const kickScooters = [];
   for (const it of items) {
-    if (it.isScooter) scooters.push(it);
+    if (it.isKickScooter) kickScooters.push(it);
+    else if (it.isScooter) scooters.push(it);
     else bikes.push(it);
   }
 
@@ -1158,6 +1264,9 @@ export function addCampusBikesBatch(parent, items, opts = {}) {
   }
   if (scooters.length > 0) {
     grp.add(createInstancedKind(assets, assets.scooter, scooters, castShadow));
+  }
+  if (kickScooters.length > 0) {
+    grp.add(createInstancedKind(assets, assets.kickScooter, kickScooters, castShadow));
   }
 
   if (parent) parent.add(grp);

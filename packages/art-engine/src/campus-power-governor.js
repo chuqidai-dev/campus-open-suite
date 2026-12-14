@@ -1,13 +1,13 @@
-// hibuaa 跨平台功耗与帧率调度器（PC / MacBook Air 无风扇机型 / 手机统一生效）
+// CampusSuite 跨平台功耗与帧率调度器（PC / MacBook Air 无风扇机型 / 手机统一生效）
 // 职责：
 // 1. 统一管理全平台 DPR、MSAA 采样档位、60 FPS 上限与静止/失焦自适应降帧（0ms 瞬时唤醒）；
 // 2. 避免 MacBook Air (M1-M4) / 120Hz 高刷屏在静态挂机或后台可见窗口下持续满载发热；
 // 3. 统一输出水面镜面反射预算（高画质轻量化预渲染、省电/普通/移动端直接零开销回退）。
 
 export function computeTargetMsaaSamples(maxSamples, { isTouch = false, qualityTier = 'high', powerSaveMode = false } = {}) {
-  if (maxSamples < 2 || isTouch || powerSaveMode) return 0;
-  // 优质与普通档已搭配 FXAA 3.11 边缘抗锯齿：2x MSAA 即可完全压平几何锯齿，
-  // 相比 4x MSAA RGBA16F 立省 50% 显存带宽与 Apple Silicon TBDR Tile 解析发热；极致档保留 4x MSAA。
+  if (maxSamples < 2 || isTouch || powerSaveMode || qualityTier === 'normal') return 0;
+  // 优质档已搭配 FXAA 3.11 边缘抗锯齿：2x MSAA 即可完全压平几何锯齿，
+  // 相比 4x MSAA RGBA16F 立省 50% 显存带宽与 Apple Silicon TBDR Tile 解析发热；极致档保留 4x MSAA；普通档单采样直出省载。
   if (qualityTier === 'ultra') return Math.min(4, maxSamples);
   return Math.min(2, maxSamples);
 }
@@ -156,28 +156,28 @@ export function createPowerGovernor({ isTouchDevice = false } = {}) {
     if (qualityTier === 'ultra') {
       return {
         enabled: true,
-        size: 320,
-        maxDist: 130,
-        orthoMaxDist: 115,
-        orthoMaxSpan: 165,
-        far: 240,
-        moveIntervalMs: 16,
-        stillIntervalMs: 360,
+        size: 256,
+        maxDist: 102,
+        orthoMaxDist: 92,
+        orthoMaxSpan: 140,
+        far: 125,
+        moveIntervalMs: 75,
+        stillIntervalMs: 460,
         idleIntervalMs: 1200,
         isIdle: isIdle || isUnfocused,
       };
     }
-    // high（默认）：256x256 + 185m 裁剪面 + 移动期 ~3.8Hz / 静止期 ~2.4Hz / 静置 1.2s，绿园水池二次渲染压到 ~1.04x 兼顾真倒影与满帧流畅
+    // high（默认）：192x192（省 44% 填充率）+ 84m 近湖激活 + 105m 局部池畔裁剪面 + 旋转 140ms / 走动 580ms，弱显卡自动降频护航零卡顿
     return {
       enabled: true,
-      size: 256,
-      maxDist: 110,
-      orthoMaxDist: 100,
-      orthoMaxSpan: 150,
-      far: 185,
-      moveIntervalMs: 50,
-      stillIntervalMs: 450,
-      idleIntervalMs: 1200,
+      size: 192,
+      maxDist: 84,
+      orthoMaxDist: 78,
+      orthoMaxSpan: 126,
+      far: 105,
+      moveIntervalMs: 140,
+      stillIntervalMs: 650,
+      idleIntervalMs: 1400,
       isIdle: isIdle || isUnfocused,
     };
   }

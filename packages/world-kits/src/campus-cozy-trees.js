@@ -2,17 +2,18 @@ import * as THREE from '../../../vendor/three/build/three.module.js';
 import { CAMPUS_3TO2_UNIFORMS } from './campus-foliage-3to2.js';
 
 /**
- * 开源 3D 校园 · 统一清新水彩块面树木与灌木系统（严格守住既有《垂钓手记》雕塑多面体块面 + 三色手绘水彩画风）
+ * 开源 3D 校园 · 统一清新水彩块面树木与灌木系统（严格守住既有《垂钓手记》雕塑多面体块面 + 三色手绘水彩画风，v2.0 固化定稿）
  *
- * 优化核心（严守既有画风 × 简化材质与形状种类 × 风格和谐 × 清新水彩感）：
- * 1. 形状种类精简（沿用既有雕塑几何语言，30 套冗余几何 → 仅 6 套精选共享几何，削减 80%）：
- * - 阔叶多面体块面树（broadleaf × 2 经典原型）：保留正十二面体+正二十面体直线切面雕塑块面（flatMix=0.56）+ 同心两节简洁直圆柱树干 + 低面切面小树根块，统一覆盖国槐/银杏/校园南路法桐/白杨/元宝枫/海棠/垂柳；
- * - 棱锥层叠块面松柏（cypress / cedar / cedar_tall 各 1）：保留 6/7 棱折面叠层雕塑松柏语言，清透青岚四色阶；
- * - 雕塑多瓣水彩灌木球（shrub × 1，~184 tris）：复刻老主楼入口精雕黄杨灌木，6 瓣错落多面体雕塑叶团 + 清透亮顶 + 垂挂锯齿过渡边 + 透气青绿暗腹与细腻手绘竖叶笔触
- * 2. 材质极致简化（11 套独立 Shader/材质 → 仅 1 套全校统一水彩块面主材质，削减 91%，DrawCall 147 → ~23）：
- * - 逐实例 `aPalette(palId, barkMode)` 驱动 4 组同源吉卜力水彩色盘（清嫩青绿 / 奶油杏金 / 珊瑚秋枫 / 青岚松柏&雕塑黄杨灌木）与统一简洁深梅紫棕两节树干；
- * - 严格保留 #042「大块清透亮顶 cHi + 窄条垂挂手绘锯齿过渡带 cLit + 透气冷青/淡紫暗腹 cShd」三色手绘骨架，
- * 搭配清秀半透水彩短笔触与柔和纸感冷暖晕染。
+ * 定稿固化标准（7 大形状家族 × 1 套全校唯一水彩块面主材质 × 1:1 实物尺寸按需缩放 × 0 闪烁 0 悬空阴影）：
+ * 1. 7 大定稿共享几何原型（均支持按实物照片或推算高度/冠幅在 campus-vegetation.js 中自由缩放）：
+ * - broadleaf × 2（阔叶多面体乔木）：正十二/二十面体直线切面雕塑块面（flatMix=0.56）+ 同心两节紫棕直圆柱树干 + 低面树根块，覆盖国槐/银杏/法桐/白杨/元宝枫/海棠/垂柳；
+ * - magnolia × 1（直立卵形常绿广玉兰）：饱满低裙直立多面体玉绿华盖（evergreen_jade 色盘）；
+ * - cypress × 1（塔柏）与 cedar / cedar_tall 各 1（雪松 / 高干雪松）：6/7 棱外扩折面层叠雕塑松柏（kind=2.0 + pine_deep 色盘）；
+ * - oil_pine × 2（平展伞冠油松 · 定稿）：5 片黄金角错层 7 棱外扩平伞雕塑松云 + 两节紫棕松干与 4 根零穿帮托枝，100% 同源 kind=2.0 松柏水彩着色与 64 列竖向针叶笔触（高度约 3.7–10.7m 按需缩放）；
+ * - shrub × 1（雕塑球状灌木 · 定稿，仅 36 tris）：单颗底面五边形水平对齐的 12 面非对称大块面正十二面体（flatMix=0.90），着地宽平底座占最大球宽 ~72% 稳扎地下 yFloor=-0.18m，左右四周底部对称向内微收，中上部微倾非对称大块面，配平滑 nC+h 驱动大落差竖向锯齿帘幕与笔直竖向叶笔触（高度约 0.5–2.3m 按需缩放）。
+ * 2. 材质与阴影红线（1 Shader 统管全校，0 额外 DrawCall）：
+ * - 逐实例 `aPalette(palId, barkMode)` 驱动 5 组同源吉卜力水彩色盘；
+ * - 全校植被严格 `receiveShadow = false`（零自阴影雪花闪烁）+ 主材质强制 **`shadowSide: THREE.DoubleSide`**（消除 Three.js 默认背面剔除叠加 normalBias 导致的底边阴影脱节/白缝，阴影 0mm 紧贴物品底边）。
 */
 
 export const COZY_SPECIES_NOMINAL = {
@@ -23,6 +24,8 @@ export const COZY_SPECIES_NOMINAL = {
   willow:     { height: 8.8,  crownRadius: 3.95, base: 0.29 },
   cedar:      { height: 13.5, crownRadius: 4.10, base: 0.18 },
   cedar_tall: { height: 12.6, crownRadius: 2.15, base: 0.325 },
+  oil_pine:   { height: 7.4,  crownRadius: 3.15, base: 0.34 },
+  magnolia:   { height: 9.2,  crownRadius: 2.35, base: 0.24 },
   cypress:    { height: 9.5,  crownRadius: 1.65, base: 0.12 },
   haitang:    { height: 6.8,  crownRadius: 2.95, base: 0.30 },
   maple:      { height: 8.2,  crownRadius: 3.45, base: 0.31 },
@@ -46,6 +49,8 @@ export const COZY_SHAPE_MAP = {
   cypress:    { shape: 'cypress',    variants: 1, foliageType: 'evergreen_conifer', category: '常绿针叶', deciduous: false, wasAutumnYellow: false, wasAutumnColored: false, autumnColor: 'evergreen', springPal: 'pine_deep',      autumnPal: 'pine_deep',      pal: 'pine_deep',      palId: 4, barkId: 0, tint: [1.00, 1.00, 1.00] },
   cedar:      { shape: 'cedar',      variants: 1, foliageType: 'evergreen_conifer', category: '常绿针叶', deciduous: false, wasAutumnYellow: false, wasAutumnColored: false, autumnColor: 'evergreen', springPal: 'pine_deep',      autumnPal: 'pine_deep',      pal: 'pine_deep',      palId: 4, barkId: 0, tint: [0.96, 0.99, 1.04] },
   cedar_tall: { shape: 'cedar_tall', variants: 1, foliageType: 'evergreen_conifer', category: '常绿针叶', deciduous: false, wasAutumnYellow: false, wasAutumnColored: false, autumnColor: 'evergreen', springPal: 'pine_deep',      autumnPal: 'pine_deep',      pal: 'pine_deep',      palId: 4, barkId: 0, tint: [0.96, 0.99, 1.04] },
+  oil_pine:   { shape: 'oil_pine',   variants: 2, foliageType: 'evergreen_conifer', category: '常绿针叶', deciduous: false, wasAutumnYellow: false, wasAutumnColored: false, autumnColor: 'evergreen', springPal: 'pine_deep',      autumnPal: 'pine_deep',      pal: 'pine_deep',      palId: 4, barkId: 0, tint: [1.02, 1.03, 1.01] },
+  magnolia:   { shape: 'magnolia',   variants: 1, foliageType: 'evergreen_conifer', category: '常绿阔叶', deciduous: false, wasAutumnYellow: false, wasAutumnColored: false, autumnColor: 'evergreen', springPal: 'evergreen_jade', autumnPal: 'evergreen_jade', pal: 'evergreen_jade', palId: 3, barkId: 0, tint: [1.00, 1.03, 1.00] },
   shrub:      { shape: 'shrub',      variants: 1, foliageType: 'evergreen_shrub',   category: '常绿灌木', deciduous: false, wasAutumnYellow: false, wasAutumnColored: false, autumnColor: 'evergreen', springPal: 'evergreen_jade', autumnPal: 'evergreen_jade', pal: 'evergreen_jade', palId: 3, barkId: 0, tint: [1.00, 1.00, 1.00] },
 };
 
@@ -328,6 +333,7 @@ function addOrganicPolyCanopy(b, baseX, baseY, baseZ, R, crownHMin, crownHMax, b
     addFacetedPolyBlock(b, s.wx, s.wy, s.wz, s.rx, s.ry, s.rz, crownCenter, crownHMin, crownHMax, baseLobeId + i, rng, {
       flatMix: opts.flatMix ?? 0.56,
       useIco: s.useIco,
+      yFloor: opts.yFloor,
     });
   }
 }
@@ -406,67 +412,168 @@ function addSteppedPineTier(b, yBot, yTop, rBot, rTop, sides, crownHMin, crownHM
   }
 }
 
-// =========================================================================
-// 4. 简洁圆润扁球形水彩灌木（方案 B：单团 80 面二十面体细分扁球，较原 6 瓣 184 面省 56% 面数，保留全校统一三色水彩光影）
-// =========================================================================
-let _shrubSphereUnit = null;
-function getShrubUnitSphereData() {
-  if (_shrubSphereUnit) return _shrubSphereUnit;
-  const g = new THREE.IcosahedronGeometry(1.0, 1);
-  const posAttr = g.attributes.position;
-  const verts = [];
-  for (let i = 0; i < posAttr.count; i++) {
-    verts.push([posAttr.getX(i), posAttr.getY(i), posAttr.getZ(i)]);
+// 3b. 东方平展伞云【油松】专属雕塑松云层（严格继承雪松同源 7 棱外扩利落松檐基因：零蘑菇/南瓜腹、零尖塔圣诞树、零碎肉丸！
+//     底部平阔外扩为锐利松针檐边 + 43° 折面松裙（全幅呈现 64 列手绘竖向针叶笔触）+ 17° 宽平微穹暖阳伞顶 + 封闭深松暗底）
+function addOilPineUmbrellaPad(b, cx, cz, yBot, padH, padR, sides, crownHMin, crownHMax, lobeId, rotOff, rng, opts = {}) {
+  const invSpan = 1 / Math.max(0.2, crownHMax - crownHMin);
+  const jitterAmp = opts.jitterAmp ?? 0.08;
+  const rxScale = opts.rxScale ?? 1.06;
+  const rzScale = opts.rzScale ?? 0.94;
+  const tiltX = opts.tiltX ?? 0;
+  const tiltZ = opts.tiltZ ?? 0;
+  const shoulderT = opts.shoulderT ?? 0.58;
+  const shoulderR = opts.shoulderR ?? 0.68;
+  const rJitter = [];
+  for (let s = 0; s < sides; s++) {
+    const wave = Math.sin(s * 2.0 + lobeId * 1.7) * (jitterAmp * 0.45);
+    rJitter.push(1.0 + wave + (rng() - 0.5) * jitterAmp);
   }
-  const idx = [];
-  if (g.index) {
-    for (let i = 0; i < g.index.count; i++) idx.push(g.index.getX(i));
-  } else {
-    for (let i = 0; i < posAttr.count; i++) idx.push(i);
+
+  // 3 圈利落平伞松云剖面（底檐最宽外飘、中裙 ~43° 承光显针叶笔触、顶冠 ~17° 宽平缓穹沐暖阳）：
+  const rings = [
+    { t: 0.00,      r: padR * 1.00 },
+    { t: shoulderT, r: padR * shoulderR },
+    { t: 1.00,      r: 0.00 },
+  ];
+
+  const ringPt = (s, ring) => {
+    const a = rotOff + (s / sides) * Math.PI * 2;
+    const rad = ring.r * (ring.r < 0.02 ? 1.0 : rJitter[s]);
+    const lx = Math.cos(a) * rad * rxScale;
+    const lz = Math.sin(a) * rad * rzScale;
+    const y = yBot + padH * ring.t + lx * tiltX + lz * tiltZ;
+    return [cx + lx, y, cz + lz];
+  };
+
+  for (let r = 0; r < rings.length - 1; r++) {
+    const R0 = rings[r], R1 = rings[r + 1];
+    const segApex = r === rings.length - 2;
+    for (let s = 0; s < sides; s++) {
+      const sNext = (s + 1) % sides;
+      const p00 = ringPt(s, R0), p10 = ringPt(sNext, R0);
+      const p01 = ringPt(s, R1), p11 = ringPt(sNext, R1);
+
+      const ex1 = p10[0] - p00[0], ey1 = p10[1] - p00[1], ez1 = p10[2] - p00[2];
+      const ex2 = p01[0] - p00[0], ey2 = p01[1] - p00[1], ez2 = p01[2] - p00[2];
+      let fnx = ey1 * ez2 - ez1 * ey2;
+      let fny = ez1 * ex2 - ex1 * ez2;
+      let fnz = ex1 * ey2 - ey1 * ex2;
+      const mx = (p00[0] + p10[0] + p01[0] + p11[0]) * 0.25 - cx;
+      const my = (p00[1] + p10[1] + p01[1] + p11[1]) * 0.25 - (yBot + padH * 0.28);
+      const mz = (p00[2] + p10[2] + p01[2] + p11[2]) * 0.25 - cz;
+      if (fnx * mx + fny * my + fnz * mz < 0) { fnx = -fnx; fny = -fny; fnz = -fnz; }
+      const fnl = Math.hypot(fnx, fny, fnz) || 1;
+      fnx /= fnl; fny /= fnl; fnz /= fnl;
+
+      const emit = (p, tVal) => {
+        const ch = THREE.MathUtils.clamp((p[1] - crownHMin) * invSpan, 0, 1);
+        return pushVert(b, p[0], p[1], p[2], fnx, fny, fnz, tVal, 1.0, 1.0, fnx, fny, fnz, 2.0, ch, lobeId);
+      };
+
+      const i00 = emit(p00, R0.t), i10 = emit(p10, R0.t), i01 = emit(p01, R1.t);
+      const crx = (p10[1] - p00[1]) * (p01[2] - p00[2]) - (p10[2] - p00[2]) * (p01[1] - p00[1]);
+      const cry = (p10[2] - p00[2]) * (p01[0] - p00[0]) - (p10[0] - p00[0]) * (p01[2] - p00[2]);
+      const crz = (p10[0] - p00[0]) * (p01[1] - p00[1]) - (p10[1] - p00[1]) * (p01[0] - p00[0]);
+      const ccw = crx * fnx + cry * fny + crz * fnz >= 0;
+      if (segApex) {
+        if (ccw) b.idx.push(i00, i10, i01);
+        else b.idx.push(i00, i01, i10);
+      } else {
+        const i11 = emit(p11, R1.t);
+        if (ccw) b.idx.push(i00, i10, i01, i10, i11, i01);
+        else b.idx.push(i00, i01, i10, i10, i01, i11);
+      }
+    }
   }
-  g.dispose();
-  _shrubSphereUnit = { verts, idx };
-  return _shrubSphereUnit;
+
+  // 封闭平直深松暗底（仰视利落如雪松檐底、零漏缝零南瓜腹！）
+  const cIdx = pushVert(b, cx, yBot + 0.02, cz, 0, -1, 0, 0.0, 0.0, 1.0, 0, -1, 0, 2.0, THREE.MathUtils.clamp((yBot - crownHMin) * invSpan, 0, 1), lobeId);
+  const rim = [];
+  for (let s = 0; s < sides; s++) {
+    const p = ringPt(s, rings[0]);
+    rim.push(pushVert(b, p[0], p[1], p[2], 0, -1, 0, 0.0, 0.0, 1.0, 0, -1, 0, 2.0, THREE.MathUtils.clamp((yBot - crownHMin) * invSpan, 0, 1), lobeId));
+  }
+  for (let s = 0; s < sides; s++) {
+    b.idx.push(cIdx, rim[s], rim[(s + 1) % sides]);
+  }
 }
 
+// =========================================================================
+// 4. 单个稳重平底非对称大块面雕塑球状灌木（单颗平底对齐 12 面正十二面体 ~36 tris：
+//    底座宽平稳扎草坪（约占最大球宽 72%，稳稳站得住绝不歪倒）+ 左右四周对称微收出圆润球腹
+//    + 上半冠自然微倾非对称大块面（拒绝机械中轴对称）+ 大落差竖向锯齿与笔直竖向手绘叶笔触！）
+// =========================================================================
 function addSculptedCozyShrub(b, R, H, rng) {
-  const { verts, idx } = getShrubUnitSphereData();
-  const rx = R * 0.72;
-  const ry = H * 0.44;
-  const rz = R * 0.68;
-  const cy = H * 0.36;
-  const yFloor = -0.02;
-  const hMax = Math.max(0.1, cy + ry);
-  const invH = 1.0 / hMax;
-  const flatMix = 0.22;
+  const { verts, polys } = UNIT_POLYHEDRA.dodeca;
+  const rx = R * 0.74; // ~1.04m 饱满大块面球宽
+  const ry = H * 0.56; // ~0.98m 半高（顶部高 ~1.36m）
+  const rz = R * 0.68; // ~0.95m 温和微椭
+  const cy = H * 0.36; // 水平底五边形落于 y≈-0.15m（稳扎草坪），接地宽平底座占最大球宽 ~72% 稳重站立，同时左右两边均匀向内微收！
+  const yFloor = -0.18;
+  const flatMix = 0.90;
+
+  // 将正十二面体底面五边形（法线 normalize([-1, -phi, 0])）精确旋正为水平底座，杜绝单角尖点着地“要倒”感！
+  const phi = (1 + Math.sqrt(5)) * 0.5;
+  const alignAng = Math.atan2(1, phi); // 31.717° 精确底面水平对齐角
+  const ca = Math.cos(alignAng), sa = Math.sin(alignAng);
   const yaw = rng() * Math.PI * 2;
   const cyw = Math.cos(yaw), syw = Math.sin(yaw);
 
   const worldV = new Array(verts.length);
   const smoothN = new Array(verts.length);
+  let hMax = 0.5, wcx = 0, wcy = 0, wcz = 0;
+
   for (let i = 0; i < verts.length; i++) {
-    const [vx, vy, vz] = verts[i];
-    const x1 = vx * rx, y1 = vy * ry, z1 = vz * rz;
-    const x2 = x1 * cyw + z1 * syw;
-    const z2 = -x1 * syw + z1 * cyw;
-    const wy = Math.max(yFloor, cy + y1);
-    worldV[i] = [x2, wy, z2];
-    let snx = x2, sny = (wy - cy) * 1.15, snz = z2;
+    const [vx0, vy0, vz0] = verts[i];
+    // 1) 精确对齐底面五边形水平着地
+    const ux = vx0 * ca - vy0 * sa;
+    const uy = vx0 * sa + vy0 * ca;
+    const uz = vz0;
+
+    // 2) 底部保持平稳对称微收底座（站得住！），中上部施加自然非对称块面微起伏与微倾冠顶（破除中轴对称！）
+    const upperW = THREE.MathUtils.clamp((uy + 0.25) / 1.05, 0, 1);
+    const radAsym = 1.0 + upperW * (0.09 * ux - 0.06 * uz + 0.05 * Math.sin(i * 2.3));
+    const topTiltY = upperW * (0.14 * ux - 0.09 * uz);
+
+    const lx = ux * rx * radAsym;
+    const ly = (uy + topTiltY) * ry;
+    const lz = uz * rz * radAsym;
+
+    const wx = lx * cyw + lz * syw;
+    const wz = -lx * syw + lz * cyw;
+    const wy = Math.max(yFloor, cy + ly);
+
+    worldV[i] = [wx, wy, wz];
+    wcx += wx; wcy += Math.max(0, wy); wcz += wz;
+    if (wy > hMax) hMax = wy;
+  }
+  const cx0 = wcx / verts.length;
+  const cy0 = wcy / verts.length;
+  const cz0 = wcz / verts.length;
+  const invH = 1.0 / Math.max(0.2, hMax);
+
+  for (let i = 0; i < verts.length; i++) {
+    const [wx, wy, wz] = worldV[i];
+    let snx = (wx - cx0) / Math.max(0.2, rx);
+    let sny = (wy - cy0) / Math.max(0.2, ry);
+    let snz = (wz - cz0) / Math.max(0.2, rz);
     const snl = Math.hypot(snx, sny, snz) || 1;
     smoothN[i] = [snx / snl, sny / snl, snz / snl];
   }
 
-  for (let t = 0; t < idx.length; t += 3) {
-    const i0 = idx[t], i1 = idx[t + 1], i2 = idx[t + 2];
-    const p0 = worldV[i0], p1 = worldV[i1], p2 = worldV[i2];
+  for (let pIdx = 0; pIdx < polys.length; pIdx++) {
+    const poly = polys[pIdx];
+    const p0 = worldV[poly[0]], p1 = worldV[poly[1]], p2 = worldV[poly[2]];
     const ex1 = p1[0] - p0[0], ey1 = p1[1] - p0[1], ez1 = p1[2] - p0[2];
     const ex2 = p2[0] - p0[0], ey2 = p2[1] - p0[1], ez2 = p2[2] - p0[2];
     let fnx = ey1 * ez2 - ez1 * ey2;
     let fny = ez1 * ex2 - ex1 * ez2;
     let fnz = ex1 * ey2 - ey1 * ex2;
-    const mx = (p0[0] + p1[0] + p2[0]) / 3;
-    const my = (p0[1] + p1[1] + p2[1]) / 3 - cy;
-    const mz = (p0[2] + p1[2] + p2[2]) / 3;
+    let mx = 0, my = 0, mz = 0;
+    for (let k = 0; k < poly.length; k++) {
+      mx += worldV[poly[k]][0]; my += worldV[poly[k]][1]; mz += worldV[poly[k]][2];
+    }
+    mx = mx / poly.length - cx0; my = my / poly.length - cy0; mz = mz / poly.length - cz0;
     const flip = fnx * mx + fny * my + fnz * mz < 0;
     if (flip) { fnx = -fnx; fny = -fny; fnz = -fnz; }
     const fnl = Math.hypot(fnx, fny, fnz) || 1;
@@ -481,7 +588,7 @@ function addSculptedCozyShrub(b, R, H, rng) {
       const lnl = Math.hypot(lnx, lny, lnz) || 1;
       lnx /= lnl; lny /= lnl; lnz /= lnl;
 
-      let cnx = p[0], cny = (p[1] - cy) * 1.05 + 0.14, cnz = p[2];
+      let cnx = p[0] - cx0, cny = (p[1] - cy0) * 1.02 + 0.14, cnz = p[2] - cz0;
       const cnl = Math.hypot(cnx, cny, cnz) || 1;
       cnx /= cnl; cny /= cnl; cnz /= cnl;
 
@@ -489,9 +596,11 @@ function addSculptedCozyShrub(b, R, H, rng) {
       return pushVert(b, p[0], p[1], p[2], lnx, lny, lnz, cnx, cny, cnz, lnx, lny, lnz, 1.0, ch, 18.0);
     };
 
-    const e0 = emit(i0), e1 = emit(i1), e2 = emit(i2);
-    if (flip) b.idx.push(e0, e2, e1);
-    else b.idx.push(e0, e1, e2);
+    const emitted = poly.map(emit);
+    for (let k = 1; k < emitted.length - 1; k++) {
+      if (flip) b.idx.push(emitted[0], emitted[k + 1], emitted[k]);
+      else b.idx.push(emitted[0], emitted[k], emitted[k + 1]);
+    }
   }
 }
 
@@ -537,6 +646,81 @@ export function generateCozyTreeVariant(speciesOrShape, seed = 1001) {
     addSteppedPineTier(b, yMin + span * 0.38, yMin + span * 0.68, R * 0.72, R * 0.26, 7, yMin, yMax, 22, rot0 + stag * 2, rng, { tierCode: 0.5 });
     addSteppedPineTier(b, yMin + span * 0.56, yMin + span * 0.85, R * 0.54, R * 0.14, 7, yMin, yMax, 23, rot0 + stag * 3, rng, { tierCode: 0.75 });
     addSteppedPineTier(b, yMin + span * 0.74, yMax,               R * 0.35, 0.00,     7, yMin, yMax, 24, rot0 + stag * 4, rng, { tierCode: 1.0 });
+  } else if (shape === 'oil_pine') {
+    // 原型 3c · 东方平展伞云【油松】v9c（去掉最顶第 6 片大伞帽，保留黄金角 137.5° 螺旋错层 5 片扁薄 7 棱外扩平伞松云 + 粗壮两节紫棕松干与 4 根零穿帮承托松枝，
+    //          100% 复用与雪松同源的 kind=2.0 青岚松柏水彩着色器与 64 列竖向针叶笔触，更舒展低平、绝无高帽笨重感！）
+    const variantIdx = Math.abs(seed) % 2;
+    const yMax = H * 0.86;
+    const yMin = H * 0.34;
+    const crownMin = yMin;
+    const rot0 = rng() * Math.PI * 2;
+    const dir = variantIdx === 0 ? 1 : -1;
+    const angBias = variantIdx === 0 ? 0 : 28;
+    const polar = (deg, dist) => {
+      const a = rot0 + ((deg + angBias) * Math.PI / 180) * dir;
+      return [Math.cos(a) * dist, Math.sin(a) * dist];
+    };
+
+    // 1) 5 片黄金角自然螺旋上升 7 棱平伞松云（去掉最顶大帽，顶部双肩错落舒展、360° 层层叠影透气！）
+    const pads = [
+      // [deg, distR, yBotH, padHH, padRR, shoulderT, shoulderR, rxScale, rzScale, rotAdd]
+      [  0, 0.42, 0.34, 0.145, 0.64, 0.58, 0.68, 1.07, 0.94, 0.15], // P1 低探迎客主侧云（外延 1.06R）
+      [138, 0.38, 0.42, 0.145, 0.65, 0.58, 0.68, 1.05, 0.95, 1.12], // P2 对侧舒展低中云（外延 1.03R）
+      [275, 0.34, 0.50, 0.145, 0.65, 0.58, 0.68, 0.95, 1.06, 2.24], // P3 第三向饱满承托云（外延 0.99R）
+      [ 52, 0.28, 0.60, 0.155, 0.69, 0.58, 0.68, 1.06, 0.95, 0.68], // P4 中上宽阔主云台（外延 0.97R）
+      [192, 0.22, 0.70, 0.155, 0.67, 0.58, 0.68, 1.04, 0.96, 1.86], // P5 顶翼舒展平衡云台（外延 0.89R）
+    ];
+    const centers = pads.map(([deg, distR]) => polar(deg, R * distR));
+    const topX = centers[4][0] * 0.65;
+    const topZ = centers[4][1] * 0.65;
+
+    // 2) 粗壮招牌两节紫棕松干 + 微倾树心干（严收于 P5 云底内零露头）+ 4 根严格避让下层松云的苍劲托枝（0 穿帮！）
+    buildTwoTierTrunk(b, H * 0.29, Math.max(0.24, R * 0.095), rng, H * 0.38);
+    addTrunkCylinder(b, 0, H * 0.33, 0, topX, H * 0.725, topZ, R * 0.068, R * 0.036, 7, 10);
+    const branchStartH = [0.26, 0.31, 0.39, 0.51];
+    for (let i = 0; i < 4; i++) {
+      const [px, pz] = centers[i];
+      const yBot = pads[i][2] * H;
+      const startY = branchStartH[i] * H;
+      const frac = Math.min(1, Math.max(0, (startY - H * 0.33) / (H * 0.395)));
+      const sx = topX * frac, sz = topZ * frac;
+      const reach = i < 3 ? 0.72 : 0.64;
+      const r0 = R * (0.058 - i * 0.004);
+      const r1 = R * (0.030 - i * 0.002);
+      addTrunkCylinder(b, sx, startY, sz, px * reach, yBot + H * 0.025, pz * reach, r0, r1, 6, 11 + i);
+    }
+
+    // 3) 逐层生成 5 片扁薄利落 7 棱平伞松云
+    for (let i = 0; i < pads.length; i++) {
+      const [, , yBotH, padHH, padRR, shoulderT, shoulderR, rxScale, rzScale, rotAdd] = pads[i];
+      const [px, pz] = centers[i];
+      addOilPineUmbrellaPad(
+        b, px, pz, H * yBotH, H * padHH, R * padRR, 7, crownMin, yMax,
+        30 + i, rot0 + rotAdd, rng,
+        { jitterAmp: i === 4 ? 0.06 : 0.08, rxScale, rzScale, shoulderT, shoulderR }
+      );
+    }
+  } else if (shape === 'magnolia') {
+    // 原型 2b · 饱满直立卵形常绿【广玉兰】（低冠丰满直立多面体玉绿华盖，全校同源 evergreen_jade 水彩色盘！）
+    const trunkH = H * 0.24;
+    const baseY  = H * 0.54;
+    const a0 = rng() * Math.PI * 2;
+    buildTwoTierTrunk(b, trunkH, Math.max(0.22, R * 0.115), rng, H * 0.72);
+    const crownMin = H * 0.24;
+    const crownMax = H * 1.02;
+    const blocks = [
+      // 丰满低垂浓绿裙摆
+      [ 0.34, -0.44,  0.22, 0.66, 0.96, 0.94, false],
+      [-0.36, -0.42,  0.18, 0.66, 0.94, 0.96, false],
+      [ 0.04, -0.40, -0.38, 0.64, 0.96, 0.92, true],
+      // 饱满直立中腹主冠
+      [ 0.30,  0.12, -0.18, 0.68, 1.12, 0.94, false],
+      [-0.30,  0.16,  0.22, 0.68, 1.10, 0.96, false],
+      [ 0.00,  0.20,  0.00, 0.76, 1.20, 0.98, true],
+      // 圆润卵形冠顶（紧贴中腹无缝收圆）
+      [ 0.04,  0.66, -0.04, 0.64, 1.04, 0.94, false],
+    ];
+    addOrganicPolyCanopy(b, 0, baseY, 0, R, crownMin, crownMax, blocks, a0, 80, rng, { flatMix: 0.56 });
   } else {
     // 原型 1 · 既有绘画块面多面体阔叶乔木（精选最经典的 2 套多面体原型覆盖全校全部阔叶乔木与行道树）
     const variantIdx = Math.abs(seed) % 2;
@@ -892,35 +1076,80 @@ vec3 wcShade( vec3 instTint, float sm, vec3 viewN, vec3 viewPos ) {
       shdCol = mix( shdCol, cBounceSky, skyBncM * ( 1.0 - coreMask * 0.82 ) * 0.42 );
       shdCol = mix( shdCol, cBounceGnd, gndBncM * ( 1.0 - coreMask * 0.80 ) * 0.36 );
 
-      // ① 严格竖直 96 列垂挂锯齿帘幕（精准对齐 T_HI=0.58 / T_LO=0.48，零斜切、零双平面糊边！）
+      // ① 灌木专属 3D 团簇水彩叶笔触（彻底取消极坐标径向南瓜棱条纹！）vs 高大阔叶树 96 列垂挂锯齿帘幕
       float isShrubProto = step( 2.5, palId ) * ( 1.0 - step( 3.5, palId ) );
-      float curtReps   = mix( 3.0, 2.0, isShrubProto );
-      float strokeReps = mix( 2.0, 1.0, isShrubProto );
-      float strokeVSc  = mix( 0.22, 0.34, isShrubProto );
-
-      float vCur = clamp( ( litCore + wash * 0.045 - 0.28 ) / 0.50, 0.004, 0.996 );
-      vec3 cov = czSampleCyl( uCzCurtainTex, relPos, curtReps, lobeOff, vCur );
-
-      // ② 沿真实世界高度 Y 完整覆盖整个青蓝暗腹的 64 列严格竖直手绘叶笔触（一直覆盖至暗腹最底沿，绝不留空白面！）
-      vec3 stCov = czSampleCyl( uCzStrokeTex, relPos, strokeReps, lobeOff + 0.23, relPos.y * strokeVSc );
-      float sideMask = ( 1.0 - smoothstep( 0.74, 0.93, abs( nL.y ) ) ) * poleFade;
-      float belowDist = clamp( ( T_LO - litCore ) / 0.52, 0.0, 1.0 );
-      float stUpper = stCov.r * ( 1.0 - smoothstep( 0.05, 0.48, belowDist ) );
-      float stMid   = stCov.g * ( 1.0 - smoothstep( 0.32, 0.88, belowDist ) );
-      // 暗腹最底沿仍严格保留 stCov.b 稀疏优雅竖笔触（100% 复刻 v0.1.2 第 929 行 lnThr=0.88，永不归零！）
-      float bellyStroke = max( stCov.b, max( stMid, stUpper ) ) * sideMask;
-      shdCol = mix( shdCol, cLit, bellyStroke * 0.82 );
-
-      // 亮顶下缘极少量清朗竖向过渡笔触（复刻 v0.1.2 第 934 行）
-      float aboveDist = clamp( ( litCore - T_HI ) / 0.14, 0.0, 1.0 );
-      float topStroke = stCov.b * ( 1.0 - smoothstep( 0.15, 0.72, aboveDist ) ) * sideMask;
-      hiCol = mix( hiCol, cLit, topStroke * 0.72 );
-
+      float isShrubBrush = isShrubProto * ( 1.0 - step( 75.0, vCzMeta.z ) );
       vec3 litMid = cLit * ( 1.0 + wash * 0.06 );
-      float hiM  = clamp( cov.r, 0.0, 1.0 );
-      float midM = clamp( cov.b, 0.0, 1.0 );
-      vec3 col = mix( shdCol, litMid, midM );
-      col = mix( col, hiCol, hiM );
+      vec3 col;
+      float hiM, midM;
+
+      if ( isShrubBrush > 0.5 ) {
+        // 雕塑灌木专用：用平滑球面法线 nC + 高度 h 驱动大落差竖向锯齿帘幕（丝滑跨过折面棱线绝不齐平卡边！），
+        // 同时保持平直块面法线 nL 主导各折面明暗阶跃（强块面感！）+ 笔直修长竖向手绘叶笔触！
+        float litCur = dot( nC, keySun ) * 0.68 + nC.y * 0.32 + ( h - 0.48 ) * 0.10;
+        float vDrive = h * 0.44 + litCur * 0.58 + wash * 0.05;
+        float vCurS  = clamp( ( vDrive - 0.15 ) / 0.90, 0.004, 0.996 );
+        float vCurS2 = clamp( vCurS + 0.11, 0.004, 0.996 );
+        // 双频无缝竖直锯齿叶帘（reps=2 + reps=1 宽大粗犷锯齿叠加，彻底破除齐平边界，纵向参差落差更大！）
+        vec3 cov1 = czSampleCyl( uCzCurtainTex, relPos, 2.0, lobeOff,        vCurS );
+        vec3 cov2 = czSampleCyl( uCzCurtainTex, relPos, 1.0, lobeOff + 0.27, vCurS2 );
+        vec3 covS = mix( cov1, max( cov1, cov2 ), 0.60 );
+        hiM  = clamp( covS.r, 0.0, 1.0 );
+        midM = clamp( covS.b, 0.0, 1.0 );
+
+        // 强化块面明暗台阶：向阳折面轻提暖阳高光、侧折面收清朗翠绿、背阴折面沉稳通透（相邻切面一眼分明！）
+        float facetStep = smoothstep( 0.58, 0.76, dot( nL, spotSun ) );
+        vec3 sHiFace  = mix( hiCol, mix( cHi, cSun, 0.85 ), facetStep * 0.52 );
+        vec3 sMidFace = mix( litMid * 0.92, litMid * 1.10, smoothstep( 0.25, 0.62, dot( nL, spotSun ) ) );
+
+        // 通透沉稳常绿暗面（按折面角度拉开侧背明暗块面层次）
+        float shdFacet = smoothstep( -0.35, 0.25, dot( nL, spotSun ) );
+        vec3 sShd = mix( mix( cDeep, cShd, 0.44 + 0.34 * shdFacet + 0.18 * h ), cCore, coreMask * 0.54 );
+        sShd = mix( sShd, cBounceSky, skyBncM * ( 1.0 - coreMask * 0.55 ) * 0.36 );
+        sShd = mix( sShd, cBounceGnd, gndBncM * 0.40 );
+
+        // 与松树同源的 64 列（reps=2）严格笔直修长竖向手绘叶笔触（sideW 严限于直壁，顶冠绝对清透无极点汇聚！）
+        vec3 stLong = czSampleCyl( uCzStrokeTex, relPos, 2.0, lobeOff + 0.23, relPos.y * 0.34 );
+        float sideW = ( 1.0 - smoothstep( 0.62, 0.82, abs( nL.y ) ) ) * poleFade;
+
+        // 暗面长竖笔触（清晰翠绿竖向叶锋向上托起）
+        vec3 sShdPainted = mix( sShd, sMidFace, max( stLong.g * 0.92, stLong.r * 0.62 ) * sideW * 0.86 );
+        // 中叶带长竖笔触（交错亮绿竖向受光叶尖 + 深绿叶隙）
+        vec3 sMidPainted = mix( sMidFace, sHiFace, stLong.g * sideW * 0.72 );
+        sMidPainted = mix( sMidPainted, sShd, stLong.b * sideW * 0.52 );
+        // 亮壁长竖笔触（与松树一致：在亮绿立壁上切出利落中绿竖向叶锋，顶冠保持清透块面暖阳面！）
+        vec3 sHiPainted = mix( sHiFace, sMidFace, stLong.g * sideW * 0.72 );
+
+        col = mix( sShdPainted, sMidPainted, midM );
+        col = mix( col, sHiPainted, hiM );
+      } else {
+        float curtReps   = mix( 3.0, 2.0, isShrubProto );
+        float strokeReps = mix( 2.0, 1.0, isShrubProto );
+        float strokeVSc  = mix( 0.22, 0.34, isShrubProto );
+
+        float vCur = clamp( ( litCore + wash * 0.045 - 0.28 ) / 0.50, 0.004, 0.996 );
+        vec3 cov = czSampleCyl( uCzCurtainTex, relPos, curtReps, lobeOff, vCur );
+
+        // ② 沿真实世界高度 Y 完整覆盖整个青蓝暗腹的 64 列严格竖直手绘叶笔触（一直覆盖至暗腹最底沿，绝不留空白面！）
+        vec3 stCov = czSampleCyl( uCzStrokeTex, relPos, strokeReps, lobeOff + 0.23, relPos.y * strokeVSc );
+        float sideMask = ( 1.0 - smoothstep( 0.74, 0.93, abs( nL.y ) ) ) * poleFade;
+        float belowDist = clamp( ( T_LO - litCore ) / 0.52, 0.0, 1.0 );
+        float stUpper = stCov.r * ( 1.0 - smoothstep( 0.05, 0.48, belowDist ) );
+        float stMid   = stCov.g * ( 1.0 - smoothstep( 0.32, 0.88, belowDist ) );
+        // 暗腹最底沿仍严格保留 stCov.b 稀疏优雅竖笔触（100% 复刻 v0.1.2 第 929 行 lnThr=0.88，永不归零！）
+        float bellyStroke = max( stCov.b, max( stMid, stUpper ) ) * sideMask;
+        shdCol = mix( shdCol, cLit, bellyStroke * 0.82 );
+
+        // 亮顶下缘极少量清朗竖向过渡笔触（复刻 v0.1.2 第 934 行）
+        float aboveDist = clamp( ( litCore - T_HI ) / 0.14, 0.0, 1.0 );
+        float topStroke = stCov.b * ( 1.0 - smoothstep( 0.15, 0.72, aboveDist ) ) * sideMask;
+        hiCol = mix( hiCol, cLit, topStroke * 0.72 );
+
+        hiM  = clamp( cov.r, 0.0, 1.0 );
+        midM = clamp( cov.b, 0.0, 1.0 );
+        col = mix( shdCol, litMid, midM );
+        col = mix( col, hiCol, hiM );
+      }
       col *= ( 1.0 + wash * 0.055 );
       litWeight = clamp( hiM * 0.82 + midM * 0.18, 0.0, 1.0 );
       outCol = col * instTint;
@@ -1125,6 +1354,7 @@ export function createCozyTreeMaterial(shared, species = 'huai') {
     roughness: 0.94,
     metalness: 0.0,
     side: THREE.FrontSide,
+    shadowSide: THREE.DoubleSide, // 树冠/灌木均为 receiveShadow=false，启用正面写入阴影图彻底根除底部阴影偏移脱节（0 悬空感！）
   });
   mat.userData._pxShade = 'tree';
   mat.customProgramCacheKey = () => 'campus_wc_tree_unified_v15';
@@ -1185,6 +1415,8 @@ const _SHAPE_BASE_NOMINAL = {
   cypress:    COZY_SPECIES_NOMINAL.cypress,
   cedar:      COZY_SPECIES_NOMINAL.cedar,
   cedar_tall: COZY_SPECIES_NOMINAL.cedar_tall,
+  oil_pine:   COZY_SPECIES_NOMINAL.oil_pine,
+  magnolia:   COZY_SPECIES_NOMINAL.magnolia,
   shrub:      COZY_SPECIES_NOMINAL.shrub,
 };
 
@@ -1212,7 +1444,7 @@ export function createCozyTreeGroup(trees = [], { season = DEFAULT_CAMPUS_SEASON
   };
   const unifiedMat = createCozyTreeMaterial(shared, 'huai');
 
-  const shapeOrder = ['broadleaf', 'cypress', 'cedar', 'cedar_tall', 'shrub'];
+  const shapeOrder = ['broadleaf', 'cypress', 'cedar', 'cedar_tall', 'oil_pine', 'magnolia', 'shrub'];
   const baseGeoCache = new Map();
   const getBaseGeo = (shape, v) => {
     const key = `${shape}:${v}`;

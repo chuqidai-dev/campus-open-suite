@@ -1,6 +1,7 @@
 import * as THREE from '../../../vendor/three/build/three.module.js';
 import { tr, onLangChange } from '../../community-system/client/i18n.js';
 import { trackFeature } from '../../art-engine/src/campus-analytics.js';
+import { createIdentityEl } from '../../avatar-studio/src/pixel-identity.js';
 
 /**
  * 北航体能锻炼走廊 · 7 大关卡逐关 QTE 互动挑战与 3D 过关/跌落动画系统
@@ -517,7 +518,7 @@ const TOUCH_PAD_META = {
   KeyD: { icon: '▶', label: '右', sub: 'D' },
   KeyW: { icon: '▲', label: '上 / 蹬', sub: 'W' },
   KeyS: { icon: '▼', label: '低身钻', sub: 'S' },
-  Space: { icon: '⬆', label: '跃起', sub: '空格' },
+  Space: { icon: '↑', label: '跃起', sub: '空格' },
 };
 
 const STAGES = [
@@ -528,7 +529,7 @@ const STAGES = [
     mode: 'timing',
     hint: '光标进入绿色区瞬间按 SPACE 空格冲坡跃下！',
     touchHint: '光标进入绿色区瞬间，立刻点击下方大按钮冲坡跃下！',
-    actionLabel: '⚡ 绿区起跳冲坡',
+    actionLabel: '绿区起跳冲坡',
     triggerMinZ: -71.0, triggerMaxZ: -67.3,
     startZ: -68.2, endZ: -60.6, failZ: -70.0,
     timeLimit: 2.8, barSpeed: 1.05, greenStart: 0.42, greenEnd: 0.68,
@@ -573,7 +574,7 @@ const STAGES = [
     mode: 'timing',
     hint: '在绿色起跳区按下 SPACE 空格飞跃水坑！',
     touchHint: '光标进入绿色起跳区瞬间，点击下方大按钮飞跃水坑！',
-    actionLabel: '⚡ 绿区飞跃水坑',
+    actionLabel: '绿区飞跃水坑',
     triggerMinZ: 2.2, triggerMaxZ: 5.5,
     startZ: 4.6, endZ: 11.6, failZ: 3.4,
     timeLimit: 2.7, barSpeed: 1.15, greenStart: 0.44, greenEnd: 0.68,
@@ -800,7 +801,7 @@ export class CorridorQTEManager {
       this.uiStatusExit.addEventListener('click', (e) => {
         e.preventDefault();
         e.stopPropagation();
-        this.abortChallenge({ returnToStart: true, reason: '🏃 已退出挑战，已回到北门起点打卡机' });
+        this.abortChallenge({ returnToStart: true, reason: '已退出挑战，已回到北门起点打卡机' });
       });
     }
     if (this.uiLb) {
@@ -873,7 +874,7 @@ export class CorridorQTEManager {
           this.state === 'anim_pass' ||
           this.state === 'anim_fail'
         ) {
-          this.abortChallenge({ returnToStart: true, reason: '🏃 已退出挑战，已回到北门起点打卡机' });
+          this.abortChallenge({ returnToStart: true, reason: '已退出挑战，已回到北门起点打卡机' });
         }
       });
     }
@@ -894,8 +895,8 @@ export class CorridorQTEManager {
         const comboBadge = this.stage.isClassic
           ? ''
           : (this.combo >= 3
-            ? ` · 🔥 ${this.combo} COMBO · FEVER`
-            : (this.combo >= 2 ? ` · 🔥 ${this.combo} COMBO` : ''));
+            ? ` · ${this.combo} COMBO · FEVER`
+            : (this.combo >= 2 ? ` · ${this.combo} COMBO` : ''));
         if (this.uiTitle) this.uiTitle.textContent = tr(`关卡 ${this.stage.idx}/7 · ${this.stage.name}（${dName}）${comboBadge}`);
         if (this.uiHint) this.uiHint.textContent = tr(this.touchMode ? (this.stage.touchHint || this.stage.hint) : this.stage.hint);
         if (this.uiEscBtn) this.uiEscBtn.textContent = tr(this.touchMode ? '✕ 退出' : 'ESC 退出');
@@ -932,7 +933,7 @@ export class CorridorQTEManager {
       ctx.fillStyle = '#e6c268';
       ctx.font = 'bold 24px "Microsoft YaHei", sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('🎫 TD 线路打卡机', 160, 38);
+      ctx.fillText('TD 线路打卡机', 160, 38);
       ctx.fillStyle = '#9fe4ff';
       ctx.font = 'bold 16px "Microsoft YaHei", sans-serif';
       ctx.fillText('初窥门径 · 小试牛刀 · 略有小成', 160, 62);
@@ -1041,7 +1042,7 @@ export class CorridorQTEManager {
     this._syncPrevPos();
     this._updateHUD({ paused, teleporting: false });
     if (!silent && this.showToast) {
-      this.showToast(toastMsg || '🎫 已到达北门闸机，请选择难度刷卡起跑！');
+      this.showToast(toastMsg || '已到达北门闸机，请选择难度刷卡起跑！');
     }
   }
 
@@ -1060,7 +1061,7 @@ export class CorridorQTEManager {
   }
 
   goToKiosk() {
-    this.enterKioskGate({ toastMsg: '🎫 已到达北门闸机，请选择难度刷卡起跑！' });
+    this.enterKioskGate({ toastMsg: '已到达北门闸机，请选择难度刷卡起跑！' });
   }
 
   _playRhythmSfx(kind, stepIdx = 0) {
@@ -1468,7 +1469,7 @@ export class CorridorQTEManager {
     if (returnToStart) {
       this.enterKioskGate({ silent: true, paused });
       if (wasUnfinishedRun && !silent && this.showToast) {
-        this.showToast(reason || '🏃 已退出挑战，已回到北门起点打卡机');
+        this.showToast(reason || '已退出挑战，已回到北门起点打卡机');
       }
       return;
     }
@@ -1482,7 +1483,7 @@ export class CorridorQTEManager {
       this._wasInCorridor = false;
     }
     if (wasUnfinishedRun && !silent && this.showToast) {
-      this.showToast(reason || '🏃 已离开体能走廊围栏范围，挑战已自动结束');
+      this.showToast(reason || '已离开体能走廊围栏范围，挑战已自动结束');
     }
   }
 
@@ -1506,7 +1507,7 @@ export class CorridorQTEManager {
     if (this.state !== 'starting' || startRes.stale) return;
     if (!startRes.ok) {
       this.enterKioskGate({ silent: true });
-      if (this.showToast) this.showToast(`⚠️ ${startRes.error || '暂时无法开始挑战，请稍后再试'}`);
+      if (this.showToast) this.showToast(`${startRes.error || '暂时无法开始挑战，请稍后再试'}`);
       return;
     }
 
@@ -1538,10 +1539,10 @@ export class CorridorQTEManager {
     this._showStandbyDock(STAGES[0]);
     this.showToast(
       diff.classic
-        ? '🎫 刷卡成功！【初窥门径】自动起跑！原版 7 关经典 QTE 挑战开始！'
+        ? '刷卡成功！【初窥门径】自动起跑！原版 7 关经典 QTE 挑战开始！'
         : (this.touchMode
-          ? `🎫 刷卡成功！【${diff.name}】自动起跑！点击屏幕方向按钮极速冲关！`
-          : `🎫 刷卡成功！【${diff.name}】自动起跑！按屏幕按键序列极速冲关！`)
+          ? `刷卡成功！【${diff.name}】自动起跑！点击屏幕方向按钮极速冲关！`
+          : `刷卡成功！【${diff.name}】自动起跑！按屏幕按键序列极速冲关！`)
     );
     this._updateHUD();
   }
@@ -1609,7 +1610,7 @@ export class CorridorQTEManager {
     }
     if (this.state === 'autorun' || this.state === 'anim_pass' || this.state === 'anim_fail') {
       if (code === 'Escape') {
-        this.abortChallenge({ returnToStart: true, reason: '🏃 已退出挑战，已回到北门起点打卡机' });
+        this.abortChallenge({ returnToStart: true, reason: '已退出挑战，已回到北门起点打卡机' });
         return true;
       }
       // 自动奔跑/过关动画期间拦截移动键，防止误触干扰
@@ -1618,7 +1619,7 @@ export class CorridorQTEManager {
 
     if (this.state !== 'qte' || !this.stage) return false;
     if (code === 'Escape') {
-      this.abortChallenge({ returnToStart: true, reason: '🏃 已退出挑战，已回到北门起点打卡机' });
+      this.abortChallenge({ returnToStart: true, reason: '已退出挑战，已回到北门起点打卡机' });
       return true;
     }
 
@@ -1787,8 +1788,8 @@ export class CorridorQTEManager {
       const comboBadge = isClassic
         ? ''
         : (this.combo >= 3
-          ? ` · 🔥 ${this.combo} COMBO · FEVER`
-          : (this.combo >= 2 ? ` · 🔥 ${this.combo} COMBO` : ''));
+          ? ` · ${this.combo} COMBO · FEVER`
+          : (this.combo >= 2 ? ` · ${this.combo} COMBO` : ''));
       this.uiTitle.textContent = isClassic
         ? tr(`TD 线路挑战（${dName}）`)
         : tr(`TD 劲舞节拍（${dName}）${comboBadge}`);
@@ -1798,8 +1799,8 @@ export class CorridorQTEManager {
     }
     if (this.uiHint) {
       this.uiHint.textContent = nextBaseStage
-        ? tr(`🏃 自动冲刺中 · 即将进入第 ${nextIdx}/7 关「${nextName}」…`)
-        : tr('🎉 冲刺过线！');
+        ? tr(`自动冲刺中 · 即将进入第 ${nextIdx}/7 关「${nextName}」…`)
+        : tr('冲刺过线！');
     }
     if (this.uiContent) {
       const j = this._lastJudge;
@@ -1884,7 +1885,7 @@ export class CorridorQTEManager {
     const comboBadge = stage.isClassic
       ? ''
       : (this.combo >= 3
-        ? ` · 🔥 ${this.combo} COMBO`
+        ? ` · ${this.combo} COMBO`
         : (this.combo >= 2 ? ` · ${this.combo} COMBO` : ''));
     this.uiTitle.textContent = tr(`关卡 ${stage.idx}/7 · ${stage.name}（${dName}）${comboBadge}`);
     this.uiHint.textContent = tr(this.touchMode ? (stage.touchHint || stage.hint) : stage.hint);
@@ -1930,7 +1931,7 @@ export class CorridorQTEManager {
       btn.type = 'button';
       btn.className = 'qte-btn qte-pad-single qte-beat-btn ready hot';
       btn.textContent = this.touchMode
-        ? tr(st.actionLabel || '⚡ 绿区点击判定')
+        ? tr(st.actionLabel || '绿区点击判定')
         : `${tr(st.actionLabel || '按下判定')} [SPACE]`;
       this._bindTapButton(btn, 'Space');
       this.uiControls.appendChild(btn);
@@ -1940,7 +1941,7 @@ export class CorridorQTEManager {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'qte-btn qte-pad-single qte-beat-btn ready hot';
-      btn.textContent = tr(`💥 快速连点推进 (${this.mashCount}/${st.mashTarget})`);
+      btn.textContent = tr(`快速连点推进 (${this.mashCount}/${st.mashTarget})`);
       this._bindTapButton(btn, 'Space');
       this.uiControls.appendChild(btn);
       return;
@@ -1981,7 +1982,7 @@ export class CorridorQTEManager {
       'qte-btn qte-beat-btn' +
       (expectSpace ? ' ready hot' : (isStandby ? ' dim' : (!hasSpace ? ' unused' : '')));
     const beatMain = expectSpace
-      ? (this.touchMode ? tr('⚡ 空格') : '⚡ SPACE')
+      ? (this.touchMode ? tr('空格') : 'SPACE')
       : (this.touchMode ? tr('空格') : 'SPACE');
     const beatSub = isStandby
       ? tr('冲刺中…')
@@ -2068,8 +2069,8 @@ export class CorridorQTEManager {
       ? 'perfect'
       : (remainRatio >= 0.18 ? 'great' : 'warn');
     const paceTag = paceZone === 'perfect'
-      ? tr('✨ PERFECT 速通')
-      : (paceZone === 'great' ? tr('✅ GREAT') : tr('⚠️ 快超时!'));
+      ? tr('PERFECT 速通')
+      : (paceZone === 'great' ? tr('GREAT') : tr('快超时!'));
 
     const paceBarHtml = `
       <div class="qte-pace-track zone-${paceZone}" id="qte-pace-track" data-zone="${paceZone}">
@@ -2125,7 +2126,7 @@ export class CorridorQTEManager {
         : (this._qteStageEnterMs > 0 ? Math.max(0, Date.now() - this._qteStageEnterMs) : 0);
       if (isClassic) {
         this._playRhythmSfx('great');
-        this._lastJudge = { grade: 'GREAT', label: tr(`✅ 通过「${this.stage.name}」！`), ts: Date.now() };
+        this._lastJudge = { grade: 'GREAT', label: tr(`通过「${this.stage.name}」！`), ts: Date.now() };
       } else {
         this.combo += 1;
         if (grade === 'PERFECT') {
@@ -2134,11 +2135,11 @@ export class CorridorQTEManager {
         }
         this._playRhythmSfx(grade.toLowerCase());
         const comboSuffix = this.combo >= 3
-          ? ` ×${this.combo} 🔥`
+          ? ` ×${this.combo}`
           : (this.combo >= 2 ? ` ×${this.combo}` : '');
         const label = grade === 'PERFECT'
-          ? `✨ PERFECT!${comboSuffix}`
-          : (grade === 'GREAT' ? `✅ GREAT!${comboSuffix}` : `👍 GOOD!${comboSuffix}`);
+          ? `PERFECT!${comboSuffix}`
+          : (grade === 'GREAT' ? `GREAT!${comboSuffix}` : `GOOD!${comboSuffix}`);
         this._lastJudge = { grade, label, ts: Date.now() };
       }
       const nextBase = STAGES[this.cleared.size + 1] || null;
@@ -2146,7 +2147,7 @@ export class CorridorQTEManager {
     } else {
       this.combo = 0;
       this._playRhythmSfx('miss');
-      this._lastJudge = { grade: 'MISS', label: isClassic ? tr('💥 QTE 失误 · 起身再来！') : tr('💥 MISS · 起身再来！'), ts: Date.now() };
+      this._lastJudge = { grade: 'MISS', label: isClassic ? tr('QTE 失误 · 起身再来！') : tr('MISS · 起身再来！'), ts: Date.now() };
       // 失误跌落时：高难或已命中蜜罐/升级地狱模式，趁 1.85s 窗口向服务端上报并换取新题目
       if ((this.difficulty === 'hard' || this._honeypotTripped || (this.stage && this.stage.blind)) && this._runToken && !this._runGuestMode && this.stage) {
         this._requestStageRetry(this.stage.idx);
@@ -2154,10 +2155,10 @@ export class CorridorQTEManager {
       this._showStandbyDock(STAGES[this.cleared.size] || null);
       this.showToast(
         isClassic
-          ? `💥 QTE 失误！从「${this.stage.name}」摔了下来，起身自动重来`
+          ? `QTE 失误！从「${this.stage.name}」摔了下来，起身自动重来`
           : (this.touchMode
-            ? `💥 没来得及点完！从「${this.stage.name}」摔了下来，起身自动重来`
-            : `💥 没来得及按完！从「${this.stage.name}」摔了下来，起身自动重来`)
+            ? `没来得及点完！从「${this.stage.name}」摔了下来，起身自动重来`
+            : `没来得及按完！从「${this.stage.name}」摔了下来，起身自动重来`)
       );
     }
   }
@@ -2202,7 +2203,7 @@ export class CorridorQTEManager {
     this.refreshLeaderboard({ diff, div: 'tech', force: true });
     this._updateHUD();
     const secStr = (finishMs / 1000).toFixed(2);
-    this.showToast(`🎉 7/7 通关 · ${secStr}s`);
+    this.showToast(`7/7 通关 · ${secStr}s`);
   }
 
   _openVerifyModal(qObj, runGen, finishMs = 0) {
@@ -2315,7 +2316,7 @@ export class CorridorQTEManager {
             this._syncDifficultyHighlight();
             this._renderLeaderboard();
             this._updateHUD();
-            this.showToast(`🎉 7/7 通关 · ${secStr}s`);
+            this.showToast(`7/7 通关 · ${secStr}s`);
             return;
           }
           if (data.wrong) {
@@ -2429,7 +2430,14 @@ export class CorridorQTEManager {
 
       const nm = document.createElement('span');
       nm.className = 'clb-name';
-      nm.textContent = item.name || '匿名同学';
+      nm.appendChild(createIdentityEl({
+        userId: item.userId,
+        seed: item.pixelCodeSeed || String(item.userId || ''),
+        remark: item.remark || item.name || '',
+        isSelf: Boolean(myId && item.userId === myId),
+        selfLabel: tr('我'),
+        size: 'xs',
+      }));
       left.appendChild(nm);
 
       if (item.vstatus === 'student' || item.vstatus === 'alumni') {
@@ -2495,12 +2503,12 @@ export class CorridorQTEManager {
       if (!this._runToken || !this._runNonce) {
         if (isFinal) {
           if (this._runGuestMode) {
-            this.showToast(`🎉 7/7 全部通关！用时 ${fallbackSec}s（注册/登录账号即可计入排行榜）`);
+            this.showToast(`7/7 全部通关！用时 ${fallbackSec}s（注册/登录账号即可计入排行榜）`);
             this.refreshLeaderboard({ force: true });
           } else if (this._runRejectedMsg) {
-            this.showToast(`⚠️ ${this._runRejectedMsg}`);
+            this.showToast(`${this._runRejectedMsg}`);
           } else {
-            this.showToast(`🎉 恭喜！北航体能锻炼走廊 7/7 全部通关！总用时 ${fallbackSec}s`);
+            this.showToast(`恭喜！北航体能锻炼走廊 7/7 全部通关！总用时 ${fallbackSec}s`);
           }
         }
         return;
@@ -2568,11 +2576,11 @@ export class CorridorQTEManager {
           this._updateHUD();
           const rk = data?.me?.rank || '-';
           if (data.isFirst) {
-            this.showToast(`🎉 ${dName} 7/7 通关 · ${secStr}s · 第 ${rk} 名`);
+            this.showToast(`${dName} 7/7 通关 · ${secStr}s · 第 ${rk} 名`);
           } else if (data.improved) {
-            this.showToast(`🏆 刷新纪录 · ${secStr}s · 第 ${rk} 名`);
+            this.showToast(`刷新纪录 · ${secStr}s · 第 ${rk} 名`);
           } else {
-            this.showToast(`🎉 7/7 通关 · ${secStr}s`);
+            this.showToast(`7/7 通关 · ${secStr}s`);
           }
           return;
         }
@@ -2581,7 +2589,7 @@ export class CorridorQTEManager {
           this._runNonce = null;
           this._runGuestMode = true;
           if (isFinal) {
-            this.showToast(`🎉 7/7 全部通关！用时 ${fallbackSec}s（注册/登录账号即可计入排行榜）`);
+            this.showToast(`7/7 全部通关！用时 ${fallbackSec}s（注册/登录账号即可计入排行榜）`);
             this.refreshLeaderboard({ force: true });
           }
           return;
@@ -2591,7 +2599,7 @@ export class CorridorQTEManager {
         this._runNonce = null;
         this._runRejectedMsg = err.error || '本次挑战校验未通过，成绩未计入排行';
         if (isFinal) {
-          this.showToast(`⚠️ ${this._runRejectedMsg}`);
+          this.showToast(`${this._runRejectedMsg}`);
         }
       } catch {
         if (runGen !== this._runGen) return;
@@ -2599,7 +2607,7 @@ export class CorridorQTEManager {
         this._runNonce = null;
         this._runRejectedMsg = '网络连接异常，本次成绩暂未计入排行';
         if (isFinal) {
-          this.showToast(`🎉 恭喜！北航体能锻炼走廊 7/7 全部通关！总用时 ${fallbackSec}s`);
+          this.showToast(`恭喜！北航体能锻炼走廊 7/7 全部通关！总用时 ${fallbackSec}s`);
         }
       }
     });
@@ -2935,13 +2943,13 @@ export class CorridorQTEManager {
     if (this.player.isRiding?.() || this.player.isPassenger?.()) {
       if (this.dismountVehicle) this.dismountVehicle();
       if (this.runActive) {
-        this.abortChallenge({ keepLock: false, reason: '⚠️ 体能走廊挑战期间禁止使用载具，本次成绩已作废' });
+        this.abortChallenge({ keepLock: false, reason: '体能走廊挑战期间禁止使用载具，本次成绩已作废' });
         return;
       }
       const nowWarn = Date.now();
       if (nowWarn - this._lastVehicleWarnAt > 2500) {
         this._lastVehicleWarnAt = nowWarn;
-        if (this.showToast) this.showToast('🏃 体能走廊内禁止骑行或驾车，已自动下车');
+        if (this.showToast) this.showToast('体能走廊内禁止骑行或驾车，已自动下车');
       }
       this._syncPrevPos();
     }
@@ -2949,7 +2957,7 @@ export class CorridorQTEManager {
     // 2.6) 防异常移速与防单帧瞬移看门狗（涵盖 idle 与 autorun，兼容「较快」跑速档 25.5，杜绝控制台 teleport / 改移速作弊）
     if (this.runActive && this.cleared.size < STAGES.length) {
       if ((this.player.runSpeed || 0) > 26.5 || (this.player.walkSpeed || 0) > 12.0) {
-        this.abortChallenge({ keepLock: false, reason: '⚠️ 检测到异常移速，本次体能挑战成绩已作废' });
+        this.abortChallenge({ keepLock: false, reason: '检测到异常移速，本次体能挑战成绩已作废' });
         return;
       }
       if (this.state === 'idle' || this.state === 'autorun') {
@@ -2957,7 +2965,7 @@ export class CorridorQTEManager {
           const stepDist = Math.hypot(this.player.position.x - this._prevPosX, this.player.position.z - this._prevPosZ);
           const maxAllowed = Math.max(3.2, 26.5 * Math.max(dt, 0.016) * 1.5);
           if (stepDist > maxAllowed) {
-            this.abortChallenge({ keepLock: false, reason: '⚠️ 检测到异常位移，本次体能挑战成绩已作废' });
+            this.abortChallenge({ keepLock: false, reason: '检测到异常位移，本次体能挑战成绩已作废' });
             return;
           }
         }
@@ -3069,7 +3077,7 @@ export class CorridorQTEManager {
         const nowWarn = Date.now();
         if (nowWarn - this._lastGateWarnAt > 2200) {
           this._lastGateWarnAt = nowWarn;
-          this.showToast?.('🎫 TD 线路为北进南出单向通道，请从北门打卡机刷卡进入！');
+          this.showToast?.('TD 线路为北进南出单向通道，请从北门打卡机刷卡进入！');
         }
         return;
       }
@@ -3122,8 +3130,8 @@ export class CorridorQTEManager {
           const tagEl = document.getElementById('qte-pace-tag');
           if (tagEl) {
             tagEl.textContent = nextZone === 'perfect'
-              ? tr('✨ PERFECT 速通')
-              : (nextZone === 'great' ? tr('✅ GREAT') : tr('⚠️ 快超时!'));
+              ? tr('PERFECT 速通')
+              : (nextZone === 'great' ? tr('GREAT') : tr('快超时!'));
           }
         }
       }

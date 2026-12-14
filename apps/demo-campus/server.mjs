@@ -152,7 +152,7 @@ const server = http.createServer((req, res) => {
   const p = decodeURIComponent(url.pathname);
 
   // Core & Plug-in Discovery APIs
-  if (p === '/api/health') return sendJson(res, { ok: true, suite: 'campus-open-suite', version: '1.1.0' });
+  if (p === '/api/health') return sendJson(res, { ok: true, suite: 'campus-open-suite', version: '1.3.0', workflow: 'v4.6' });
   if (p === '/api/maps') return sendJson(res, { ok: true, maps: discoverDropInMaps() });
   if (p === '/api/outfits') return sendJson(res, { ok: true, outfits: discoverDropInOutfits() });
   if (p === '/api/events') return sendJson(res, { ok: true, events: SAMPLE_EVENTS, canAdmin: false });
@@ -162,6 +162,12 @@ const server = http.createServer((req, res) => {
   if (p === '/api/friends') return sendJson(res, { ok: true, friends: [], incoming: [], outgoing: [] });
   if (p === '/api/boards') return sendJson(res, { ok: true, boards: DEMO_BOARDS });
   if (p === '/api/state' || p === '/api/lang') return sendJson(res, { ok: true });
+  if (p === '/api/wardrobe') return sendJson(res, { ok: true, unlockedIds: [], stats: { pomos: 0, streakDays: 0 }, outfit: null, demoMode: true });
+  if (p === '/api/deco') return sendJson(res, { ok: true, unlockedIds: [], stats: { pomos: 0, streakDays: 0 }, demoMode: true });
+  if (p === '/api/study/summary' || p === '/api/study/goals' || p === '/api/study/habits') {
+    return sendJson(res, { ok: true, goals: [], habits: [], rooms: [], streak: 0, todayPomos: 0, demoMode: true });
+  }
+  if (p === '/api/vc/my-cabin') return sendJson(res, { ok: true, cabin: null, demoMode: true });
   if (p === '/api/bug-report/mine' || p === '/api/materials/mine' || p === '/api/violation-report/mine') {
     return sendJson(res, { ok: true, items: [], unread: 0 });
   }

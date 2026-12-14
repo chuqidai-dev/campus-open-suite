@@ -43,7 +43,7 @@ export function initCampusBuildingOcclusion(scene, { campusRoot, playgroundRoot 
   matOuterEdge.userData.noPixelShade = true;
 
   const GROUND_NAME_RE = /ground|road|asphalt|plaza|lawn|grass|water|pond|lake|curb|sidewalk|track|field|turf|bridge|sunken|shadow|line|mark|parking|fence|gate_bar/i;
-  const SKIP_GROUP_RE = /^(CampusTrees|Zone_ZhixingNorth_Interior|Zone_CampusCars|Zone_CampusBikes|Campus_Unified_Bikes|Online_Remote_Players|Player_Root|West_Grandstand|Teleport_Beam_VFX)|(Bikes|Scooters)$/i;
+  const SKIP_GROUP_RE = /^(CampusTrees|Zone_ZhixingNorth_Interior|Zone_Dorm7_Interior_1F_7F|Zone_CampusCars|Zone_CampusBikes|Campus_Unified_Bikes|Online_Remote_Players|Player_Root|West_Grandstand|Teleport_Beam_VFX)|(Bikes|Scooters)$/i;
 
   function isSkippedAncestry(obj) {
     let cur = obj;

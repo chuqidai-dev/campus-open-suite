@@ -465,6 +465,7 @@ export const CAMPUS_HEDGE_MAT = new THREE.MeshStandardMaterial({
   color: 0xffffff,
   roughness: 0.90,
   metalness: 0.0,
+  shadowSide: THREE.DoubleSide,
 });
 if (_campusHedgeMosaicTex) {
   CAMPUS_HEDGE_MAT.userData._noVColBake = true;

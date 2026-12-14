@@ -718,7 +718,179 @@ try {
     `code=${t31Bad.code} cars=${vehStats.cars} bikes=${vehStats.bikesAndScooters}`
   );
 
-  console.log(`\nWORKFLOW_V43_SELFTEST_SUMMARY: PASSED=${passed}, FAILED=${failed}`);
+  // T32: v4.4 Solidified CozyTrees v2.0 (oil_pine/magnolia/36-tri shrub) + Zero-Gap shadowSide=DoubleSide + Stylized Stepped Terrace Kit
+  const { createCozyTreeGroup, generateCozyTreeVariant } = await import(pathToFileURL(path.join(REPO_ROOT, 'packages', 'world-kits', 'src', 'campus-cozy-trees.js')).href);
+  const { CAMPUS_HEDGE_MAT } = await import(pathToFileURL(path.join(REPO_ROOT, 'packages', 'world-kits', 'src', 'campus-materials.js')).href);
+  const { buildStylizedSteppedTerrace } = await import(pathToFileURL(path.join(REPO_ROOT, 'packages', 'world-kits', 'src', 'campus-garden-kit.js')).href);
+  const cozyBuilt = createCozyTreeGroup([
+    { species: 'oil_pine', x: 0, z: 0, height: 6.2, crownR: 2.8 },
+    { species: 'magnolia', x: 8, z: 0, height: 8.5, crownR: 2.2 },
+    { species: 'shrub', x: 4, z: 4, height: 1.1, crownR: 1.0 },
+  ]);
+  const shrubProto = generateCozyTreeVariant('shrub', 42);
+  const cozyMeshes = cozyBuilt.group.children.filter((c) => c.isInstancedMesh);
+  const allCozyShadowSideOk = cozyMeshes.length === 3
+    && cozyMeshes.every((m) => m.receiveShadow === false && m.castShadow === true && m.material?.shadowSide === THREE.DoubleSide);
+  const terraceGrp = buildStylizedSteppedTerrace(null, {
+    name: 'TestTerrace',
+    tiers: [{ id: 'T1', poly: [[0, 0], [10, 0], [10, 8], [0, 8]], baseY: 0, topY: 1.1, wallTint: 0xdfd3bc }],
+    stairs: [{ x0: 5, z0: 8, x1: 5, z1: 10.5, y0: 0, y1: 1.1, width: 2.0, steps: 4 }],
+  });
+  assertCase(
+    'T32 CozyTrees v2.0 (oil_pine/magnolia/36-tri shrub) + CAMPUS_HEDGE_MAT lock shadowSide=DoubleSide & buildStylizedSteppedTerrace compiles',
+    allCozyShadowSideOk
+      && shrubProto.tris === 36
+      && CAMPUS_HEDGE_MAT.shadowSide === THREE.DoubleSide
+      && terraceGrp.children.length >= 6,
+    `cozyOk=${allCozyShadowSideOk} shrubTris=${shrubProto.tris} hedgeSS=${CAMPUS_HEDGE_MAT.shadowSide} terraceChildren=${terraceGrp.children.length}`
+  );
+
+  // T33: v4.4 Stylized Art-Direction Static Hard Gates (TEMPLATE_CUSTOM_SPECIMEN_TREE + TEMPLATE_PHOTOREAL_GROUND_TEX)
+  const badStyleFile = path.join(TMP_MAP_DIR, 'bad-style-test.js');
+  fs.writeFileSync(badStyleFile, [
+    'imp' + 'ort * as THREE ' + 'fr' + 'om "../../../../vendor/three/build/three.module.js";',
+    'const m = new THREE.MeshStandardMaterial({ color: 0x3a6a38 });',
+    'm.userData._campus3to2Patched = "custom_specimen";',
+    'const voronoiCanvas = null; const voronoiTex = new THREE.CanvasTexture(voronoiCanvas);',
+    'export { m, voronoiTex };',
+  ].join('\n'), 'utf8');
+  const t33Bad = runScript(path.join(TOOLS_DIR, 'verify_demo3d.mjs'), [`--file=${path.relative(REPO_ROOT, badStyleFile).replace(/\\/g, '/')}`]);
+  fs.rmSync(badStyleFile, { force: true });
+  assertCase(
+    'T33 verify_demo3d hard-blocks TEMPLATE_CUSTOM_SPECIMEN_TREE + TEMPLATE_PHOTOREAL_GROUND_TEX',
+    t33Bad.code !== 0
+      && t33Bad.out.includes('TEMPLATE_CUSTOM_SPECIMEN_TREE')
+      && t33Bad.out.includes('TEMPLATE_PHOTOREAL_GROUND_TEX'),
+    `code=${t33Bad.code}`
+  );
+
+  // T34: v4.4 Declarative userData.curatedFoliage auto-exempts curated zones from global random scatter
+  const { applyCampus3to2FoliagePass, takeCampusGroundRaster } = await import(pathToFileURL(path.join(REPO_ROOT, 'packages', 'world-kits', 'src', 'campus-foliage-3to2.js')).href);
+  const { CAMPUS_LAWN_MAT } = await import(pathToFileURL(path.join(REPO_ROOT, 'packages', 'world-kits', 'src', 'campus-materials.js')).href);
+  const scatterRoot = new THREE.Group();
+  const curatedGrp = new THREE.Group();
+  curatedGrp.name = 'Zone_TestCuratedGarden';
+  curatedGrp.userData.curatedFoliage = true;
+  const curatedLawn = new THREE.Mesh(new THREE.BoxGeometry(60, 0.1, 60), CAMPUS_LAWN_MAT);
+  curatedLawn.position.set(40, 0.05, -200);
+  curatedGrp.add(curatedLawn);
+  scatterRoot.add(curatedGrp);
+  applyCampus3to2FoliagePass(scatterRoot);
+  const rasterInfo = takeCampusGroundRaster();
+  const leakedInCurated = [];
+  scatterRoot.traverse((o) => {
+    if (!o.isInstancedMesh || !/Campus_T3ssel8r_(ExtraTree|LushShrub)/.test(o.name || '')) return;
+    const mat4 = new THREE.Matrix4();
+    const pt = new THREE.Vector3();
+    for (let i = 0; i < o.count; i++) {
+      o.getMatrixAt(i, mat4);
+      pt.setFromMatrixPosition(mat4);
+      if (pt.x > 10 && pt.x < 70 && pt.z > -230 && pt.z < -170) leakedInCurated.push([pt.x, pt.z]);
+    }
+  });
+  assertCase(
+    'T34 applyCampus3to2FoliagePass auto-exempts userData.curatedFoliage=true zones from random scatter',
+    Array.isArray(rasterInfo?.curatedBoxes) && rasterInfo.curatedBoxes.length >= 1 && leakedInCurated.length === 0,
+    `curatedBoxes=${rasterInfo?.curatedBoxes?.length || 0} leaked=${leakedInCurated.length}`
+  );
+
+  // T35: v4.4 Machine-readable redlinePoly in starter-plan.js & static logic_gate pass
+  const { PLAN: starterPlan } = await import(pathToFileURL(path.join(MAPS_DIR, 'starter-template', 'starter-plan.js')).href);
+  const t35LogicStatic = runScript(path.join(TOOLS_DIR, 'logic_gate.mjs'), ['--campus=starter-template', '--static-only', `--out=${path.join(sDir, 't35_logic')}`]);
+  assertCase(
+    'T35 starter-plan.js exposes machine-readable redlinePoly & passes Gate 2A static logic',
+    Array.isArray(starterPlan.redlinePoly) && starterPlan.redlinePoly.length >= 4 && t35LogicStatic.code === 0,
+    `pts=${starterPlan.redlinePoly?.length || 0} logicStatic=${t35LogicStatic.code}`
+  );
+
+  // T36: v4.6 Clean Roofline Hard Lock — verify_demo3d hard-blocks rooftop mechanical/equipment clutter
+  const badRoofFile = path.join(TMP_MAP_DIR, 'bad-roof-clutter.js');
+  fs.writeFileSync(badRoofFile, `
+export function buildBadRoof(group) {
+  const solarPanelMat = { color: 0x1e3550 };
+  const roofAcUnit = { w: 2, h: 1.2 };
+  const coolingTowerMesh = { r: 1.5 };
+  return { solarPanelMat, roofAcUnit, coolingTowerMesh, group };
+}
+`, 'utf8');
+  const t36VerifyRoof = runScript(path.join(TOOLS_DIR, 'verify_demo3d.mjs'), [`--file=${path.relative(REPO_ROOT, badRoofFile).replace(/\\/g, '/')}`]);
+  assertCase(
+    'T36 verify_demo3d hard-blocks TEMPLATE_ROOFTOP_EQUIPMENT (Clean Roofline Hard Lock)',
+    t36VerifyRoof.code !== 0 && t36VerifyRoof.out.includes('TEMPLATE_ROOFTOP_EQUIPMENT'),
+    `exit=${t36VerifyRoof.code}`
+  );
+  try { fs.rmSync(badRoofFile, { force: true }); } catch {}
+
+  // T37: v4.6 Quantitative L1 building_fidelity_gate blocks rooftop clutter/plain boxes & passes starter-buildings + emits 18m/40m specs
+  const badFidelityFile = path.join(sDir, 'bad_box_bldg.js');
+  fs.writeFileSync(badFidelityFile, `
+export function buildPlainBox() {
+  const roofHvacCluster = {};
+  const m = new THREE.MeshStandardMaterial({ color: 0xdddddd });
+  return { roofHvacCluster, m };
+}
+`, 'utf8');
+  const t37Fail = runScript(path.join(TOOLS_DIR, 'campus_cli.mjs'), ['fidelity-gate', `--file=${badFidelityFile}`]);
+  const closeupSpecOut = path.join(sDir, 'starter_closeups.json');
+  const t37Pass = runScript(path.join(TOOLS_DIR, 'campus_cli.mjs'), [
+    'fidelity-gate',
+    '--campus=starter-template',
+    '--bounds=-30,30,-20,20',
+    `--emit-closeup-spec=${closeupSpecOut}`,
+  ]);
+  const closeupSpecs = fs.existsSync(closeupSpecOut) ? JSON.parse(fs.readFileSync(closeupSpecOut, 'utf8')) : [];
+  assertCase(
+    'T37 building_fidelity_gate blocks plain box + rooftop HVAC, passes starter-template & emits 7 18m/40m closeup shots',
+    t37Fail.code !== 0 &&
+    t37Fail.out.includes('ROOFTOP_EQUIPMENT_FORBIDDEN') &&
+    t37Pass.code === 0 &&
+    t37Pass.out.includes('BUILDING_FIDELITY_GATE_RESULT: PASS') &&
+    closeupSpecs.length === 7,
+    `failExit=${t37Fail.code} passExit=${t37Pass.code} shots=${closeupSpecs.length}`
+  );
+
+  // T38: v4.6 Isolated Git Worktree Sandbox whitelist & hard-redline protection (worktree_mgr.mjs)
+  const { inspectFilesSafety } = await import(pathToFileURL(path.join(TOOLS_DIR, 'worktree_mgr.mjs')).href);
+  const sOk = inspectFilesSafety(['packages/map-system/maps/starter-template/zones/hall.js'], {
+    allowedFiles: ['packages/map-system/maps/starter-template/zones/hall.js'],
+  });
+  const sOutOfScope = inspectFilesSafety(['packages/art-engine/src/pixel-shading.js'], {
+    allowedFiles: ['packages/map-system/maps/starter-template/zones/hall.js'],
+  });
+  const sRedline = inspectFilesSafety(['db/campus.db', '.env.local'], {
+    allowedFiles: ['db/campus.db', '.env.local'],
+  });
+  assertCase(
+    'T38 worktree_mgr inspectFilesSafety enforces single-building allowedFiles whitelist & hard redlines',
+    sOk.whitelistOk === true &&
+    sOutOfScope.whitelistOk === false && sOutOfScope.outOfScopeHits.length === 1 &&
+    sRedline.whitelistOk === false && sRedline.redlineHits.length === 2,
+    `ok=${sOk.whitelistOk} oos=${sOutOfScope.outOfScopeHits.length} redline=${sRedline.redlineHits.length}`
+  );
+
+  // T39: v1.3.0 Modular New Packages Smoke Check (wardrobe, deco, study, badges, birds, rounded-apron, custom-scene-registry)
+  const [wardrobeMod, decoMod, studyMod, badgeMod, birdsMod, apronMod, sceneRegMod] = await Promise.all([
+    import(pathToFileURL(path.join(REPO_ROOT, 'packages', 'avatar-studio', 'src', 'wardrobe-catalog.js')).href),
+    import(pathToFileURL(path.join(REPO_ROOT, 'packages', 'community-system', 'client', 'deco-catalog.js')).href),
+    import(pathToFileURL(path.join(REPO_ROOT, 'packages', 'community-system', 'client', 'study-catalog.js')).href),
+    import(pathToFileURL(path.join(REPO_ROOT, 'packages', 'community-system', 'client', 'club-badge-catalog.js')).href),
+    import(pathToFileURL(path.join(REPO_ROOT, 'packages', 'world-kits', 'src', 'campus-birds.js')).href),
+    import(pathToFileURL(path.join(REPO_ROOT, 'packages', 'world-kits', 'src', 'campus-rounded-apron.js')).href),
+    import(pathToFileURL(path.join(REPO_ROOT, 'packages', 'map-system', 'src', 'custom-scene-registry.js')).href),
+  ]);
+  assertCase(
+    'T39 v1.3.0 new modular packages (wardrobe/deco/study/119 badges/birds/apron/custom-scene-registry) import & export cleanly',
+    typeof wardrobeMod.WARDROBE_SLOTS === 'object' &&
+    typeof decoMod === 'object' && Object.keys(decoMod).length >= 3 &&
+    typeof studyMod === 'object' && Object.keys(studyMod).length >= 3 &&
+    Array.isArray(badgeMod.CLUB_BADGE_ICONS) && badgeMod.CLUB_BADGE_ICONS.length >= 100 &&
+    typeof birdsMod.createCampusBirds === 'function' &&
+    typeof apronMod === 'object' && Object.keys(apronMod).length >= 1 &&
+    typeof sceneRegMod.attachCustomScenesToCampus === 'function',
+    `badges=${badgeMod.CLUB_BADGE_ICONS?.length || 0}`
+  );
+
+  console.log(`\nWORKFLOW_V46_SELFTEST_SUMMARY: PASSED=${passed}, FAILED=${failed}`);
   process.exitCode = failed === 0 ? 0 : 1;
 } finally {
   try { fs.rmSync(TMP_MAP_DIR, { recursive: true, force: true }); } catch {}

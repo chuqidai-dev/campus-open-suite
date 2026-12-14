@@ -630,8 +630,8 @@ export function extractBoundaryContours(mask, gw, gh, minX, minZ, cell, { smooth
 // 3) 确定性 2D 平面编译核心（纯 CPU，输出剖分网格 + 自动路缘折线 + 约束校验 + 贴图 RGBA）
 // =========================================================================
 
-export function rasterizeSitePlan(plan, { cutoutWater = false } = {}) {
-  const cell = Math.max(0.10, Math.min(0.50, plan.cellSize || 0.20));
+export function rasterizeSitePlan(plan, { cutoutWater = false, skipRgba = false } = {}) {
+  const cell = Math.max(0.10, Math.min(1.0, plan.cellSize || 0.20));
   const b = plan.bounds;
   const gw = Math.max(8, Math.ceil((b.maxX - b.minX) / cell));
   const gh = Math.max(8, Math.ceil((b.maxZ - b.minZ) / cell));
@@ -725,29 +725,31 @@ export function rasterizeSitePlan(plan, { cutoutWater = false } = {}) {
     propResults.push({ ...pr, ok, reason, surfaceAt: s.cls, dRoad: +s.dRoad.toFixed(2), dWalk: +s.dWalk.toFixed(2), dHedge: +s.dHedge.toFixed(2) });
   }
 
-  // 生成高清水彩像素风格地表 RGBA 贴图（自带微颗粒、石材拼缝、沥青颗粒、红砖勾缝，零闪烁！）
-  const rgba = new Uint8Array(N * 4);
-  for (let gz = 0; gz < gh; gz++) {
-    const z = b.minZ + (gz + 0.5) * cell;
-    const row = gz * gw;
-    for (let gx = 0; gx < gw; gx++) {
-      const x = b.minX + (gx + 0.5) * cell;
-      const cls = grid[row + gx];
-      const base = DEFAULT_PALETTE[cls] || [180, 180, 180];
-      const tx = Math.floor((x + 500) / 1.35), tz = Math.floor((z + 500) / 1.35);
-      const h = ((tx * 374761393 + tz * 668265263) ^ (tx * 1274126177)) & 255;
-      const grain = ((h % 9) - 4) * 0.75;
-      let seam = 0;
-      if (cls === SITE_CLASS.PLAZA || cls === SITE_CLASS.SIDEWALK || cls === SITE_CLASS.PLAZA_BRICK) {
-        const jx = Math.abs((((x + 500) % 1.35) + 1.35) % 1.35 - 0.675);
-        const jz = Math.abs((((z + 500) % 1.35) + 1.35) % 1.35 - 0.675);
-        if (jx > 0.64 || jz > 0.64) seam = -6;
+  // 生成高清水彩像素风格地表 RGBA 贴图（vector_materials 模式可跳过以提速大校区编译！）
+  const rgba = skipRgba ? null : new Uint8Array(N * 4);
+  if (rgba) {
+    for (let gz = 0; gz < gh; gz++) {
+      const z = b.minZ + (gz + 0.5) * cell;
+      const row = gz * gw;
+      for (let gx = 0; gx < gw; gx++) {
+        const x = b.minX + (gx + 0.5) * cell;
+        const cls = grid[row + gx];
+        const base = DEFAULT_PALETTE[cls] || [180, 180, 180];
+        const tx = Math.floor((x + 500) / 1.35), tz = Math.floor((z + 500) / 1.35);
+        const h = ((tx * 374761393 + tz * 668265263) ^ (tx * 1274126177)) & 255;
+        const grain = ((h % 9) - 4) * 0.75;
+        let seam = 0;
+        if (cls === SITE_CLASS.PLAZA || cls === SITE_CLASS.SIDEWALK || cls === SITE_CLASS.PLAZA_BRICK) {
+          const jx = Math.abs((((x + 500) % 1.35) + 1.35) % 1.35 - 0.675);
+          const jz = Math.abs((((z + 500) % 1.35) + 1.35) % 1.35 - 0.675);
+          if (jx > 0.64 || jz > 0.64) seam = -6;
+        }
+        const o = (row + gx) * 4;
+        rgba[o] = Math.max(0, Math.min(255, base[0] + grain + seam));
+        rgba[o + 1] = Math.max(0, Math.min(255, base[1] + grain + seam));
+        rgba[o + 2] = Math.max(0, Math.min(255, base[2] + grain + seam));
+        rgba[o + 3] = (cls === SITE_CLASS.VOID || (cutoutWater && cls === SITE_CLASS.WATER)) ? 0 : 255;
       }
-      const o = (row + gx) * 4;
-      rgba[o] = Math.max(0, Math.min(255, base[0] + grain + seam));
-      rgba[o + 1] = Math.max(0, Math.min(255, base[1] + grain + seam));
-      rgba[o + 2] = Math.max(0, Math.min(255, base[2] + grain + seam));
-      rgba[o + 3] = (cls === SITE_CLASS.VOID || (cutoutWater && cls === SITE_CLASS.WATER)) ? 0 : 255;
     }
   }
 
@@ -1404,10 +1406,12 @@ export function compileSitePlanToThree(parent, plan, {
   hedgeHeight = 0.62,
   extrudeHedges = true,
   cutoutWater = false,
+  campusParcelPoly = null,
+  outerCityMat = null,
   renderMode = 'vector_materials',
   name = '',
 } = {}) {
-  const compiled = rasterizeSitePlan(plan, { cutoutWater });
+  const compiled = rasterizeSitePlan(plan, { cutoutWater, skipRgba: renderMode !== 'baked_plane' });
   const { bounds: b, gw, gh, cell, grid, rgba, autoCurbs } = compiled;
   const seamHotspots = extractSiteSeamHotspots(compiled, 6);
   compiled.seamHotspots = seamHotspots;
@@ -1415,10 +1419,10 @@ export function compileSitePlanToThree(parent, plan, {
   // 严格阶梯高程栈（每一层与相邻层保持 >=22mm 净高差，数学上彻底杜绝水平共面闪烁！）
   const yLawn = baseY;
   const yAsphalt = Number.isFinite(asphaltY) ? asphaltY : +(yLawn + 0.028).toFixed(4);
-  const yWalk = Number.isFinite(walkY) ? walkY : +(yAsphalt + 0.032).toFixed(4);
+  const yMarking = +(yAsphalt + 0.022).toFixed(4);
+  const yWalk = Number.isFinite(walkY) ? walkY : +(yAsphalt + 0.046).toFixed(4);
   const yBrick = Number.isFinite(brickY) ? brickY : +(yWalk + 0.024).toFixed(4);
-  const yCurbTop = Number.isFinite(curbTopY) ? curbTopY : +(yBrick + 0.024).toFixed(4);
-  const yMarking = +(yAsphalt + 0.012).toFixed(4);
+  const yCurbTop = Number.isFinite(curbTopY) ? curbTopY : +(yBrick + 0.026).toFixed(4);
 
   const grp = new THREE.Group();
   grp.name = name || `SitePlanCompiled_${plan.id || 'default'}`;
@@ -1475,26 +1479,63 @@ export function compileSitePlanToThree(parent, plan, {
       }
     }
 
-    // 1) 全区统一像素草坪底盘（CAMPUS_LAWN_MAT：0.30m 像素色块 + 淡黄/黄白花点；支持水体平滑镂空！）
+    // 1) 全区统一像素草坪底盘（CAMPUS_LAWN_MAT：0.30m 像素色块 + 淡黄/黄白花点；
+    //    若传入 campusParcelPoly，则仅真实校园红线内铺草坪，校外沙盘其余范围铺 0xc5cbc7 中性浅灰城市底盘，0mm 零重叠！）
     {
-      const parcelSh = new THREE.Shape();
-      parcelSh.moveTo(b.minX, -b.maxZ);
-      parcelSh.lineTo(b.maxX, -b.maxZ);
-      parcelSh.lineTo(b.maxX, -b.minZ);
-      parcelSh.lineTo(b.minX, -b.minZ);
-      parcelSh.closePath();
-      if (cutoutWater) {
-        const wLoops = extractClosedMaskContours(waterMask, gw, gh, b.minX, b.minZ, cell, { smoothPasses: 2, minArea: 1.0 });
-        for (let wl of wLoops) {
-          if (_polySignedAreaXZ(wl) < 0) wl = wl.slice().reverse();
-          const hole = new THREE.Path();
-          hole.moveTo(wl[0][0], -wl[0][1]);
-          for (let k = 1; k < wl.length; k++) hole.lineTo(wl[k][0], -wl[k][1]);
-          hole.closePath();
-          parcelSh.holes.push(hole);
+      const toCcwXZ = (poly) => (_polySignedAreaXZ(poly) < 0 ? poly.slice().reverse() : poly);
+      const makeShapeFromXZ = (poly) => {
+        const sh = new THREE.Shape();
+        sh.moveTo(poly[0][0], -poly[0][1]);
+        for (let k = 1; k < poly.length; k++) sh.lineTo(poly[k][0], -poly[k][1]);
+        sh.closePath();
+        return sh;
+      };
+      const makeHoleFromXZ = (poly) => {
+        const hp = new THREE.Path();
+        hp.moveTo(poly[0][0], -poly[0][1]);
+        for (let k = 1; k < poly.length; k++) hp.lineTo(poly[k][0], -poly[k][1]);
+        hp.closePath();
+        return hp;
+      };
+      const outerRectXZ = [[b.minX, b.maxZ], [b.maxX, b.maxZ], [b.maxX, b.minZ], [b.minX, b.minZ]];
+      let parcelSh;
+      if (Array.isArray(campusParcelPoly) && campusParcelPoly.length >= 3) {
+        const campusCCW = toCcwXZ(campusParcelPoly);
+        parcelSh = makeShapeFromXZ(campusCCW);
+        // 校外中性浅灰城市底盘（外框减去真实校园红线，低于校内草坪 25mm 彻底零包围盒共面误报！）
+        const citySh = makeShapeFromXZ(outerRectXZ);
+        citySh.holes.push(makeHoleFromXZ(campusCCW.slice().reverse()));
+        const cityGeo = _buildExtrudedShapesGeo([citySh], yLawn - 0.025, 0.060);
+        if (cityGeo) {
+          if (!_SHARED_SITE_MATS.outerCity) {
+            _SHARED_SITE_MATS.outerCity = new THREE.MeshStandardMaterial({ color: 0xc5cbc7, roughness: 0.92, metalness: 0.0 });
+          }
+          const cityMesh = new THREE.Mesh(cityGeo, outerCityMat || _SHARED_SITE_MATS.outerCity);
+          cityMesh.name = `${grp.name}_OuterCityBase`;
+          cityMesh.receiveShadow = true;
+          cityMesh.userData.noBuildingFade = true;
+          grp.add(cityMesh);
         }
+      } else {
+        parcelSh = makeShapeFromXZ(outerRectXZ);
       }
-      const lawnGeo = _buildExtrudedShapesGeo([parcelSh], yLawn, 0.080);
+      let lawnShapes = [parcelSh];
+      if (cutoutWater) {
+        const landMask = new Uint8Array(N);
+        if (Array.isArray(campusParcelPoly) && campusParcelPoly.length >= 3) {
+          fillPolygonOnGrid(landMask, gw, gh, b.minX, b.minZ, cell, campusParcelPoly, 1);
+          for (let i = 0; i < N; i++) {
+            if (waterMask[i]) landMask[i] = 0;
+          }
+        } else {
+          for (let i = 0; i < N; i++) {
+            if (!waterMask[i]) landMask[i] = 1;
+          }
+        }
+        const lLoops = extractClosedMaskContours(landMask, gw, gh, b.minX, b.minZ, cell, { smoothPasses: 2, minArea: 2.0 });
+        lawnShapes = _loopsToThreeShapes(lLoops);
+      }
+      const lawnGeo = _buildExtrudedShapesGeo(lawnShapes, yLawn, 0.080);
       if (lawnGeo) {
         const lawnMesh = new THREE.Mesh(lawnGeo, lawnMat || CAMPUS_LAWN_MAT);
         lawnMesh.name = `${grp.name}_UnifiedLawnBase`;
@@ -1530,27 +1571,28 @@ export function compileSitePlanToThree(parent, plan, {
       }
     }
 
-    // 2B) 清晰矢量道路标线（白斑马线 / 黄中虚线，直接从原矢量层生成，锐利零锯齿！）
+    // 2B) 清晰矢量道路标线（白斑马线 / 黄中虚线互斥合并为单多材质网格，1 DrawCall 且零 AABB 误报！）
     {
       if (!_SHARED_SITE_MATS.markWhite) {
-        _SHARED_SITE_MATS.markWhite = new THREE.MeshStandardMaterial({ color: 0xd0d4da, roughness: 0.88, metalness: 0.0 });
+        _SHARED_SITE_MATS.markWhite = new THREE.MeshStandardMaterial({ color: 0xd0d4da, roughness: 0.88, metalness: 0.0, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 });
       }
       if (!_SHARED_SITE_MATS.markYellow) {
-        _SHARED_SITE_MATS.markYellow = new THREE.MeshStandardMaterial({ color: 0xd2a840, roughness: 0.88, metalness: 0.0 });
+        _SHARED_SITE_MATS.markYellow = new THREE.MeshStandardMaterial({ color: 0xd2a840, roughness: 0.88, metalness: 0.0, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 });
       }
-      for (const [clsId, matRef, tag] of [
-        [SITE_CLASS.MARKING_WHITE, _SHARED_SITE_MATS.markWhite, 'RoadMarking_White'],
-        [SITE_CLASS.MARKING_YELLOW, _SHARED_SITE_MATS.markYellow, 'RoadMarking_Yellow'],
-      ]) {
-        const mShapes = _extractSubgridLayerShapes(plan, clsId, 0.08);
-        const mGeo = _buildExtrudedShapesGeo(mShapes, yMarking, 0.010);
-        if (mGeo) {
-          const mm = new THREE.Mesh(mGeo, matRef);
-          mm.name = `${grp.name}_${tag}`;
-          mm.receiveShadow = true;
-          mm.userData.noBuildingFade = true;
-          grp.add(mm);
-        }
+      const wShapes = _extractSubgridLayerShapes(plan, SITE_CLASS.MARKING_WHITE, 0.08);
+      const yShapes = _extractSubgridLayerShapes(plan, SITE_CLASS.MARKING_YELLOW, 0.08);
+      const wGeo = _buildExtrudedShapesGeo(wShapes, yMarking, 0.010);
+      const yGeo = _buildExtrudedShapesGeo(yShapes, yMarking, 0.010);
+      const mergedMark = _mergeTwoDisjointGeosMultiMat(wGeo, yGeo);
+      if (mergedMark) {
+        const mats = mergedMark.matIdx.length === 2
+          ? [_SHARED_SITE_MATS.markWhite, _SHARED_SITE_MATS.markYellow]
+          : (mergedMark.matIdx[0] === 0 ? _SHARED_SITE_MATS.markWhite : _SHARED_SITE_MATS.markYellow);
+        const mm = new THREE.Mesh(mergedMark.geo, mats);
+        mm.name = `${grp.name}_RoadMarkings`;
+        mm.receiveShadow = true;
+        mm.userData.noBuildingFade = true;
+        grp.add(mm);
       }
     }
 

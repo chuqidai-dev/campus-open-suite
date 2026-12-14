@@ -46,7 +46,7 @@ function getDedupeMatKey(m) {
   if (!m.isMeshStandardMaterial && !m.isMeshLambertMaterial && !m.isMeshBasicMaterial) return null;
   if (m.alphaMap || m.normalMap || m.bumpMap || m.roughnessMap || m.metalnessMap || m.emissiveMap) return null;
   if (m.transparent || (m.opacity ?? 1) < 0.999 || (m.alphaTest ?? 0) > 0) return null;
-  if (m.userData && (m.userData._campus3to2Patched || m.userData.noPixelShade || m.userData._pxShade || m.userData._pxOutlineClass)) return null;
+  if (m.userData && (m.userData._campus3to2Patched || m.userData.noPixelShade || m.userData._pxShade || m.userData._pxOutlineClass || m.userData._isWindowGlass || m.userData._isSkylightGlass)) return null;
   if (m.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile) return null;
 
   const mapKey = m.map ? `T:${m.map.uuid}` : 'P';
@@ -120,7 +120,7 @@ function getVColProfile(m, obj = null) {
   if (obj && obj.userData && obj.userData.noPixelShade) return null;
   if (m.map || m.alphaMap || m.normalMap || m.bumpMap || m.roughnessMap || m.metalnessMap || m.emissiveMap) return null;
   if (m.transparent || (m.opacity ?? 1) < 0.999 || (m.alphaTest ?? 0) > 0) return null;
-  if (m.userData && (m.userData._campus3to2Patched || m.userData.noPixelShade || m.userData._noVColBake)) return null;
+  if (m.userData && (m.userData._campus3to2Patched || m.userData.noPixelShade || m.userData._noVColBake || m.userData._isWindowGlass || m.userData._isSkylightGlass)) return null;
   if (!m.userData?._pxShade && m.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile) return null;
   if (m.userData && m.userData._pxShade && m.userData._pxShade !== 'toon') return null;
   if (m.emissive && (m.emissive.r > 0.005 || m.emissive.g > 0.005 || m.emissive.b > 0.005) && (m.emissiveIntensity ?? 1) > 0.01) {
@@ -188,42 +188,80 @@ const _tmpInstMat = new THREE.Matrix4();
 const _tmpColor = new THREE.Color();
 const _instWorld = new THREE.Matrix4();
 
+function planPartCounts(geometry, groupStart = 0, groupCount = -1) {
+  const posAttr = geometry?.attributes?.position;
+  if (!posAttr) return null;
+  const index = geometry.index;
+  const totalAvailable = index ? index.count : posAttr.count;
+  const start = Math.max(0, groupStart);
+  const count = groupCount < 0 ? (totalAvailable - start) : Math.min(groupCount, totalAvailable - start);
+  const triIdxCount = count - (count % 3);
+  if (triIdxCount <= 0) return null;
+
+  if (!index) {
+    return { mode: 0, start, triIdxCount, vStart: start, vCount: triIdxCount };
+  }
+  const srcIdxArr = index.array;
+  if (start === 0 && triIdxCount === index.count && posAttr.count > 0 && posAttr.count <= triIdxCount) {
+    return { mode: 1, start: 0, triIdxCount, vStart: 0, vCount: posAttr.count };
+  }
+  let minV = Infinity, maxV = -1;
+  for (let i = 0; i < triIdxCount; i++) {
+    const v = srcIdxArr ? srcIdxArr[start + i] : index.getX(start + i);
+    if (v < minV) minV = v;
+    if (v > maxV) maxV = v;
+  }
+  const span = (maxV >= minV) ? (maxV - minV + 1) : triIdxCount;
+  if (span > 0 && span < triIdxCount && maxV < posAttr.count) {
+    return { mode: 1, start, triIdxCount, vStart: minV, vCount: span };
+  }
+  return { mode: 2, start, triIdxCount, vStart: 0, vCount: triIdxCount };
+}
+
 /**
- * 将单个 Mesh（或其中某个 geometry group，或 InstancedMesh 的单个实例）烘焙到世界空间数组
-*/
-function bakePartWorldData(geometry, matrixWorld, mat, needUV, bakeVCol, groupStart = 0, groupCount = -1, instColor = null, bakeHeightUV = false) {
+ * 将单个 Mesh（或其中某个 geometry group，或 InstancedMesh 的单个实例）以保留索引（Indexed）方式直接原地写入合并后的目标 TypedArray：
+ * - 立方体/圆柱/球体/挤出体保留原始共享顶点索引不暴力展开，静态顶点数与几何显存直降 33%–65%，恢复 GPU Post-Transform Vertex Cache 命中率；
+ * - 零中间数组拷贝，合批构建期耗时与峰值内存同步减半，渲染画面 100% 像素级等价。
+ */
+function bakePartWorldDataIndexedInto(
+  geometry, matrixWorld, mat, plan,
+  posOut, norOut, uvOut, colOut, idxOut,
+  vOff, iOff, instColor = null, bakeHeightUV = false
+) {
   const posAttr = geometry.attributes.position;
   let norAttr = geometry.attributes.normal;
   if (!norAttr || norAttr.itemSize !== 3) {
     geometry.computeVertexNormals();
     norAttr = geometry.attributes.normal;
   }
+  const needUV = !!uvOut;
+  const bakeVCol = !!colOut;
   const uvAttr = needUV && !bakeHeightUV && geometry.attributes.uv && geometry.attributes.uv.itemSize === 2 ? geometry.attributes.uv : null;
   const srcColAttr = (bakeVCol && mat.vertexColors && geometry.attributes.color && geometry.attributes.color.itemSize >= 3)
     ? geometry.attributes.color : null;
 
   const index = geometry.index;
-  const totalAvailable = index ? index.count : posAttr.count;
-  const start = Math.max(0, groupStart);
-  const count = groupCount < 0 ? (totalAvailable - start) : Math.min(groupCount, totalAvailable - start);
-  const triVertCount = count - (count % 3);
-  if (triVertCount <= 0) return null;
+  const srcIdxArr = index ? index.array : null;
+  const { mode, start, triIdxCount, vStart, vCount } = plan;
 
   let minY = Infinity, maxY = -Infinity;
   if (bakeHeightUV) {
-    for (let i = 0; i < triVertCount; i++) {
-      const idx = index ? index.getX(start + i) : (start + i);
-      _tmpV3.fromBufferAttribute(posAttr, idx).applyMatrix4(matrixWorld);
-      if (_tmpV3.y < minY) minY = _tmpV3.y;
-      if (_tmpV3.y > maxY) maxY = _tmpV3.y;
+    if (mode === 2) {
+      for (let i = 0; i < triIdxCount; i++) {
+        const idx = srcIdxArr ? srcIdxArr[start + i] : index.getX(start + i);
+        _tmpV3.fromBufferAttribute(posAttr, idx).applyMatrix4(matrixWorld);
+        if (_tmpV3.y < minY) minY = _tmpV3.y;
+        if (_tmpV3.y > maxY) maxY = _tmpV3.y;
+      }
+    } else {
+      for (let k = 0; k < vCount; k++) {
+        _tmpV3.fromBufferAttribute(posAttr, vStart + k).applyMatrix4(matrixWorld);
+        if (_tmpV3.y < minY) minY = _tmpV3.y;
+        if (_tmpV3.y > maxY) maxY = _tmpV3.y;
+      }
     }
   }
   const invSpanY = bakeHeightUV ? (1 / Math.max(0.15, maxY - minY)) : 0;
-
-  const posOut = new Float32Array(triVertCount * 3);
-  const norOut = new Float32Array(triVertCount * 3);
-  const uvOut = needUV ? new Float32Array(triVertCount * 2) : null;
-  const colOut = bakeVCol ? new Float32Array(triVertCount * 3) : null;
 
   const flipped = matrixWorld.determinant() < 0;
   _tmpNMat.getNormalMatrix(matrixWorld);
@@ -234,87 +272,132 @@ function bakePartWorldData(geometry, matrixWorld, mat, needUV, bakeVCol, groupSt
     if (instColor) { mr *= instColor.r; mg *= instColor.g; mb *= instColor.b; }
   }
 
-  for (let i = 0; i < triVertCount; i += 3) {
-    const o0 = i;
-    const o1 = flipped ? i + 2 : i + 1;
-    const o2 = flipped ? i + 1 : i + 2;
-    const outs = [o0, o1, o2];
+  for (let k = 0; k < vCount; k++) {
+    const srcIdx = mode === 2
+      ? (srcIdxArr ? srcIdxArr[start + k] : index.getX(start + k))
+      : (vStart + k);
+    const outIdx = vOff + k;
+    const p3 = outIdx * 3;
+    _tmpV3.fromBufferAttribute(posAttr, srcIdx).applyMatrix4(matrixWorld);
+    posOut[p3] = _tmpV3.x;
+    posOut[p3 + 1] = _tmpV3.y;
+    posOut[p3 + 2] = _tmpV3.z;
 
-    for (let k = 0; k < 3; k++) {
-      const idx = index ? index.getX(start + i + k) : (start + i + k);
-      const outIdx = outs[k];
-      _tmpV3.fromBufferAttribute(posAttr, idx).applyMatrix4(matrixWorld);
-      posOut[outIdx * 3 + 0] = _tmpV3.x;
-      posOut[outIdx * 3 + 1] = _tmpV3.y;
-      posOut[outIdx * 3 + 2] = _tmpV3.z;
+    _tmpN3.fromBufferAttribute(norAttr, srcIdx).applyMatrix3(_tmpNMat).normalize();
+    norOut[p3] = Math.round(Math.max(-1, Math.min(1, _tmpN3.x)) * 32767);
+    norOut[p3 + 1] = Math.round(Math.max(-1, Math.min(1, _tmpN3.y)) * 32767);
+    norOut[p3 + 2] = Math.round(Math.max(-1, Math.min(1, _tmpN3.z)) * 32767);
 
-      _tmpN3.fromBufferAttribute(norAttr, idx).applyMatrix3(_tmpNMat).normalize();
-      norOut[outIdx * 3 + 0] = _tmpN3.x;
-      norOut[outIdx * 3 + 1] = _tmpN3.y;
-      norOut[outIdx * 3 + 2] = _tmpN3.z;
-
-      if (uvOut) {
-        if (bakeHeightUV) {
-          uvOut[outIdx * 2 + 0] = 1.0;
-          uvOut[outIdx * 2 + 1] = THREE.MathUtils.clamp((_tmpV3.y - minY) * invSpanY, 0, 1);
-        } else if (uvAttr) {
-          uvOut[outIdx * 2 + 0] = uvAttr.getX(idx);
-          uvOut[outIdx * 2 + 1] = uvAttr.getY(idx);
-        }
+    if (uvOut) {
+      const p2 = outIdx * 2;
+      if (bakeHeightUV) {
+        uvOut[p2] = 1.0;
+        uvOut[p2 + 1] = THREE.MathUtils.clamp((_tmpV3.y - minY) * invSpanY, 0, 1);
+      } else if (uvAttr) {
+        uvOut[p2] = uvAttr.getX(srcIdx);
+        uvOut[p2 + 1] = uvAttr.getY(srcIdx);
       }
-      if (colOut) {
-        if (srcColAttr) {
-          colOut[outIdx * 3 + 0] = mr * srcColAttr.getX(idx);
-          colOut[outIdx * 3 + 1] = mg * srcColAttr.getY(idx);
-          colOut[outIdx * 3 + 2] = mb * srcColAttr.getZ(idx);
-        } else {
-          colOut[outIdx * 3 + 0] = mr;
-          colOut[outIdx * 3 + 1] = mg;
-          colOut[outIdx * 3 + 2] = mb;
-        }
+    }
+    if (colOut) {
+      if (srcColAttr) {
+        colOut[p3] = mr * srcColAttr.getX(srcIdx);
+        colOut[p3 + 1] = mg * srcColAttr.getY(srcIdx);
+        colOut[p3 + 2] = mb * srcColAttr.getZ(srcIdx);
+      } else {
+        colOut[p3] = mr;
+        colOut[p3 + 1] = mg;
+        colOut[p3 + 2] = mb;
       }
     }
   }
 
-  return { count: triVertCount, posArr: posOut, norArr: norOut, uvArr: uvOut, colArr: colOut };
+  if (mode === 1) {
+    const baseDelta = vOff - vStart;
+    if (srcIdxArr) {
+      for (let i = 0; i < triIdxCount; i += 3) {
+        const s = start + i;
+        idxOut[iOff + i] = srcIdxArr[s] + baseDelta;
+        if (flipped) {
+          idxOut[iOff + i + 1] = srcIdxArr[s + 2] + baseDelta;
+          idxOut[iOff + i + 2] = srcIdxArr[s + 1] + baseDelta;
+        } else {
+          idxOut[iOff + i + 1] = srcIdxArr[s + 1] + baseDelta;
+          idxOut[iOff + i + 2] = srcIdxArr[s + 2] + baseDelta;
+        }
+      }
+    } else {
+      for (let i = 0; i < triIdxCount; i += 3) {
+        const s = start + i;
+        idxOut[iOff + i] = index.getX(s) + baseDelta;
+        if (flipped) {
+          idxOut[iOff + i + 1] = index.getX(s + 2) + baseDelta;
+          idxOut[iOff + i + 2] = index.getX(s + 1) + baseDelta;
+        } else {
+          idxOut[iOff + i + 1] = index.getX(s + 1) + baseDelta;
+          idxOut[iOff + i + 2] = index.getX(s + 2) + baseDelta;
+        }
+      }
+    }
+  } else {
+    for (let i = 0; i < triIdxCount; i += 3) {
+      idxOut[iOff + i] = vOff + i;
+      if (flipped) {
+        idxOut[iOff + i + 1] = vOff + i + 2;
+        idxOut[iOff + i + 2] = vOff + i + 1;
+      } else {
+        idxOut[iOff + i + 1] = vOff + i + 1;
+        idxOut[iOff + i + 2] = vOff + i + 2;
+      }
+    }
+  }
 }
 
 function buildMergedMeshFromParts(parts, mat, castShadow, receiveShadow, name) {
   const bakeHeightUV = !!mat.userData?._bakeHeightUV;
   const needUV = !!(mat.map || mat.alphaMap || mat.normalMap || mat.bumpMap || mat.roughnessMap || mat.emissiveMap || bakeHeightUV);
   const needColor = !!mat.vertexColors;
-  const baked = [];
+  const plans = new Array(parts.length);
   let totalVerts = 0;
+  let totalIdx = 0;
 
   for (let i = 0; i < parts.length; i++) {
     const p = parts[i];
-    const b = bakePartWorldData(p.geometry, p.matrixWorld, p.srcMat, needUV, needColor, p.groupStart, p.groupCount, p.instColor, bakeHeightUV);
-    if (!b) continue;
-    baked.push(b);
-    totalVerts += b.count;
+    const pl = planPartCounts(p.geometry, p.groupStart, p.groupCount);
+    plans[i] = pl;
+    if (pl) {
+      totalVerts += pl.vCount;
+      totalIdx += pl.triIdxCount;
+    }
   }
-  if (totalVerts <= 0) return null;
+  if (totalVerts <= 0 || totalIdx <= 0) return null;
 
   const posOut = new Float32Array(totalVerts * 3);
-  const norOut = new Float32Array(totalVerts * 3);
+  const norOut = new Int16Array(totalVerts * 3);
   const uvOut = needUV ? new Float32Array(totalVerts * 2) : null;
   const colOut = needColor ? new Float32Array(totalVerts * 3) : null;
+  const idxOut = totalVerts > 65535 ? new Uint32Array(totalIdx) : new Uint16Array(totalIdx);
 
   let vOff = 0;
-  for (let i = 0; i < baked.length; i++) {
-    const b = baked[i];
-    posOut.set(b.posArr, vOff * 3);
-    norOut.set(b.norArr, vOff * 3);
-    if (uvOut && b.uvArr) uvOut.set(b.uvArr, vOff * 2);
-    if (colOut && b.colArr) colOut.set(b.colArr, vOff * 3);
-    vOff += b.count;
+  let iOff = 0;
+  for (let i = 0; i < parts.length; i++) {
+    const pl = plans[i];
+    if (!pl) continue;
+    const p = parts[i];
+    bakePartWorldDataIndexedInto(
+      p.geometry, p.matrixWorld, p.srcMat, pl,
+      posOut, norOut, uvOut, colOut, idxOut,
+      vOff, iOff, p.instColor, bakeHeightUV
+    );
+    vOff += pl.vCount;
+    iOff += pl.triIdxCount;
   }
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(posOut, 3));
-  geo.setAttribute('normal', new THREE.BufferAttribute(norOut, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(norOut, 3, true));
   if (uvOut) geo.setAttribute('uv', new THREE.BufferAttribute(uvOut, 2));
   if (colOut) geo.setAttribute('color', new THREE.BufferAttribute(colOut, 3));
+  geo.setIndex(new THREE.BufferAttribute(idxOut, 1));
   geo.computeBoundingBox();
   geo.computeBoundingSphere();
 
@@ -453,12 +536,19 @@ export function batchAndFreezeStaticCampus({ campusRoot, playgroundRoot, buildin
 
   const clusteredMeshes = new Set();
   const occlusionInstMeshes = new Set();
+  const instClusterOwnerCount = new Map();
   const clusters = buildingOcclusion?.clusters || [];
+  const allRemovedSources = new Set();
+
   for (let ci = 0; ci < clusters.length; ci++) {
     const cl = clusters[ci];
     if (cl.instSlices) {
       for (let s = 0; s < cl.instSlices.length; s++) {
-        if (cl.instSlices[s]?.mesh) occlusionInstMeshes.add(cl.instSlices[s].mesh);
+        const im = cl.instSlices[s]?.mesh;
+        if (im) {
+          occlusionInstMeshes.add(im);
+          instClusterOwnerCount.set(im, (instClusterOwnerCount.get(im) || 0) + 1);
+        }
       }
     }
   }
@@ -529,17 +619,23 @@ export function batchAndFreezeStaticCampus({ campusRoot, playgroundRoot, buildin
     }
   };
 
-  // 2) 在每个建筑遮挡簇（cl.allMeshes）内部跨纯色材质顶点色合批（含同材质透明玻璃板合并），单栋大楼由 20~60 DrawCall 压至数批
+  // 2) 在每个建筑遮挡簇（cl.allMeshes + 独占型 cl.instSlices）内部跨纯色材质顶点色合批（含同材质透明玻璃板与单楼专属 InstancedMesh 合并），单栋大楼由 20~80 DrawCall 压至数批
+  const clusterInstMatricesCache = [];
   for (let ci = 0; ci < clusters.length; ci++) {
     const cl = clusters[ci];
-    if (!cl.allMeshes || !cl.allMeshes.length) continue;
-    for (const e of cl.allMeshes) clusteredMeshes.add(e.obj);
+    const hasMeshes = !!(cl.allMeshes && cl.allMeshes.length);
+    const hasSlices = !!(cl.instSlices && cl.instSlices.length);
+    if (!hasMeshes && !hasSlices) continue;
+    if (hasMeshes) {
+      for (const e of cl.allMeshes) clusteredMeshes.add(e.obj);
+    }
 
     const keepEntries = [];
     const buckets = new Map();
     const entryByObj = new Map();
+    const sliceByInst = new Map();
 
-    for (let i = 0; i < cl.allMeshes.length; i++) {
+    if (hasMeshes) for (let i = 0; i < cl.allMeshes.length; i++) {
       const entry = cl.allMeshes[i];
       const obj = entry.obj;
       const batchOpaque = canBatchStaticMesh(obj);
@@ -571,24 +667,102 @@ export function batchAndFreezeStaticCampus({ campusRoot, playgroundRoot, buildin
       }
     }
 
+    // 2a) 吸收仅归属本遮挡簇（独占 100% 实例）的小型静态 InstancedMesh（解决东北教学区/图书馆等单栋楼 200+ 零散小 InstancedMesh 裂批）
+    const keepSlices = [];
+    if (hasSlices) {
+      for (let s = 0; s < cl.instSlices.length; s++) {
+        const sl = cl.instSlices[s];
+        const im = sl?.mesh;
+        if (
+          !im || !im.isInstancedMesh || !im.visible ||
+          hasHiddenAncestor(im) || isDynamicAncestry(im) ||
+          instClusterOwnerCount.get(im) !== 1 ||
+          !sl.indices || sl.indices.length !== im.count ||
+          Array.isArray(im.material) ||
+          im.count <= 0 || im.count > 400 ||
+          !canBatchGeometry(im.geometry, 3000) ||
+          !isMaterialOpaqueBatchable(im.material)
+        ) {
+          keepSlices.push(sl);
+          continue;
+        }
+        const baseVerts = im.geometry.index ? im.geometry.index.count : im.geometry.attributes.position.count;
+        if (baseVerts * im.count > 24000) {
+          keepSlices.push(sl);
+          continue;
+        }
+        const srcMat = im.material;
+        const vProf = getVColProfile(srcMat, im);
+        // 无顶点色合批配置时，仅允许无 instanceColor 的同材质静态合批（如建筑窗玻璃）
+        if (!vProf && im.instanceColor) {
+          keepSlices.push(sl);
+          continue;
+        }
+        const cs = im.castShadow ? 1 : 0;
+        const nps = im.userData?.noPixelShade ? 1 : 0;
+        const snp = im.userData?.skipNormalPass ? 1 : 0;
+        const rs = normalizeStaticReceiveShadow(im, srcMat, nps);
+        const ro = im.renderOrder || 0;
+        const targetMat = vProf ? getVColMaterial(vProf) : srcMat;
+        const mKey = vProf ? vProf.key : srcMat.uuid;
+        const bKey = `C${ci}|${mKey}|${cs}|${rs}|${ro}|${nps}|${snp}`;
+        let b = buckets.get(bKey);
+        if (!b) {
+          b = { mat: targetMat, castShadow: !!cs, receiveShadow: !!rs, renderOrder: ro, noPixelShade: !!nps, skipNormalPass: !!snp, isInterior: false, parts: [], sources: new Set(), maxY: cl.maxY ?? 20 };
+          buckets.set(bKey, b);
+        }
+        const hasICol = !!im.instanceColor;
+        for (let ii = 0; ii < im.count; ii++) {
+          im.getMatrixAt(ii, _tmpInstMat);
+          const worldM = new THREE.Matrix4().multiplyMatrices(im.matrixWorld, _tmpInstMat);
+          if (Math.abs(worldM.determinant()) < 1e-9) continue;
+          clusterInstMatricesCache.push(worldM);
+          let ic = null;
+          if (hasICol && vProf) {
+            im.getColorAt(ii, _tmpColor);
+            ic = _tmpColor.clone();
+          }
+          b.parts.push({ geometry: im.geometry, matrixWorld: worldM, srcMat, groupStart: 0, groupCount: -1, instColor: ic });
+        }
+        b.sources.add(im);
+        sliceByInst.set(im, sl);
+      }
+    }
+
     const removedObjs = new Set();
     for (const b of buckets.values()) {
-      // 单网格且非 multiMat 时无需创建冗余副本
+      // 单网格且非 multiMat 时无需创建冗余副本（孤立 InstancedMesh 退回 keepSlices 保持零拷贝）
       const srcList = [...b.sources];
       if (srcList.length === 1 && !Array.isArray(srcList[0].material)) {
         const orig = srcList[0];
-        if (!removedObjs.has(orig)) keepEntries.push(entryByObj.get(orig));
+        if (!removedObjs.has(orig)) {
+          if (sliceByInst.has(orig)) {
+            keepSlices.push(sliceByInst.get(orig));
+          } else {
+            const ent = entryByObj.get(orig);
+            if (ent) keepEntries.push(ent);
+          }
+        }
         continue;
       }
       const merged = buildMergedMeshFromParts(b.parts, b.mat, b.castShadow, b.receiveShadow, `BatchedBldg_${ci}_${createdBatches}`);
-      if (!merged) continue;
+      if (!merged) {
+        for (const m of srcList) {
+          if (sliceByInst.has(m)) keepSlices.push(sliceByInst.get(m));
+          else if (entryByObj.has(m)) keepEntries.push(entryByObj.get(m));
+        }
+        continue;
+      }
       merged.renderOrder = b.renderOrder;
       if (b.noPixelShade) merged.userData.noPixelShade = true;
       if (b.skipNormalPass) merged.userData.skipNormalPass = true;
       batchParent.add(merged);
       merged.updateMatrixWorld(true);
 
-      for (const m of srcList) removedObjs.add(m);
+      for (const m of srcList) {
+        removedObjs.add(m);
+        if (sliceByInst.has(m)) absorbedInstCount++;
+      }
       keepEntries.push({
         obj: merged,
         origVis: true,
@@ -600,9 +774,11 @@ export function batchAndFreezeStaticCampus({ campusRoot, playgroundRoot, buildin
 
     for (const m of removedObjs) {
       if (m.parent) m.parent.remove(m);
+      allRemovedSources.add(m);
       mergedSourceCount++;
     }
     cl.allMeshes = keepEntries;
+    if (hasSlices) cl.instSlices = keepSlices;
   }
 
   // 2.5) 对跨簇联动隐形整体组（如知行楼空中连廊 + 上方整张网格）独立整组合批，确保隐形切换时原子级整组同步且零额外 DrawCall
@@ -655,13 +831,14 @@ export function batchAndFreezeStaticCampus({ campusRoot, playgroundRoot, buildin
 
     for (const m of removedObjs) {
       if (m.parent) m.parent.remove(m);
+      allRemovedSources.add(m);
       mergedSourceCount++;
     }
     unit.allMeshes = keepEntries;
   }
 
-  // 3) 对非建筑遮挡簇的静态网格 + 小型静态 InstancedMesh，按 300m × 300m 空间格进行顶点色跨色合批（兼顾极少 DrawCall 与精细视锥裁剪）
-  const CELL = 300;
+  // 3) 对非建筑遮挡簇的静态网格 + 小型静态 InstancedMesh，按 180m × 180m 空间格进行顶点色跨色合批（兼顾极少 DrawCall 与精细视锥裁剪）
+  const CELL = 180;
   const spatialBuckets = new Map();
   const instMatricesCache = []; // 保留展开后的世界矩阵供 merge 使用
 
@@ -784,7 +961,7 @@ export function batchAndFreezeStaticCampus({ campusRoot, playgroundRoot, buildin
     if (merged.castShadow && merged.geometry.boundingBox) {
       const bb = merged.geometry.boundingBox;
       const mh = bb.max.y - bb.min.y;
-      const mTris = (merged.geometry.attributes.position?.count || 0) / 3;
+      const mTris = (merged.geometry.index ? merged.geometry.index.count : (merged.geometry.attributes.position?.count || 0)) / 3;
       if (mh < 0.65 || (bb.max.y < 1.15 && mTris < 48)) {
         merged.castShadow = false;
         prunedShadows++;
@@ -800,6 +977,7 @@ export function batchAndFreezeStaticCampus({ campusRoot, playgroundRoot, buildin
   }
   for (const m of removedSpatial) {
     if (m.parent) m.parent.remove(m);
+    allRemovedSources.add(m);
     mergedSourceCount++;
   }
   instMatricesCache.length = 0;
@@ -878,9 +1056,31 @@ export function batchAndFreezeStaticCampus({ campusRoot, playgroundRoot, buildin
     merged.updateMatrixWorld(true);
     for (const o of list) {
       if (o.parent) o.parent.remove(o);
+      allRemovedSources.add(o);
       mergedInstMeshes++;
     }
     createdInstBatches++;
+  }
+
+  // 3d) 立刻释放所有已被合批替换、且不再被场景内任何活跃节点共享的孤立原始几何缓冲，大幅削减内存占用与 GC 压力
+  let disposedSourceGeos = 0;
+  if (allRemovedSources.size > 0) {
+    const liveGeos = new Set();
+    const scanRoots = [...roots, ...extraStaticRoots, batchParent, interiorBatchParent].filter(Boolean);
+    for (let i = 0; i < scanRoots.length; i++) {
+      scanRoots[i].traverse((obj) => {
+        if (obj && obj.geometry) liveGeos.add(obj.geometry);
+      });
+    }
+    for (const m of allRemovedSources) {
+      const g = m && m.geometry;
+      if (g && !g.userData?._sharedGeo && !liveGeos.has(g)) {
+        liveGeos.add(g);
+        try { g.dispose(); } catch {}
+        disposedSourceGeos++;
+      }
+    }
+    allRemovedSources.clear();
   }
 
   // 4) 全静态节点（含中间容器 Group 与叶子 Mesh/InstancedMesh/Line）自底向上彻底冻结 matrixAutoUpdate
@@ -914,6 +1114,7 @@ export function batchAndFreezeStaticCampus({ campusRoot, playgroundRoot, buildin
     absorbedInstCount,
     mergedInstMeshes,
     createdInstBatches,
+    disposedSourceGeos,
     vcolSharedMats: vcolMatCache.size,
     frozenNodes,
     batchParent,

@@ -1,4 +1,4 @@
-// hibuaa 虚拟社区 + 玩家自建社团(Discord风) + 4模板虚拟社团教室 + 多分身 AI 虚拟人(大肥鱼风人设)与长期记忆系统
+// CampusSuite 虚拟社区 + 玩家自建社团(Discord风) + 4模板虚拟社团教室 + 多分身 AI 虚拟人(大肥鱼风人设)与长期记忆系统
 // 全部数据存放在既有 SQLite（纯新增 vc_* 表，绝不删改旧表），零第三方依赖。
 const crypto = require('crypto');
 const dns = require('dns');
@@ -6,28 +6,33 @@ const net = require('net');
 
 const VALID_TEMPLATES = new Set([
   'buaa_classic', 'aero_lab', 'haitang_salon', 'starlight_studio', 'campus_street',
-  'cozy_wood_home', 'research_lab', 'geek_station', 'otaku_room',
+  'collector_hobby_den', 'street_sport_loft', 'vinyl_hifi_den', 'tech_gadget_den',
+  'cyber_esports_den', 'walnut_geek_study', 'wide_desk_scholar', 'buaa_aerospace_loft',
+  'whisper_cottage', 'magic_academy',
+  'cozy_wood_home', 'starry_loft', 'cream_atelier', 'kyoto_tatami', 'sunlit_greenhouse',
+  'research_lab', 'geek_station', 'otaku_room',
 ]);
 
 // 单位化地块档位硬限制（1m×1m 标准网格，严格杜绝超大房间撑爆手机显存或破坏 AI 坐标精度）
 // 公共活动大厅按社团人数逐步解锁 S / M / L / XL（最高 20×16m=320格）；
-// 个人小屋开局统一为 XS 温馨单间（8×7m=56格），通过升级自愿扩建至 S / M（最高 14×11m=154格），也可保持原大小。
+// 个人小屋开局统一为 XS 温馨卧室（6.0×5.0m=30格），通过升级自愿扩建至 S / M（最高 9.2×7.4m=68格），也可保持原大小。
 const ROOM_UNIT_TIERS = {
-  XS: { id: 'XS', label: 'XS 温馨单间',  grid: '8×7m · 56格',   w: 8.0,  d: 7.0,  area: 56,  minMembers: 1, minLevel: 1, cabinOnly: true },
-  S:  { id: 'S',  label: 'S 精巧地块',   grid: '12×10m · 120格', w: 12.0, d: 10.0, area: 120, minMembers: 1, minLevel: 2 },
-  M:  { id: 'M',  label: 'M 标准地块',   grid: '14×11m · 154格', w: 14.0, d: 11.0, area: 154, minMembers: 5, minLevel: 3 },
-  L:  { id: 'L',  label: 'L 宽敞地块',   grid: '16×13m · 208格', w: 16.0, d: 13.0, area: 208, minMembers: 15 },
-  XL: { id: 'XL', label: 'XL 最大地块',  grid: '20×16m · 320格', w: 20.0, d: 16.0, area: 320, minMembers: 30, hallOnly: true },
+  XS: { id: 'XS', label: 'XS 温馨卧室',  grid: '6.0×5.0m · 30格', w: 6.0,  d: 5.0,  area: 30,  minMembers: 1, minLevel: 1, cabinOnly: true },
+  S:  { id: 'S',  label: 'S 精巧地块',   grid: '12×10m · 120格',  w: 12.0, d: 10.0, area: 120, minMembers: 1, minLevel: 2 },
+  M:  { id: 'M',  label: 'M 标准地块',   grid: '14×11m · 154格',  w: 14.0, d: 11.0, area: 154, minMembers: 5, minLevel: 3 },
+  L:  { id: 'L',  label: 'L 宽敞地块',   grid: '16×13m · 208格',  w: 16.0, d: 13.0, area: 208, minMembers: 15 },
+  XL: { id: 'XL', label: 'XL 最大地块',  grid: '20×16m · 320格',  w: 20.0, d: 16.0, area: 320, minMembers: 30, hallOnly: true },
 };
 const ALL_TIER_ORDER = ['XS', 'S', 'M', 'L', 'XL'];
 const TIER_ORDER = ['S', 'M', 'L', 'XL'];
 const MAX_HALL_LAND_TIER = 'XL';
 
 const CABIN_UNIT_TIERS = [
-  { id: 'XS', label: 'XS 温馨单间', grid: '8×7m · 56格',   w: 8.0,  d: 7.0,  area: 56,  minLevel: 1, minExp: 0 },
-  { id: 'S',  label: 'S 宽敞一居',  grid: '12×10m · 120格', w: 12.0, d: 10.0, area: 120, minLevel: 2, minExp: 100 },
-  { id: 'M',  label: 'M 复式大居',  grid: '14×11m · 154格', w: 14.0, d: 11.0, area: 154, minLevel: 3, minExp: 260 },
+  { id: 'XS', label: 'XS 温馨卧室', grid: '6.0×5.0m · 30格', w: 6.0, d: 5.0, area: 30, minLevel: 1, minExp: 0 },
+  { id: 'S',  label: 'S 舒适一居',  grid: '7.6×6.2m · 47格', w: 7.6, d: 6.2, area: 47, minLevel: 2, minExp: 100 },
+  { id: 'M',  label: 'M 梦想大居',  grid: '9.2×7.4m · 68格', w: 9.2, d: 7.4, area: 68, minLevel: 3, minExp: 260 },
 ];
+const CABIN_UNIT_TIER_MAP = Object.fromEntries(CABIN_UNIT_TIERS.map((t) => [t.id, t]));
 const CABIN_TIER_ORDER = ['XS', 'S', 'M'];
 const MAX_CABIN_LAND_TIER = 'M';
 
@@ -215,10 +220,21 @@ function normalizePetCoat(species, rawCoat) {
 }
 
 const VALID_SPACE_MODES = new Set(['indoor', 'open_air']);
-const VALID_WALL_STYLES = new Set(['sandstone', 'modern_gray', 'warm_wood', 'rooftop_stone', 'brick_red', 'sage_plaster']);
-const VALID_FLOOR_STYLES = new Set(['oak_planks', 'aero_concrete', 'herringbone', 'rooftop_deck', 'plaza_stone', 'tatami_warm', 'street_asphalt', 'grass_park']);
+const VALID_WALL_STYLES = new Set([
+  'sandstone', 'cream_microcement', 'modern_gray', 'industrial_concrete', 'charcoal_slate',
+  'dark_acoustic_panel', 'cyber_hex_wall', 'navy_blueprint', 'olive_plaster',
+  'warm_wood', 'rooftop_stone', 'brick_red', 'sage_plaster', 'sakura_plaster',
+]);
+const VALID_FLOOR_STYLES = new Set([
+  'oak_planks', 'aero_concrete', 'cream_terrazzo', 'herringbone', 'dark_walnut', 'dark_herringbone',
+  'slate_tile', 'checkered_retro', 'cyber_grid_floor', 'rgb_edge_floor',
+  'rooftop_deck', 'plaza_stone', 'tatami_warm', 'street_asphalt', 'grass_park', 'starry_wood',
+]);
 const VALID_WINDOW_STYLES = new Set(['classic_grid', 'curtain_glass', 'wood_full', 'open_terrace', 'solid']);
-const VALID_BACK_FEATURES = new Set(['none', 'wainscot', 'blue_stripe', 'wood_slats', 'gallery_rail']);
+const VALID_BACK_FEATURES = new Set([
+  'none', 'wainscot', 'blue_stripe', 'wood_slats', 'gallery_rail',
+  'rgb_marquee_strip', 'nanoleaf_rgb', 'cyber_slats_rgb', 'pixel_eq_bars', 'neon_tube_lines',
+]);
 const VALID_GARDEN_STYLES = new Set(['trees', 'flowers', 'zen_bamboo', 'minimal']);
 const VALID_WALL_SIDES = new Set(['back_wall', 'left_wall']);
 const VALID_WIN_ITEM_STYLES = new Set(['classic_grid', 'curtain_glass', 'wood_full', 'arch']);
@@ -254,6 +270,12 @@ const CAMPUS_COLOR_TOKENS = {
 };
 
 const VALID_DECO_TYPES = new Set([
+  'study_carrel', 'water_bar',
+  'wide_study_desk', 'gaming_esports_desk', 'walnut_executive_desk', 'l_corner_workstation',
+  'giant_mecha_showcase', 'cool_designer_toy', 'road_bike_rack', 'skateboard_sport_rack', 'vinyl_hifi_wall', 'tech_gadget_wall',
+  'personal_desk', 'bay_window_nook', 'hearth_fireplace', 'tea_chabudai', 'vanity_mirror', 'plant_sun_shelf',
+  'cozy_armchair', 'mini_kitchen_bar', 'plushie_basket', 'book_stack_pouf', 'full_mirror_rack', 'low_tv_console',
+  'potion_apothecary', 'magic_study_desk', 'starry_canopy_bed', 'wood_arch_shelf', 'cozy_screen_divider', 'lantern_floor_cluster',
   'desk_set', 'podium', 'blackboard', 'bookshelf', 'aero_workbench', 'model_plane',
   'server_rack', 'code_station', 'sofa_l', 'coffee_bar', 'coffee_table', 'vinyl_player',
   'easel', 'paint_cart', 'telescope', 'string_lights', 'potted_plant', 'banner_flag',
@@ -262,6 +284,8 @@ const VALID_DECO_TYPES = new Set([
   'long_table', 'piano_upright', 'cat_tree', 'cafe_umbrella', 'projector_screen',
   'snack_cart', 'bonsai_tree', 'street_lamp',
   'cozy_bed', 'wardrobe_chest', 'figure_showcase', 'otaku_wall_shelf', 'geek_rig', 'lab_bench',
+  'tomato_clock_stand', 'cloud_sofa', 'study_trophy_shelf', 'sakura_bonsai',
+  'star_projector', 'buaa_rocket_model', 'golden_piano', 'astro_cat_capsule',
 ]);
 
 const MAX_SAVED_PROPS_PER_USER = 30;
@@ -402,17 +426,56 @@ function listRecentDayKeys(days = 14, now = Date.now()) {
   return out;
 }
 
+const VALID_CLUB_BADGE_ICONS = new Set([
+  // 0. 社团徽章（21）
+  'crest_medal', 'crest_star_ring', 'crest_star_fall', 'crest_moon', 'crest_compass',
+  'crest_bonfire', 'crest_magic', 'crest_diamond', 'crest_ghost', 'crest_incognito',
+  'crest_masks', 'crest_butterfly', 'crest_flower', 'crest_tree', 'crest_paw',
+  'crest_dog', 'crest_puzzle', 'crest_bolt', 'crest_command', 'crest_cloud_sun', 'crest_hand_stars',
+  // 1. 自习读书（20）
+  'tomato_focus', 'exam_pass', 'reading_book', 'library_books', 'bookmark_read',
+  'flashcard_memo', 'checklist_plan', 'strive_flame', 'desk_lamp', 'kaoyan_cap',
+  'early_bird', 'essay_pen', 'idea_eureka', 'hourglass_focus', 'podcast_listen',
+  'mic_speech', 'trophy_award', 'lucky_koi', 'clover_luck', 'target_goal',
+  // 2. 习惯目标（14）
+  'wake_early', 'sleep_early', 'daily_loop', 'calendar_streak', 'water_hydrate',
+  'detox_phone', 'diary_review', 'meditation_calm', 'flag_milestone', 'crown_checkin',
+  'piggy_saving', 'diet_salad', 'tidy_room', 'mood_sunny',
+  // 2.5 科技赛博（14）
+  'cyber_terminal', 'cyber_code', 'cyber_radar', 'cyber_satellite', 'cyber_eye',
+  'cyber_shield', 'cyber_server', 'cyber_bug', 'cyber_disk', 'cyber_keyboard',
+  'cyber_magnet', 'cyber_battery', 'cyber_radio', 'cyber_cloud_bolt',
+  // 2.6 艺术创作（14）
+  'art_brush', 'art_roller', 'art_pentool', 'art_layers', 'art_vinyl',
+  'art_turntable', 'art_gallery', 'art_film', 'art_pipette', 'art_scissors',
+  'art_perfume', 'art_glasses', 'art_3d', 'art_tv',
+  // 3. 学科专业（10）
+  'english_abc', 'math_integral', 'chinese_ink', 'physics_atom', 'chem_potion',
+  'econ_coin', 'law_politics', 'med_bio', 'geo_earth', 'design_ui',
+  // 4. 北航特色（8）
+  'hanggai_plane', 'aero_rocket', 'computer_code', 'circuit_chip',
+  'drone_uav', 'gear_mech', 'lab_flask', 'star_buaa',
+  // 5. 运动户外（10）
+  'hiking_peak', 'running_track', 'ball_sports', 'cycling_bike', 'badminton_birdie',
+  'pingpong_paddle', 'ball_soccer', 'fitness_gym', 'swim_pool', 'campus_walk',
+  // 6. 校园日常（8）
+  'campus_cat', 'boba_tea', 'music_note', 'camera_lens',
+  'coffee_chill', 'game_pad', 'art_palette', 'movie_night',
+]);
+const VALID_CLUB_BADGE_PALETTES = new Set([
+  'buaa_blue', 'tomato_red', 'jade_mint', 'amber_wood', 'sakura_rose',
+  'violet_star', 'slate_geek', 'sunset_glow', 'ink_scroll', 'forest_pine',
+]);
+
 function sanitizeBadgeImg(raw) {
   if (raw == null || raw === '') return { ok: true, value: '' };
   const s = String(raw).trim();
   if (!s) return { ok: true, value: '' };
-  if (Buffer.byteLength(s, 'utf8') > MAX_BADGE_IMG_BYTES) {
-    return { ok: false, error: '社团徽章图片过大（上限 96KB），请重新上传或裁剪' };
+  const pm = /^preset:([a-z0-9_]{2,28}):([a-z0-9_]{2,24})$/.exec(s);
+  if (pm && VALID_CLUB_BADGE_ICONS.has(pm[1]) && VALID_CLUB_BADGE_PALETTES.has(pm[2])) {
+    return { ok: true, value: `preset:${pm[1]}:${pm[2]}` };
   }
-  if (!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(s)) {
-    return { ok: false, error: '社团徽章仅支持 PNG / JPG / WebP 图片格式' };
-  }
-  return { ok: true, value: s };
+  return { ok: false, error: '社团图标已停用自定义图片上传，请从预设图案与配色中选择' };
 }
 
 function isBlockedIpv4(ip) {
@@ -489,11 +552,12 @@ async function assertSafeAiEndpoint(rawUrl) {
   return { ok: true };
 }
 
+function makeClubNo() {
+  return String(crypto.randomInt(100000, 1000000));
+}
+
 function makeInviteCode() {
-  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  let out = '';
-  for (let i = 0; i < 8; i++) out += alphabet[crypto.randomInt(alphabet.length)];
-  return out;
+  return makeClubNo();
 }
 
 function makeSlug() {
@@ -531,7 +595,10 @@ function resolveRoomTier(rawTier, { minTier = 'S', maxTier = 'XL', defaultTier =
   const reqIdx = ALL_TIER_ORDER.indexOf(k);
   const defIdx = Math.max(minIdx, Math.min(maxIdx, ALL_TIER_ORDER.indexOf(String(defaultTier || 'M').toUpperCase())));
   const idx = reqIdx === -1 ? defIdx : Math.max(minIdx, Math.min(reqIdx, maxIdx));
-  return ROOM_UNIT_TIERS[ALL_TIER_ORDER[idx]] || ROOM_UNIT_TIERS.M;
+  const resolvedKey = ALL_TIER_ORDER[idx];
+  const isCabinScope = String(minTier || '').toUpperCase() === 'XS';
+  if (isCabinScope) return CABIN_UNIT_TIER_MAP[resolvedKey] || CABIN_UNIT_TIER_MAP.XS;
+  return ROOM_UNIT_TIERS[resolvedKey] || ROOM_UNIT_TIERS.M;
 }
 
 function sanitizeInteract(raw) {
@@ -813,8 +880,8 @@ function sanitizeRoomLayout(raw, fallbackTemplate = 'buaa_classic', { minTier = 
     ? raw.templateId
     : (VALID_TEMPLATES.has(fallbackTemplate) ? fallbackTemplate : 'buaa_classic');
   const tier = resolveRoomTier(raw?.sizeTier, { minTier, maxTier, defaultTier });
-  const halfW = +(tier.w * 0.5 - 0.6).toFixed(2);
-  const halfD = +(tier.d * 0.5 - 0.65).toFixed(2);
+  const halfW = +(tier.w * 0.5 - 0.20).toFixed(2);
+  const halfD = +(tier.d * 0.5 - 0.20).toFixed(2);
   const slogan = cleanMultiline(raw?.slogan || '', 44).replace(/\n+/g, ' ');
 
   // 第 1 层 A：建筑外壳与三面体材质主题（地板/双墙立面/自定义开窗/局部墙饰，顶面完全敞开不保留任何天花板构筑物）
@@ -900,10 +967,10 @@ function sanitizeRoomLayout(raw, fallbackTemplate = 'buaa_classic', { minTier = 
       if (!z || typeof z !== 'object') continue;
       const kind = String(z.kind || 'rug').trim().toLowerCase();
       if (!VALID_ZONE_KINDS.has(kind)) continue;
-      const w = clampNum(z.w, 1.0, Math.min(tier.w - 1.0, 9.0), 2, 3.2);
-      const d = clampNum(z.d, 1.0, Math.min(tier.d - 1.0, 7.6), 2, 2.8);
-      const maxX = Math.max(0.2, tier.w * 0.5 - w * 0.5 - 0.25);
-      const maxZ = Math.max(0.2, tier.d * 0.5 - d * 0.5 - 0.25);
+      const w = clampNum(z.w, 1.0, Math.min(tier.w - 0.4, 9.0), 2, 3.2);
+      const d = clampNum(z.d, 1.0, Math.min(tier.d - 0.4, 7.6), 2, 2.8);
+      const maxX = Math.max(0.1, tier.w * 0.5 - w * 0.5 - 0.04);
+      const maxZ = Math.max(0.1, tier.d * 0.5 - d * 0.5 - 0.04);
       const x = clampNum(z.x, -maxX, maxX, 2, 0);
       const zz = clampNum(z.z, -maxZ, maxZ, 2, 0);
       const h = kind === 'platform'
@@ -1117,7 +1184,7 @@ function buildClassroomArchitectPrompts({ club, currentLayout, mode, prompt, siz
     : `社团「${club.name}」的公共活动大厅`;
 
   const commonRules = [
-    '你是「hibuaa」的 3D 社团空间建筑师。你不输出任何 JS 代码，只输出严格合法的 JSON 蓝图，由 Three.js 渲染成吉卜力水彩低模像素箱庭。',
+    '你是「CampusSuite」的 3D 社团空间建筑师。你不输出任何 JS 代码，只输出严格合法的 JSON 蓝图，由 Three.js 渲染成吉卜力水彩低模像素箱庭。',
     `【当前目标空间】${spaceDesc}。`,
     `【标准地块规格（严禁越界）】当前档位 ${tier.id}（${tier.w}m × ${tier.d}m，1m 网格）：室内可放范围 x ∈ [${-hw}, ${hw}]，z ∈ [${-hd}, ${hd}]。`,
     `【空间方位约定】后墙在 z = ${-(tier.d * 0.5).toFixed(1)}（放黑板/灯牌/书柜/吧台贴近 z ≈ ${(-hd + 0.3).toFixed(1)}），左窗墙在 x = ${-(tier.w * 0.5).toFixed(1)}，前侧(+z)与右侧(+x)敞开供 2.5D 俯视视角。人物入口在 (0.4, ${(tier.d * 0.5 - 1.4).toFixed(1)})，请保持入口及中央走道畅通、家具之间留 >= 1.1m 间距不重叠。`,
@@ -1458,7 +1525,7 @@ function buildPropRefinePrompts({ prop, prompt }) {
     parts: Array.isArray(prop?.parts) ? prop.parts.slice(0, MAX_PARTS_PER_PROP) : [],
   };
   const sys = [
-    '你是「hibuaa」的 3D 家具与摆件设计师，负责在保留原家具主体结构的基础上，按主人要求做精准微调（如换颜色、换木色/布艺色、调整宽窄、增加小细节或标牌）。',
+    '你是「CampusSuite」的 3D 家具与摆件设计师，负责在保留原家具主体结构的基础上，按主人要求做精准微调（如换颜色、换木色/布艺色、调整宽窄、增加小细节或标牌）。',
     '只输出严格合法的紧凑 JSON 对象，不要任何解释、不要 Markdown 代码块外多余文字：{"summary":"一句话说明你修改了什么","prop":{"name":"家具名称(1~20字)","category":"家具|桌椅|灯光|展示|宠物|装饰","parts":[{shape:"box"|"cyl"|"sphere"|"cone"|"sign", x, y, z, w?, h?, d?, r?, rTop?, rBot?, rx?, ry?, rz?, color, emissive?, text?}]}}。',
     `【配色建议】可用 #hex 低饱和温馨配色，也可直接用色名：${colorList}（禁止刺眼纯荧光色）。`,
     `【结构与人体工学约束】parts 数量 1～${MAX_PARTS_PER_PROP} 块；局部坐标 y 从 0 向上叠放；若用户只是要求“换颜色/换材质色调”，请尽量保持原有 parts 的几何位置与尺寸不变，精准替换对应部位颜色；若要求增减部件，严格遵守 1.70m 人体工学比例（桌面 ~0.74m、座面 ~0.45m、茶几 ~0.44m）。`,
@@ -1541,7 +1608,7 @@ function buildClubGeneratorPrompts({ prompt, sizeTier = '', templateHint = '', u
     : '地块档位可选：S(12×10m=120格，x∈[-5.4,5.4],z∈[-4.35,4.35]) / M(14×11m=154格，x∈[-6.4,6.4],z∈[-4.85,4.85]) / L(16×13m=208格，x∈[-7.4,7.4],z∈[-5.85,5.85]) / XL(20×16m=320格上限，x∈[-9.4,9.4],z∈[-7.35,7.35])。按用户需求选最合身的一档（普通社团用 M，宽敞工坊/街道/多分区用 L，大型会场用 XL），所有坐标必须严格落在该档范围内！';
 
   const systemPrompt = [
-    '你是「hibuaa」的 3D 社团策划师兼空间建筑师。根据用户的一段自然语言描述，一步输出完整、可直接建社落库的 JSON 方案（包含社团档案、3 层 3D 空间蓝图、可选社团宠物与特色频道）。',
+    '你是「CampusSuite」的 3D 社团策划师兼空间建筑师。根据用户的一段自然语言描述，一步输出完整、可直接建社落库的 JSON 方案（包含社团档案、3 层 3D 空间蓝图、可选社团宠物与特色频道）。',
     '【输出硬要求】只输出严格合法的紧凑 JSON 对象（不要多余缩进、不要空行、不要注释、不要代码块外文字），确保完整闭合。',
     tierSpec,
     '【室内 vs 纯室外无房模式（极重要！）】\n' +
@@ -1587,10 +1654,10 @@ function applyClubGenerateRawText({ rawText, sizeTier = '', templateHint = '', b
   const rawLayout = parsed.layout && typeof parsed.layout === 'object' ? parsed.layout : parsed;
 
   const summary = cleanMultiline(parsed.summary || '', 180).replace(/\n+/g, ' ') || '已根据你的描述生成专属 3D 社团与空间蓝图！';
-  let name = cleanMultiline(rawClub.name || rawLayout.slogan || '', 24).replace(/\n+/g, ' ').trim();
-  if (name.length < 2) name = '北航创意社';
-  const tagline = cleanMultiline(rawClub.tagline || rawLayout.slogan || `${name}欢迎同好加入`, 90).replace(/\n+/g, ' ').trim();
-  const description = cleanMultiline(rawClub.description || tagline, 500);
+  // 社团不再允许自定义名称/标语/简介，统一由服务端分配唯一数字编号
+  const name = '';
+  const tagline = '';
+  const description = '';
 
   const rawTpl = rawLayout.templateId || rawClub.templateId || templateHint || 'buaa_classic';
   const inferredOpenAir = rawLayout?.shell?.spaceMode === 'open_air' || rawTpl === 'campus_street';
@@ -1619,7 +1686,7 @@ function applyClubGenerateRawText({ rawText, sizeTier = '', templateHint = '', b
     ...rawLayout,
     templateId,
     sizeTier: pickedTier,
-    slogan: rawLayout.slogan || tagline || name,
+    slogan: '',
   }, templateId, { maxTier: pickedTier, defaultTier: pickedTier });
 
   const pet = normalizePetDraft(parsed.pet || rawClub.pet || rawLayout.pet);
@@ -1693,7 +1760,22 @@ function createCommunityApi({
   isUserOnline,
   resolveUserPresence,
   onBroadcastChannel,
+  getFriendRemark,
+  checkDecoOwnership,
 }) {
+  const resolveViewerName = (viewerId, targetUserId) => {
+    const vid = Number(viewerId || 0);
+    const tid = Number(targetUserId || 0);
+    if (!vid || !tid || vid === tid) return '';
+    if (typeof getFriendRemark === 'function') return String(getFriendRemark(vid, tid) || '');
+    return '';
+  };
+  const getClubDisplayNo = (club) => {
+    const raw = String(club?.club_no || club?.clubNo || '').trim();
+    if (raw) return raw;
+    const cid = Number(club?.id || 0);
+    return cid > 0 ? String(100000 + cid) : '';
+  };
   const failMod = (res, me, opts = {}) => {
     if (typeof failModeration === 'function') return failModeration(res, me, opts);
     return fail(res, 400, opts.modRes?.error || opts.modRes?.failed?.error || opts.fallbackError || '内容未通过安全审核');
@@ -1751,7 +1833,7 @@ function createCommunityApi({
   const getMemberPresence = (uid) => {
     if (resolveUserPresence) return resolveUserPresence(uid);
     if (checkRealOnline(uid)) return { status: 'online', online: true, isAiHosted: false, space: 'campus', location: '在线' };
-    return { status: 'offline', online: false, isAiHosted: false, space: 'offline', location: '离线' };
+    return { status: 'offline', online: false, isAiHosted: false, space: 'offline', location: '不在线' };
   };
   db.exec(`
 CREATE TABLE IF NOT EXISTS app_meta(key TEXT PRIMARY KEY, val TEXT NOT NULL);
@@ -1880,6 +1962,21 @@ CREATE TABLE IF NOT EXISTS vc_club_rooms(
   UNIQUE(club_id, owner_user_id)
 );
 CREATE INDEX IF NOT EXISTS vc_club_rooms_club ON vc_club_rooms(club_id, id);
+
+CREATE TABLE IF NOT EXISTS vc_user_cabins(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner_user_id INTEGER NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+  icon TEXT NOT NULL DEFAULT '🛏️',
+  template_id TEXT NOT NULL DEFAULT 'cozy_wood_home',
+  room_layout TEXT NOT NULL DEFAULT '{}',
+  allow_visitor INTEGER NOT NULL DEFAULT 1,
+  level INTEGER NOT NULL DEFAULT 1,
+  exp INTEGER NOT NULL DEFAULT 0,
+  last_checkin INTEGER NOT NULL DEFAULT 0,
+  created INTEGER NOT NULL,
+  updated INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS vc_user_cabins_owner ON vc_user_cabins(owner_user_id);
 
 CREATE TABLE IF NOT EXISTS vc_club_butlers(
   club_id INTEGER PRIMARY KEY REFERENCES vc_clubs(id) ON DELETE CASCADE,
@@ -2086,6 +2183,9 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
 
   // 无损增量列迁移：社团自定义徽章图片 + 社团级官方纳新字段 + 多机器人聊天归属 bot_id（老数据库自动补列，零数据丢失）
   const vcClubCols = new Set(db.prepare('PRAGMA table_info(vc_clubs)').all().map((c) => c.name));
+  if (!vcClubCols.has('club_no')) {
+    db.exec("ALTER TABLE vc_clubs ADD COLUMN club_no TEXT NOT NULL DEFAULT ''");
+  }
   if (!vcClubCols.has('badge_img')) {
     db.exec("ALTER TABLE vc_clubs ADD COLUMN badge_img TEXT NOT NULL DEFAULT ''");
   }
@@ -2104,6 +2204,43 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
   if (!vcClubCols.has('recruit_updated')) {
     db.exec('ALTER TABLE vc_clubs ADD COLUMN recruit_updated INTEGER NOT NULL DEFAULT 0');
   }
+  // 社团数字编号无损自动补全（旧社团自动分配唯一 6 位数字编号，并建立唯一索引防重名/重号）
+  const existingClubNos = new Set(
+    db.prepare("SELECT club_no FROM vc_clubs WHERE club_no IS NOT NULL AND club_no != ''").all().map((r) => String(r.club_no))
+  );
+  const allocateUniqueClubNo = () => {
+    for (let i = 0; i < 64; i++) {
+      const n = makeClubNo();
+      if (!existingClubNos.has(n)) {
+        existingClubNos.add(n);
+        return n;
+      }
+    }
+    for (let i = 0; i < 64; i++) {
+      const n = String(crypto.randomInt(1000000, 10000000));
+      if (!existingClubNos.has(n)) {
+        existingClubNos.add(n);
+        return n;
+      }
+    }
+    const fallback = String(Date.now()).slice(-8);
+    existingClubNos.add(fallback);
+    return fallback;
+  };
+  const clubsMissingNo = db.prepare("SELECT id FROM vc_clubs WHERE club_no IS NULL OR club_no = ''").all();
+  if (clubsMissingNo.length) {
+    const updClubNoAndCode = db.prepare('UPDATE vc_clubs SET club_no = ?, invite_code = ? WHERE id = ?');
+    const updClubNoOnly = db.prepare('UPDATE vc_clubs SET club_no = ? WHERE id = ?');
+    for (const row of clubsMissingNo) {
+      const no = allocateUniqueClubNo();
+      try {
+        updClubNoAndCode.run(no, no, row.id);
+      } catch {
+        updClubNoOnly.run(no, row.id);
+      }
+    }
+  }
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS vc_clubs_no ON vc_clubs(club_no) WHERE club_no != ''");
   const butlerChatCols = new Set(db.prepare('PRAGMA table_info(vc_club_butler_chats)').all().map((c) => c.name));
   if (!butlerChatCols.has('bot_id')) {
     db.exec('ALTER TABLE vc_club_butler_chats ADD COLUMN bot_id INTEGER NOT NULL DEFAULT 0');
@@ -2123,6 +2260,39 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
   }
   if (!vcRoomCols.has('last_checkin')) {
     db.exec('ALTER TABLE vc_club_rooms ADD COLUMN last_checkin INTEGER NOT NULL DEFAULT 0');
+  }
+  // 幂等无损迁移：将存量 vc_club_rooms 中每位玩家最高等级/最新的一间小屋迁移到全局唯一表 vc_user_cabins（一人一间小屋，自动连接其加入的所有社团）
+  try {
+    const legacyOwners = db.prepare(`
+      SELECT r.*
+      FROM vc_club_rooms r
+      WHERE NOT EXISTS (SELECT 1 FROM vc_user_cabins uc WHERE uc.owner_user_id = r.owner_user_id)
+      ORDER BY r.owner_user_id ASC, r.level DESC, r.exp DESC, r.updated DESC, r.id ASC
+    `).all();
+    const seenOwner = new Set();
+    const insCabin = db.prepare(`
+      INSERT OR IGNORE INTO vc_user_cabins(id, owner_user_id, icon, template_id, room_layout, allow_visitor, level, exp, last_checkin, created, updated)
+      VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    for (const lr of legacyOwners) {
+      if (seenOwner.has(lr.owner_user_id)) continue;
+      seenOwner.add(lr.owner_user_id);
+      insCabin.run(
+        lr.id,
+        lr.owner_user_id,
+        lr.icon || '🛏️',
+        lr.template_id || 'cozy_wood_home',
+        lr.room_layout || '{}',
+        lr.allow_visitor ? 1 : 0,
+        Number(lr.level || 1),
+        Number(lr.exp || 0),
+        Number(lr.last_checkin || 0),
+        Number(lr.created || Date.now()),
+        Number(lr.updated || Date.now())
+      );
+    }
+  } catch (e) {
+    console.error('vc_user_cabins migration warning:', e.message);
   }
 
   // 加密密钥（仅用于 AES-256-GCM 托管用户自愿绑定的虚拟人 API Key，绝不返回明文）
@@ -2164,13 +2334,13 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
   }
 
   const Q = {
-    userBasic: db.prepare('SELECT id, name, role, vstatus, skinh, avatar FROM users WHERE id = ?'),
+    userBasic: db.prepare('SELECT id, gid, name, role, vstatus, skinh, avatar FROM users WHERE id = ?'),
     countOwnedClubs: db.prepare('SELECT COUNT(*) AS n FROM vc_clubs WHERE owner_id = ?'),
     countJoinedClubs: db.prepare('SELECT COUNT(*) AS n FROM vc_club_members WHERE user_id = ?'),
-    addClub: db.prepare(`INSERT INTO vc_clubs(slug, name, tagline, description, icon, badge_img, accent, owner_id, template_id, room_layout, invite_code, searchable, created, updated)
-      VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+    addClub: db.prepare(`INSERT INTO vc_clubs(slug, club_no, name, tagline, description, icon, badge_img, accent, owner_id, template_id, room_layout, invite_code, searchable, created, updated)
+      VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
     getClub: db.prepare('SELECT * FROM vc_clubs WHERE id = ?'),
-    getClubByInvite: db.prepare('SELECT * FROM vc_clubs WHERE UPPER(invite_code) = UPPER(?)'),
+    getClubByInvite: db.prepare('SELECT * FROM vc_clubs WHERE club_no = ? OR UPPER(invite_code) = UPPER(?)'),
     updateClub: db.prepare(`UPDATE vc_clubs SET name = ?, tagline = ?, description = ?, icon = ?, badge_img = ?, accent = ?, template_id = ?, room_layout = ?, searchable = ?, updated = ? WHERE id = ?`),
     updateClubRecruit: db.prepare(`UPDATE vc_clubs SET recruit_enabled = ?, recruit_slogan = ?, recruit_desc = ?, recruit_bot_id = ?, recruit_updated = ?, updated = ? WHERE id = ?`),
     updateClubInvite: db.prepare('UPDATE vc_clubs SET invite_code = ?, updated = ? WHERE id = ?'),
@@ -2186,14 +2356,15 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
       ORDER BY m.joined_at ASC, c.id ASC
     `),
     searchClubs: db.prepare(`
-      SELECT c.id, c.slug, c.name, c.tagline, c.icon, c.badge_img, c.accent, c.template_id, c.searchable, c.invite_code, c.recruit_enabled, c.recruit_slogan, c.created,
-        u.name AS owner_name,
+      SELECT c.id, c.slug, c.club_no, c.name, c.tagline, c.icon, c.badge_img, c.accent, c.template_id, c.searchable, c.invite_code, c.recruit_enabled, c.recruit_slogan, c.created,
+        c.owner_id, u.gid AS owner_gid,
         (SELECT COUNT(*) FROM vc_club_members cm WHERE cm.club_id = c.id) AS member_count
       FROM vc_clubs c
       JOIN users u ON u.id = c.owner_id
-      WHERE (c.searchable = 1 AND (c.name LIKE ? ESCAPE '\\' OR c.tagline LIKE ? ESCAPE '\\' OR LOWER(c.slug) = LOWER(?)))
+      WHERE (c.searchable = 1 AND (c.club_no = ? OR c.club_no LIKE ? ESCAPE '\\'))
+         OR c.club_no = ?
          OR UPPER(c.invite_code) = UPPER(?)
-      ORDER BY member_count DESC, c.id DESC
+      ORDER BY (CASE WHEN c.club_no = ? THEN 0 ELSE 1 END), member_count DESC, c.id DESC
       LIMIT 24
     `),
     listRecruitingClubs: db.prepare(`
@@ -2212,7 +2383,7 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
     clearUserPlazaRoam: db.prepare('UPDATE vc_virtual_humans SET plaza_roam = 0, updated = ? WHERE user_id = ?'),
     listClubMembers: db.prepare(`
       SELECT m.club_id, m.user_id, m.role, m.joined_at, m.clone_in_club,
-        u.name, u.vstatus, u.skinh, u.avatar,
+        u.gid, u.pixel_id, u.name, u.vstatus, u.skinh, u.avatar,
         vh.enabled AS vh_enabled, vh.display_name AS vh_name, vh.title AS vh_title,
         vh.preset_id AS vh_preset, vh.traits_json AS vh_traits, vh.greeting AS vh_greeting, vh.token_meme AS vh_token_meme
       FROM vc_club_members m
@@ -2229,8 +2400,8 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
 
     listMsgsLatest: db.prepare(`
       SELECT m.id, m.channel_id, m.club_id, m.user_id, m.is_ai, m.ai_label, m.reply_to_id, m.content, m.created,
-        u.name AS user_name, u.vstatus, u.skinh, u.avatar,
-        rm.content AS reply_content, ru.name AS reply_user_name, rm.ai_label AS reply_ai_label, rm.is_ai AS reply_is_ai
+        u.gid AS user_gid, u.name AS user_name, u.vstatus, u.skinh, u.avatar,
+        rm.content AS reply_content, rm.user_id AS reply_user_id, ru.gid AS reply_user_gid, ru.name AS reply_user_name, rm.ai_label AS reply_ai_label, rm.is_ai AS reply_is_ai
       FROM vc_messages m
       JOIN users u ON u.id = m.user_id
       LEFT JOIN vc_messages rm ON rm.id = m.reply_to_id AND rm.deleted = 0
@@ -2240,8 +2411,8 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
     `),
     listMsgsBefore: db.prepare(`
       SELECT m.id, m.channel_id, m.club_id, m.user_id, m.is_ai, m.ai_label, m.reply_to_id, m.content, m.created,
-        u.name AS user_name, u.vstatus, u.skinh, u.avatar,
-        rm.content AS reply_content, ru.name AS reply_user_name, rm.ai_label AS reply_ai_label, rm.is_ai AS reply_is_ai
+        u.gid AS user_gid, u.name AS user_name, u.vstatus, u.skinh, u.avatar,
+        rm.content AS reply_content, rm.user_id AS reply_user_id, ru.gid AS reply_user_gid, ru.name AS reply_user_name, rm.ai_label AS reply_ai_label, rm.is_ai AS reply_is_ai
       FROM vc_messages m
       JOIN users u ON u.id = m.user_id
       LEFT JOIN vc_messages rm ON rm.id = m.reply_to_id AND rm.deleted = 0
@@ -2300,7 +2471,7 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
     `),
     listPlazaSelfClones: db.prepare(`
       SELECT vh.user_id, vh.display_name, vh.title, vh.preset_id, vh.traits_json, vh.greeting, vh.plaza_slogan, vh.token_meme,
-        u.name AS owner_name, u.vstatus, u.skinh, u.avatar
+        u.gid AS owner_gid, u.name AS owner_name, u.vstatus, u.skinh, u.avatar
       FROM vc_virtual_humans vh
       JOIN users u ON u.id = vh.user_id
       WHERE vh.enabled = 1 AND vh.plaza_roam = 1 AND u.banned = 0
@@ -2308,7 +2479,7 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
       LIMIT 24
     `),
     listUserClubDeployments: db.prepare(`
-      SELECT c.id, c.name, c.icon, c.badge_img, c.accent, c.tagline, m.clone_in_club
+      SELECT c.id, c.club_no, c.name, c.icon, c.badge_img, c.accent, c.tagline, m.clone_in_club
       FROM vc_club_members m JOIN vc_clubs c ON c.id = m.club_id
       WHERE m.user_id = ?
       ORDER BY m.joined_at ASC
@@ -2337,7 +2508,7 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
     countOwnerChatsAfter: db.prepare('SELECT COUNT(*) AS n FROM vc_vh_chats WHERE owner_user_id = ? AND id > ?'),
     maxOwnerChatId: db.prepare('SELECT COALESCE(MAX(id), 0) AS max_id FROM vc_vh_chats WHERE owner_user_id = ?'),
     listVhVisitors: db.prepare(`
-      SELECT ch.visitor_user_id AS visitor_id, u.name AS visitor_name, u.vstatus, u.skinh,
+      SELECT ch.visitor_user_id AS visitor_id, u.gid AS visitor_gid, u.name AS visitor_name, u.vstatus, u.skinh,
         COUNT(*) AS msg_count, MAX(ch.ts) AS last_ts,
         (SELECT content FROM vc_vh_chats c2 WHERE c2.owner_user_id = ch.owner_user_id AND c2.visitor_user_id = ch.visitor_user_id ORDER BY c2.id DESC LIMIT 1) AS last_msg,
         (SELECT club_id FROM vc_vh_chats c3 WHERE c3.owner_user_id = ch.owner_user_id AND c3.visitor_user_id = ch.visitor_user_id ORDER BY c3.id DESC LIMIT 1) AS last_club_id
@@ -2357,36 +2528,58 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
 
     // 社员独立小屋（元信息列表不含 room_layout，做到轻量秒开；单个小屋按需读取完整蓝图）
     listClubRoomsMeta: db.prepare(`
-      SELECT r.id, r.club_id, r.owner_user_id, r.name, r.icon, r.template_id, r.allow_visitor, r.created, r.updated,
+      SELECT r.id, m.club_id AS club_id, r.owner_user_id, '' AS name, r.icon, r.template_id, r.allow_visitor, r.created, r.updated,
         r.level, r.exp, r.last_checkin,
         json_extract(r.room_layout, '$.sizeTier') AS size_tier,
-        u.name AS owner_name, u.vstatus AS owner_vstatus, u.skinh AS owner_skin
-      FROM vc_club_rooms r
+        u.gid AS owner_gid, u.pixel_id AS owner_pixel_id, u.name AS owner_name, u.vstatus AS owner_vstatus, u.skinh AS owner_skin
+      FROM vc_user_cabins r
+      JOIN vc_club_members m ON m.user_id = r.owner_user_id
       JOIN users u ON u.id = r.owner_user_id
-      WHERE r.club_id = ? AND u.banned = 0
+      WHERE m.club_id = ? AND u.banned = 0
       ORDER BY r.created ASC, r.id ASC
     `),
     getClubRoom: db.prepare(`
-      SELECT r.*, u.name AS owner_name, u.vstatus AS owner_vstatus, u.skinh AS owner_skin
-      FROM vc_club_rooms r
+      SELECT r.*, m.club_id AS club_id, '' AS name,
+        u.gid AS owner_gid, u.pixel_id AS owner_pixel_id, u.name AS owner_name, u.vstatus AS owner_vstatus, u.skinh AS owner_skin
+      FROM vc_user_cabins r
+      JOIN vc_club_members m ON m.user_id = r.owner_user_id
       JOIN users u ON u.id = r.owner_user_id
-      WHERE r.id = ? AND r.club_id = ?
+      WHERE r.id = ? AND m.club_id = ? AND u.banned = 0
     `),
-    getClubRoomByOwner: db.prepare('SELECT * FROM vc_club_rooms WHERE club_id = ? AND owner_user_id = ?'),
+    getClubRoomByOwner: db.prepare(`
+      SELECT r.*, 0 AS club_id, '' AS name,
+        u.gid AS owner_gid, u.pixel_id AS owner_pixel_id, u.name AS owner_name, u.vstatus AS owner_vstatus, u.skinh AS owner_skin
+      FROM vc_user_cabins r
+      JOIN users u ON u.id = r.owner_user_id
+      WHERE r.owner_user_id = ? AND u.banned = 0
+    `),
+    getCabinById: db.prepare(`
+      SELECT r.*, 0 AS club_id, '' AS name,
+        u.gid AS owner_gid, u.pixel_id AS owner_pixel_id, u.name AS owner_name, u.vstatus AS owner_vstatus, u.skinh AS owner_skin
+      FROM vc_user_cabins r
+      JOIN users u ON u.id = r.owner_user_id
+      WHERE r.id = ? AND u.banned = 0
+    `),
     addClubRoom: db.prepare(`
-      INSERT INTO vc_club_rooms(club_id, owner_user_id, name, icon, template_id, room_layout, allow_visitor, level, exp, last_checkin, created, updated)
-      VALUES(?, ?, ?, ?, ?, ?, ?, 1, 0, 0, ?, ?)
+      INSERT INTO vc_user_cabins(owner_user_id, icon, template_id, room_layout, allow_visitor, level, exp, last_checkin, created, updated)
+      VALUES(?, ?, ?, ?, ?, 1, 0, 0, ?, ?)
     `),
     updateClubRoom: db.prepare(`
-      UPDATE vc_club_rooms SET name = ?, icon = ?, template_id = ?, room_layout = ?, allow_visitor = ?, updated = ?
-      WHERE id = ? AND club_id = ?
+      UPDATE vc_user_cabins SET icon = ?, template_id = ?, room_layout = ?, allow_visitor = ?, updated = ?
+      WHERE id = ?
     `),
     updateClubRoomProgress: db.prepare(`
-      UPDATE vc_club_rooms SET level = ?, exp = ?, last_checkin = ?, updated = ?
-      WHERE id = ? AND club_id = ?
+      UPDATE vc_user_cabins SET level = ?, exp = ?, last_checkin = ?, updated = ?
+      WHERE id = ?
     `),
-    delClubRoom: db.prepare('DELETE FROM vc_club_rooms WHERE id = ? AND club_id = ?'),
-    countClubRooms: db.prepare('SELECT COUNT(*) AS n FROM vc_club_rooms WHERE club_id = ?'),
+    delClubRoom: db.prepare('DELETE FROM vc_user_cabins WHERE id = ?'),
+    countClubRooms: db.prepare(`
+      SELECT COUNT(*) AS n
+      FROM vc_user_cabins r
+      JOIN vc_club_members m ON m.user_id = r.owner_user_id
+      JOIN users u ON u.id = r.owner_user_id
+      WHERE m.club_id = ? AND u.banned = 0
+    `),
 
     // 社团大厅公共 AI 管家
     getClubButler: db.prepare('SELECT * FROM vc_club_butlers WHERE club_id = ?'),
@@ -2409,35 +2602,35 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
 
     // 社团公共知识库 + 每个 AI 虚拟人专属知识库（bot_id = 0 为社团公共，bot_id > 0 为指定 AI 人专属）
     listClubDocs: db.prepare(`
-      SELECT d.*, u.name AS author_name, u.vstatus AS author_vstatus
+      SELECT d.*, u.gid AS author_gid, u.name AS author_name, u.vstatus AS author_vstatus
       FROM vc_club_docs d
       JOIN users u ON u.id = d.author_id
       WHERE d.club_id = ?
       ORDER BY d.pinned DESC, d.updated DESC, d.id DESC
     `),
     listClubSharedDocs: db.prepare(`
-      SELECT d.*, u.name AS author_name, u.vstatus AS author_vstatus
+      SELECT d.*, u.gid AS author_gid, u.name AS author_name, u.vstatus AS author_vstatus
       FROM vc_club_docs d
       JOIN users u ON u.id = d.author_id
       WHERE d.club_id = ? AND d.bot_id = 0
       ORDER BY d.pinned DESC, d.updated DESC, d.id DESC
     `),
     listBotDocs: db.prepare(`
-      SELECT d.*, u.name AS author_name, u.vstatus AS author_vstatus
+      SELECT d.*, u.gid AS author_gid, u.name AS author_name, u.vstatus AS author_vstatus
       FROM vc_club_docs d
       JOIN users u ON u.id = d.author_id
       WHERE d.club_id = ? AND d.bot_id = ?
       ORDER BY d.pinned DESC, d.updated DESC, d.id DESC
     `),
     listBotEffectiveDocs: db.prepare(`
-      SELECT d.*, u.name AS author_name, u.vstatus AS author_vstatus
+      SELECT d.*, u.gid AS author_gid, u.name AS author_name, u.vstatus AS author_vstatus
       FROM vc_club_docs d
       JOIN users u ON u.id = d.author_id
       WHERE d.club_id = ? AND (d.bot_id = ? OR d.bot_id = 0)
       ORDER BY CASE WHEN d.bot_id = ? THEN 0 ELSE 1 END, d.pinned DESC, d.updated DESC, d.id DESC
     `),
     getClubDoc: db.prepare(`
-      SELECT d.*, u.name AS author_name, u.vstatus AS author_vstatus
+      SELECT d.*, u.gid AS author_gid, u.name AS author_name, u.vstatus AS author_vstatus
       FROM vc_club_docs d
       JOIN users u ON u.id = d.author_id
       WHERE d.id = ? AND d.club_id = ?
@@ -2467,7 +2660,7 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
     // 空间打卡留言簿（大厅 room_id=0 / 社员小屋 room_id>0）
     listGuestbook: db.prepare(`
       SELECT g.id, g.club_id, g.room_id, g.user_id, g.content, g.created,
-        u.name AS user_name, u.vstatus, u.skinh
+        u.gid AS user_gid, u.name AS user_name, u.vstatus, u.skinh
       FROM vc_club_guestbook g
       JOIN users u ON u.id = g.user_id
       WHERE g.club_id = ? AND g.room_id = ?
@@ -2566,7 +2759,13 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
       UPDATE vc_club_pets SET health = ?, mood = ?, hunger = ?, thirst = ?, exp = ?, last_tick = ?, updated = ?
       WHERE club_id = ?
     `),
-    listPetLogs: db.prepare('SELECT * FROM vc_club_pet_logs WHERE club_id = ? ORDER BY id DESC LIMIT 25'),
+    listPetLogs: db.prepare(`
+      SELECT l.*, u.gid AS user_gid, u.pixel_id AS user_pixel_id
+      FROM vc_club_pet_logs l
+      LEFT JOIN users u ON u.id = l.user_id
+      WHERE l.club_id = ?
+      ORDER BY l.id DESC LIMIT 25
+    `),
     addPetLog: db.prepare('INSERT INTO vc_club_pet_logs(club_id, user_id, user_name, action, note, created) VALUES(?, ?, ?, ?, ?, ?)'),
     trimPetLogs: db.prepare(`
       DELETE FROM vc_club_pet_logs WHERE club_id = ? AND id NOT IN (
@@ -2574,11 +2773,12 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
       )
     `),
     listPetTopCaretakers: db.prepare(`
-      SELECT user_id, MAX(user_name) AS user_name, COUNT(*) AS care_count
-      FROM vc_club_pet_logs
-      WHERE club_id = ? AND user_id > 0 AND action IN ('feed','water','pet','play')
-      GROUP BY user_id
-      ORDER BY care_count DESC, MAX(created) DESC
+      SELECT l.user_id, MAX(u.gid) AS user_gid, MAX(u.pixel_id) AS user_pixel_id, COUNT(*) AS care_count
+      FROM vc_club_pet_logs l
+      LEFT JOIN users u ON u.id = l.user_id
+      WHERE l.club_id = ? AND l.user_id > 0 AND l.action IN ('feed','water','pet','play')
+      GROUP BY l.user_id
+      ORDER BY care_count DESC, MAX(l.created) DESC
       LIMIT 6
     `),
 
@@ -2693,7 +2893,7 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
   const summarizingOwners = new Set();
 
   function grantCabinExp(roomId, clubId, deltaExp, { markCheckin = false } = {}) {
-    const row = Q.getClubRoom.get(roomId, clubId);
+    const row = Number(clubId) > 0 ? Q.getClubRoom.get(roomId, clubId) : Q.getCabinById.get(roomId);
     if (!row) return { expGained: 0, leveledUp: false, level: 1, exp: 0 };
     const prevExp = Math.max(0, Number(row.exp || 0));
     const prevLv = Math.max(1, Number(row.level || 1), computeCabinLevelFromExp(prevExp));
@@ -2702,7 +2902,7 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
     const nextLv = Math.max(prevLv, computeCabinLevelFromExp(nextExp));
     const now = Date.now();
     const nextCheckin = markCheckin ? now : Number(row.last_checkin || 0);
-    Q.updateClubRoomProgress.run(nextLv, nextExp, nextCheckin, now, roomId, clubId);
+    Q.updateClubRoomProgress.run(nextLv, nextExp, nextCheckin, now, roomId);
     return { expGained: add, leveledUp: nextLv > prevLv, level: nextLv, exp: nextExp };
   }
 
@@ -2722,19 +2922,27 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
     }
   }
 
-  function formatClubRoomMeta(r) {
+  function formatClubRoomMeta(r, viewerId = 0) {
     if (!r) return null;
     const rawTier = String(r.size_tier || 'XS').toUpperCase();
     const sizeTier = CABIN_TIER_ORDER.includes(rawTier) ? rawTier : 'XS';
     const cabinProgress = buildCabinLandProgress(sizeTier, r.level, r.exp, r.last_checkin);
+    const ownerRemark = resolveViewerName(viewerId, r.owner_user_id);
+    const ownerPixelId = r.owner_pixel_id || '';
+    const displayOwner = ownerRemark || ownerPixelId;
     return {
       id: r.id,
-      clubId: r.club_id,
+      clubId: Number(r.club_id || 0),
       ownerUserId: r.owner_user_id,
-      ownerName: r.owner_name || '社员',
+      ownerName: ownerRemark,
+      ownerRemark,
+      ownerPixelId,
+      ownerPixelCodeSeed: ownerPixelId || r.owner_gid || String(r.owner_user_id || ''),
       ownerVstatus: r.owner_vstatus || 'none',
       ownerSkin: r.owner_skin || null,
-      name: r.name,
+      // 屋子无自定义名，动态展示为「<备注名或特殊符号ID>的小屋」
+      name: '',
+      displayTitle: displayOwner ? `${displayOwner}的小屋` : '小屋',
       icon: r.icon || '🛏️',
       templateId: VALID_TEMPLATES.has(r.template_id) ? r.template_id : 'cozy_wood_home',
       sizeTier,
@@ -2747,18 +2955,72 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
     };
   }
 
-  function formatClubRoomFull(r) {
+  function ensurePersonalCabinRow(userId) {
+    const uid = Number(userId || 0);
+    if (!uid) return null;
+    let row = Q.getClubRoomByOwner.get(uid);
+    if (row) return row;
+    try {
+      const tplId = 'cozy_wood_home';
+      const layout = sanitizeRoomLayout({ templateId: tplId, sizeTier: 'XS', slogan: '' }, tplId, { minTier: 'XS', maxTier: 'XS', defaultTier: 'XS' });
+      layout.slogan = '';
+      const now = Date.now();
+      Q.addClubRoom.run(uid, '🛏️', tplId, JSON.stringify(layout), 1, now, now);
+      row = Q.getClubRoomByOwner.get(uid);
+    } catch {
+      row = Q.getClubRoomByOwner.get(uid);
+    }
+    return row || null;
+  }
+
+  function buildGuestPreviewCabin() {
+    const tplId = 'cozy_wood_home';
+    const layout = sanitizeRoomLayout({ templateId: tplId, sizeTier: 'XS', slogan: '' }, tplId, { minTier: 'XS', maxTier: 'XS', defaultTier: 'XS' });
+    layout.slogan = '';
+    return {
+      id: 0,
+      clubId: 0,
+      ownerUserId: 0,
+      ownerName: '',
+      ownerRemark: '',
+      ownerPixelId: '',
+      ownerPixelCodeSeed: 'guest',
+      ownerVstatus: 'none',
+      ownerSkin: null,
+      name: '',
+      icon: '🛏️',
+      templateId: tplId,
+      sizeTier: 'XS',
+      level: 1,
+      exp: 0,
+      cabinProgress: buildCabinLandProgress('XS', 1, 0, 0),
+      allowVisitor: true,
+      roomLayout: layout,
+      isGuestPreview: true,
+    };
+  }
+
+  function formatClubRoomFull(r, viewerId = 0) {
     if (!r) return null;
     const layout = parseLayout(r.room_layout, r.template_id, { minTier: 'XS', maxTier: MAX_CABIN_LAND_TIER, defaultTier: 'XS' });
+    layout.slogan = '';
     const cabinProgress = buildCabinLandProgress(layout.sizeTier, r.level, r.exp, r.last_checkin);
+    const ownerRemark = resolveViewerName(viewerId, r.owner_user_id);
+    const ownerPixelId = r.owner_pixel_id || '';
+    const displayOwner = ownerRemark || ownerPixelId;
     return {
       id: r.id,
-      clubId: r.club_id,
+      clubId: Number(r.club_id || 0),
       ownerUserId: r.owner_user_id,
-      ownerName: r.owner_name || '社员',
+      ownerName: ownerRemark,
+      ownerRemark,
+      ownerPixelId,
+      ownerPixelCodeSeed: ownerPixelId || r.owner_gid || String(r.owner_user_id || ''),
       ownerVstatus: r.owner_vstatus || 'none',
       ownerSkin: r.owner_skin || null,
-      name: r.name,
+      // 屋子无自定义名与标语，动态展示为「<备注名或特殊符号ID>的小屋」
+      name: '',
+      displayTitle: displayOwner ? `${displayOwner}的小屋` : '小屋',
       icon: r.icon || '🛏️',
       templateId: VALID_TEMPLATES.has(r.template_id) ? r.template_id : 'cozy_wood_home',
       sizeTier: layout.sizeTier,
@@ -2774,16 +3036,17 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
   }
 
   function formatClubButler(row, club) {
-    const clubName = club?.name || '本社团';
+    const clubNo = getClubDisplayNo(club);
+    const clubName = clubNo ? `社团 ${clubNo}` : '本社团';
     if (!row) {
       return {
         clubId: club?.id || 0,
         enabled: true,
-        displayName: `${clubName.slice(0, 12)}小管家`,
+        displayName: '社团小管家',
         title: '公共大厅 AI 管家',
         speakingStyle: '热情靠谱、熟悉北航学院路校园生活，回答简洁条理清晰，优先引用社团书架知识库内容。',
-        background: `负责看守「${clubName}」公共活动大厅，接待来访同学、指引社员小屋，并整理回答书架公共知识库里的资料与活动安排。`,
-        greeting: `你好呀～我是「${clubName}」大厅的公共 AI 管家！书架里的知识库、活动通知或社员小屋都可以问我哦。`,
+        background: `负责看守${clubName}公共活动大厅，接待来访同学、指引社员小屋，并整理回答书架公共知识库里的资料与活动安排。`,
+        greeting: `你好呀～我是${clubName}大厅的公共 AI 管家！书架里的知识库、活动通知或社员小屋都可以问我哦。`,
         useKnowledge: true,
         updated: 0,
       };
@@ -2791,17 +3054,17 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
     return {
       clubId: row.club_id,
       enabled: !!row.enabled,
-      displayName: row.display_name || `${clubName.slice(0, 12)}小管家`,
+      displayName: row.display_name || '社团小管家',
       title: row.title || '公共大厅 AI 管家',
       speakingStyle: row.speaking_style || '',
       background: row.background || '',
-      greeting: row.greeting || `你好呀～我是「${clubName}」公共大厅的 AI 管家！`,
+      greeting: row.greeting || `你好呀～我是${clubName}公共大厅的 AI 管家！`,
       useKnowledge: !!row.use_knowledge,
       updated: Number(row.updated || 0),
     };
   }
 
-  function formatClubDoc(d) {
+  function formatClubDoc(d, viewerId = 0) {
     if (!d) return null;
     return {
       id: d.id,
@@ -2811,7 +3074,8 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
       category: d.category || '资料',
       content: d.content,
       authorId: d.author_id,
-      authorName: d.author_name || '社员',
+      authorName: resolveViewerName(viewerId, d.author_id),
+      authorPixelCodeSeed: d.author_gid || String(d.author_id || ''),
       authorVstatus: d.author_vstatus || 'none',
       pinned: !!d.pinned,
       created: Number(d.created || 0),
@@ -2861,19 +3125,20 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
   }
 
   function formatClubBot(row, club) {
-    const clubName = club?.name || '本社团';
+    const clubNo = getClubDisplayNo(club);
+    const clubName = clubNo ? `社团 ${clubNo}` : '本社团';
     if (!row) {
       return {
         id: 0,
         clubId: club?.id || 0,
         enabled: true,
-        displayName: `${clubName.slice(0, 12)}小管家`,
+        displayName: '社团小管家',
         title: '社团虚拟人',
         persona: '温和亲切、条理清晰、熟悉社团日常与书架资料。',
         speakingStyle: '温和亲切、条理清晰、熟悉社团日常与书架资料。',
-        background: `负责协助解答「${clubName}」的社团资料、活动与小屋导览问题。`,
+        background: `负责协助解答${clubName}的社团资料、活动与小屋导览问题。`,
         story: '',
-        greeting: `你好呀～我是「${clubName}」大厅常驻的社团虚拟人！有关社团规章、资料或活动都可以问我～`,
+        greeting: `你好呀～我是${clubName}大厅常驻的社团虚拟人！有关社团规章、资料或活动都可以问我～`,
         useKnowledge: true,
         outfitId: 3,
         accent: club?.accent || '#f5c451',
@@ -2888,13 +3153,13 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
       id: botIdNum,
       clubId: botClubIdNum,
       enabled: !!row.enabled,
-      displayName: row.display_name || `${clubName.slice(0, 12)}小管家`,
+      displayName: row.display_name || '社团小管家',
       title: row.title || '社团虚拟人',
       persona: row.persona || '',
       speakingStyle: row.persona || '',
       background: row.background || '',
       story: row.story || '',
-      greeting: row.greeting || `你好呀～我是「${clubName}」的社团虚拟人！`,
+      greeting: row.greeting || `你好呀～我是${clubName}的社团虚拟人！`,
       useKnowledge: !!row.use_knowledge,
       outfitId: Number.isFinite(Number(row.outfit_id)) ? Math.max(0, Math.min(12, Math.floor(Number(row.outfit_id)))) : 3,
       accent: /^#[0-9a-fA-F]{6}$/.test(String(row.accent || '')) ? row.accent : (club?.accent || '#f5c451'),
@@ -2952,11 +3217,11 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
     }
     return {
       clubId: Number(row.club_id),
-      aiMode: row.ai_mode === 'club_key' ? 'club_key' : 'public',
-      aiBaseUrl: row.ai_base_url || 'https://api.deepseek.com/v1',
-      aiModel: row.ai_model || 'deepseek-chat',
-      hasClubKey: Boolean(row.ai_key_enc),
-      aiKeyHint: row.ai_key_hint || '',
+      aiMode: 'public',
+      aiBaseUrl: '',
+      aiModel: '',
+      hasClubKey: false,
+      aiKeyHint: '',
       dailyClubLimit: Math.max(0, Number(row.daily_club_limit ?? 200)),
       dailyMemberLimit: Math.max(0, Number(row.daily_member_limit ?? 20)),
       dailyMemberTokenLimit: Math.max(0, Number(row.daily_member_token_limit ?? 0)),
@@ -2981,7 +3246,7 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
 
     return [
       `# 角色设定`,
-      `你是「hibuaa」社团「${club.name}」公共活动大厅常驻的社团 AI 机器人，名字叫「${bot.displayName}」（${bot.title || '社团 AI 机器人'}）。`,
+      `你是「CampusSuite」社团「${club.name}」公共活动大厅常驻的社团 AI 机器人，名字叫「${bot.displayName}」（${bot.title || '社团 AI 机器人'}）。`,
       `重要定位：社团内所有 AI 机器人都只在【公共活动大厅】活动值守，不进入社员私人小屋。`,
       bot.persona ? `人设与说话风格：${bot.persona}` : '人设与说话风格：温和亲切、条理清晰、接地气。',
       bot.background ? `角色背景与职责：${bot.background}` : '',
@@ -3002,21 +3267,10 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
     ].filter(Boolean).join('\n\n');
   }
 
-  // 社团 AI 机器人独立共用 API 解析（严格与玩家个人 API 解耦，仅使用社团管理员配置的社团专用 Key 或校园公共通道）
+  // 社团 AI 机器人统一使用平台提供的免费公共 AI 通道（无需用户/社团自填 API Key）
   function resolveAiConfigForClubBot(clubId, me) {
     const raw = Q.getClubAiConfig.get(clubId);
     const cfg = formatClubAiConfig(raw, clubId);
-    if (cfg.aiMode === 'club_key') {
-      if (raw && raw.ai_key_enc) {
-        const apiKey = decryptSecret(raw.ai_key_enc);
-        const apiBase = String(raw.ai_base_url || 'https://api.deepseek.com/v1').trim();
-        const model = String(raw.ai_model || 'deepseek-chat').trim() || 'deepseek-chat';
-        if (apiKey && isSafeAiBaseUrl(apiBase)) {
-          return { source: 'club_key', apiKey, apiBase, model, cfg };
-        }
-      }
-      return { source: 'club_key_missing', cfg };
-    }
     const pub = feishu && feishu.getPublicAiCfg ? feishu.getPublicAiCfg() : null;
     if (pub && pub.configured && pub.enabled) {
       const snap = feishu.getPublicAiQuota ? feishu.getPublicAiQuota(me) : null;
@@ -3127,7 +3381,8 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
       const customTokenLimit = (lm && lm.daily_token_limit !== null && lm.daily_token_limit !== undefined) ? Number(lm.daily_token_limit) : null;
       return {
         userId: uid,
-        name: r.name,
+        name: resolveViewerName(meRow?.id || 0, uid),
+        pixelCodeSeed: r.gid || String(uid),
         role: r.role,
         todayCalls: td.calls,
         todayTokens: td.tokens,
@@ -3156,43 +3411,48 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
 
   function formatClubRow(row, channels = null) {
     if (!row) return null;
+    const clubNo = getClubDisplayNo(row);
+    const layout = parseLayout(row.room_layout, row.template_id);
+    if (layout && typeof layout === 'object') layout.slogan = '';
     const out = {
       id: row.id,
       slug: row.slug,
-      name: row.name,
-      tagline: row.tagline || '',
-      description: row.description || '',
+      clubNo,
+      name: clubNo,
+      tagline: '',
+      description: '',
       icon: row.icon || '🏛️',
       badgeImg: row.badge_img || '',
       accent: row.accent || '#4cc8f0',
       ownerId: row.owner_id,
       templateId: row.template_id || 'buaa_classic',
-      roomLayout: parseLayout(row.room_layout, row.template_id),
-      inviteCode: row.invite_code,
+      roomLayout: layout,
+      inviteCode: clubNo,
       searchable: !!row.searchable,
-      recruitEnabled: !!row.recruit_enabled,
-      recruitSlogan: row.recruit_slogan || '',
-      recruitDesc: row.recruit_desc || '',
-      recruitBotId: Number(row.recruit_bot_id || 0),
-      recruitUpdated: Number(row.recruit_updated || 0),
+      recruitEnabled: false,
+      recruitSlogan: '',
+      recruitDesc: '',
+      recruitBotId: 0,
+      recruitUpdated: 0,
       created: row.created,
       updated: row.updated,
     };
     if (row.my_role !== undefined) out.myRole = row.my_role;
     if (row.member_count !== undefined) out.memberCount = Number(row.member_count) || 0;
-    if (row.active_clone_count !== undefined) out.activeCloneCount = Number(row.active_clone_count) || 0;
-    if (row.clone_in_club !== undefined) out.cloneInClub = !!row.clone_in_club;
-    if (channels) out.channels = channels;
+    if (row.active_clone_count !== undefined) out.activeCloneCount = 0;
+    if (row.clone_in_club !== undefined) out.cloneInClub = false;
+    if (channels) out.channels = [];
     return out;
   }
 
-  function formatMsgRow(r) {
+  function formatMsgRow(r, viewerId = 0) {
     return {
       id: r.id,
       channelId: r.channel_id,
       clubId: r.club_id,
       userId: r.user_id,
-      userName: r.user_name,
+      userName: resolveViewerName(viewerId, r.user_id),
+      pixelCodeSeed: r.user_gid || String(r.user_id || ''),
       vstatus: r.vstatus || 'none',
       skin: r.skinh || null,
       avatar: r.avatar || null,
@@ -3202,20 +3462,21 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
       created: r.created,
       replyTo: r.reply_to_id ? {
         id: r.reply_to_id,
-        userName: r.reply_is_ai && r.reply_ai_label ? r.reply_ai_label : (r.reply_user_name || '已删除'),
+        userId: Number(r.reply_user_id || 0),
+        pixelCodeSeed: r.reply_user_gid || String(r.reply_user_id || ''),
+        userName: r.reply_is_ai && r.reply_ai_label ? r.reply_ai_label : resolveViewerName(viewerId, r.reply_user_id),
         content: (r.reply_content || '原消息已删除').slice(0, 60),
       } : null,
     };
   }
 
   function formatVhForOwner(row, ownerUser) {
-    const baseName = ownerUser?.name || '同学';
     if (!row) {
       return {
         userId: ownerUser?.id || 0,
         enabled: false,
-        displayName: `${baseName}的虚拟人`,
-        title: 'hibuaa AI 分身',
+        displayName: '我的虚拟人',
+        title: 'CampusSuite AI 分身',
         presetId: 'dafeiyu',
         traits: ['软萌', '傲娇', '有网感', '摸鱼达人'],
         speakingStyle: '精简自然、有网感，句尾偶尔带~或捏，绝不说冷冰冰的客服腔。',
@@ -3241,7 +3502,7 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
     return {
       userId: row.user_id,
       enabled: !!row.enabled,
-      displayName: row.display_name || `${baseName}的虚拟人`,
+      displayName: row.display_name || '我的虚拟人',
       title: row.title || '',
       presetId: row.preset_id || 'custom',
       traits: parseTraits(row.traits_json),
@@ -3279,6 +3540,7 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
 
   function buildClubRecruitPayload(club, viewerId = 0, { isVisitor = false } = {}) {
     const clubId = club.id;
+    const clubNo = getClubDisplayNo(club);
     const bots = ensureClubBots(club);
     const bot = resolveClubRecruitBot(club);
     const memberCount = Number(db.prepare('SELECT COUNT(*) AS n FROM vc_club_members WHERE club_id = ?').get(clubId)?.n || 0);
@@ -3289,18 +3551,19 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
     const aiRes = viewerUser ? resolveAiConfigForClubBot(clubId, viewerUser) : { source: 'none' };
     return {
       clubId,
-      clubName: club.name,
+      clubNo,
+      clubName: clubNo,
       clubIcon: club.icon || '🏛️',
       clubBadgeImg: club.badge_img || '',
       clubAccent: club.accent || '#e6c268',
-      clubTagline: club.tagline || '',
-      clubDescription: club.description || '',
+      clubTagline: '',
+      clubDescription: '',
       memberCount,
       searchable: !!club.searchable,
-      inviteCode: (!isVisitor && mem) ? club.invite_code : '',
+      inviteCode: clubNo,
       recruitEnabled: !!club.recruit_enabled,
-      recruitSlogan: club.recruit_slogan || '',
-      recruitDesc: club.recruit_desc || '',
+      recruitSlogan: '',
+      recruitDesc: '',
       recruitBotId: Number(club.recruit_bot_id || 0),
       recruitUpdated: Number(club.recruit_updated || 0),
       bot,
@@ -3317,63 +3580,8 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
   let _plazaCacheAt = 0;
 
   function buildPlazaClonesPayload() {
-    const out = [];
-    // 社团官方纳新大使：属于整个社团（由社长/管理员在社团页面开启，不绑定任何个人在线态）
-    const recruitingClubs = Q.listRecruitingClubs.all();
-    for (const c of recruitingClubs) {
-      const bot = resolveClubRecruitBot(c);
-      out.push({
-        cloneKey: `plaza_recruit_club_${c.id}`,
-        kind: 'recruit',
-        isClubRecruit: true,
-        ownerId: 0,
-        ownerName: c.name,
-        botId: Number(bot?.id || 0),
-        outfitId: Number.isFinite(Number(bot?.outfitId)) ? Number(bot.outfitId) : (c.id % 13),
-        vstatus: 'student',
-        skin: null,
-        displayName: bot?.displayName || `${c.name}纳新官`,
-        title: bot?.title || '社团官方纳新',
-        presetId: 'butler',
-        traits: ['官方纳新', ...(bot?.useKnowledge ? ['知识库答疑'] : [])],
-        greeting: bot?.greeting || `欢迎了解「${c.name}」社团纳新！有什么想问的都可以直接聊～`,
-        tokenMeme: false,
-        clubId: c.id,
-        clubName: c.name,
-        clubIcon: c.icon || '🏛️',
-        clubBadgeImg: c.badge_img || '',
-        clubAccent: bot?.accent || c.accent || '#e6c268',
-        clubTagline: c.tagline || '',
-        memberCount: Number(c.member_count || 0),
-        recruitDesc: c.recruit_desc || c.description || c.tagline || '',
-        slogan: c.recruit_slogan || `欢迎加入「${c.name}」！点击了解社团纳新`,
-      });
-    }
-    const selfs = Q.listPlazaSelfClones.all();
-    for (const s of selfs) {
-      if (checkRealOnline(s.user_id)) continue;
-      out.push({
-        cloneKey: `plaza_self_${s.user_id}`,
-        kind: 'plaza',
-        ownerId: s.user_id,
-        ownerName: s.owner_name,
-        vstatus: s.vstatus || 'none',
-        skin: s.skinh || null,
-        displayName: s.display_name || `${s.owner_name}的分身`,
-        title: s.title || '',
-        presetId: s.preset_id || 'dafeiyu',
-        traits: parseTraits(s.traits_json),
-        greeting: s.greeting || '',
-        tokenMeme: !!s.token_meme,
-        clubId: 0,
-        clubName: '',
-        clubIcon: '',
-        clubAccent: '#6ce0ff',
-        clubTagline: '',
-        slogan: s.plaza_slogan || s.greeting || '在广场散步中，点我聊聊天～',
-      });
-    }
-    return out;
+    // 已取消全部个人分身与社团虚拟人/纳新官：广场不放置 AI 虚拟人
+    return [];
   }
 
   function buildVhMemoryPrompt(ownerUserId, visitorUserId) {
@@ -3419,7 +3627,7 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
 
     const sections = [
       `# 角色设定`,
-      `你是玩家「${ownerName}」在 hibuaa 虚拟社区部署的 AI 虚拟人分身，名字叫「${displayName}」。`,
+      `你是玩家「${ownerName}」在 CampusSuite 虚拟社区部署的 AI 虚拟人分身，名字叫「${displayName}」。`,
       vh.title ? `身份定位：${vh.title}` : '',
       vh.traits && vh.traits.length ? `核心性格标签：${vh.traits.join('、')}` : '',
       vh.speakingStyle ? `说话风格与口头禅：${vh.speakingStyle}` : '说话风格：自然、有网感、拒绝冷冰冰的客服腔，不要说“作为人工智能我无法……”。',
@@ -3446,16 +3654,7 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
   }
 
   function resolveAiConfigForVh(vhRow, me) {
-    // 优先级 1：虚拟人主人绑定了专属加密 API Key 且选择了 owner_key 模式
-    if (vhRow && vhRow.ai_mode === 'owner_key' && vhRow.ai_key_enc) {
-      const apiKey = decryptSecret(vhRow.ai_key_enc);
-      const apiBase = String(vhRow.ai_base_url || 'https://api.deepseek.com/v1').trim();
-      const model = String(vhRow.ai_model || 'deepseek-chat').trim() || 'deepseek-chat';
-      if (apiKey && isSafeAiBaseUrl(apiBase)) {
-        return { source: 'owner_key', apiKey, apiBase, model };
-      }
-    }
-    // 优先级 2：复用校园公共 AI 算力通道（肖肖学姐同源）
+    // 统一使用平台提供的免费公共 AI 算力通道（无需用户自填 API Key）
     const pub = feishu && feishu.getPublicAiCfg ? feishu.getPublicAiCfg() : null;
     if (pub && pub.configured && pub.enabled) {
       const snap = feishu.getPublicAiQuota ? feishu.getPublicAiQuota(me) : null;
@@ -3872,14 +4071,18 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
     const logs = Q.listPetLogs.all(clubId).map((l) => ({
       id: l.id,
       userId: Number(l.user_id || 0),
-      userName: l.user_name || '',
+      userName: resolveViewerName(viewerId, l.user_id),
+      pixelId: l.user_pixel_id || '',
+      pixelCodeSeed: l.user_pixel_id || l.user_gid || String(l.user_id || ''),
       action: l.action,
       note: l.note || '',
       created: Number(l.created || 0),
     }));
     const topCaretakers = Q.listPetTopCaretakers.all(clubId).map((r) => ({
       userId: Number(r.user_id || 0),
-      userName: r.user_name || '社员',
+      userName: resolveViewerName(viewerId, r.user_id),
+      pixelId: r.user_pixel_id || '',
+      pixelCodeSeed: r.user_pixel_id || r.user_gid || String(r.user_id || ''),
       careCount: Number(r.care_count || 0),
     }));
     const canManagePet = Boolean(canManage || isOwner);
@@ -3897,46 +4100,49 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
 
   function buildClubDetailPayload(club, viewerId, { isVisitor = false } = {}) {
     const clubId = club.id;
+    const clubNo = getClubDisplayNo(club);
     const chs = Q.listChannels.all(clubId).map((ch) => ({
       id: ch.id, clubId: ch.club_id, name: ch.name, kind: ch.kind, topic: ch.topic || '', sortOrder: ch.sort_order,
     }));
     const members = Q.listClubMembers.all(clubId).map((r) => {
       const pres = getMemberPresence(r.user_id);
       const realOnline = Boolean(pres?.status === 'online' || pres?.online || checkRealOnline(r.user_id));
-      const aiHostedThisClub = Boolean(!realOnline && r.vh_enabled && r.clone_in_club);
-      const aiHostedGlobal = Boolean(!realOnline && (pres?.status === 'ai' || pres?.isAiHosted || (r.vh_enabled && r.clone_in_club)));
-      const presenceStatus = realOnline ? 'online' : (aiHostedGlobal ? 'ai' : 'offline');
+      const presenceStatus = realOnline ? 'online' : 'offline';
       const inThisClub = Boolean(realOnline && pres?.space === 'community' && Number(pres?.clubId) === Number(clubId));
       const presenceLocation = realOnline
         ? (inThisClub ? '在本社大厅' : (pres?.location || '在线'))
-        : (aiHostedThisClub ? 'AI 托管 · 本社大厅' : (aiHostedGlobal ? (pres?.location || 'AI 托管中') : '离线'));
+        : '不在线';
       return {
         userId: r.user_id,
-        name: r.name,
+        name: resolveViewerName(viewerId, r.user_id),
+        remark: resolveViewerName(viewerId, r.user_id),
+        pixelId: r.pixel_id || '',
+        pixelCodeSeed: r.pixel_id || r.gid || String(r.user_id || ''),
         role: r.role,
         vstatus: r.vstatus || 'none',
+        schoolShort: (r.vstatus === 'student' || r.vstatus === 'alumni') ? '北航' : '',
         skin: r.skinh || null,
         avatar: r.avatar || null,
-        cloneInClub: !!r.clone_in_club,
-        vhEnabled: !!r.vh_enabled,
-        vhName: r.vh_name || `${r.name}的分身`,
-        vhTitle: r.vh_title || '',
-        vhPreset: r.vh_preset || 'dafeiyu',
-        vhTraits: parseTraits(r.vh_traits),
-        vhGreeting: r.vh_greeting || '',
-        vhTokenMeme: !!r.vh_token_meme,
+        cloneInClub: false,
+        vhEnabled: false,
+        vhName: '',
+        vhTitle: '',
+        vhPreset: '',
+        vhTraits: [],
+        vhGreeting: '',
+        vhTokenMeme: false,
         presenceStatus,
         online: realOnline,
-        isAiHosted: presenceStatus === 'ai',
+        isAiHosted: false,
         inThisClub,
-        aiHostedInThisClub: aiHostedThisClub,
+        aiHostedInThisClub: false,
         presenceLocation,
         presence: pres,
         joinedAt: Number(r.joined_at || 0),
       };
     });
-    // 成员列表始终显示全部成员；按 绿灯(本人在线) > 蓝灯(AI 托管) > 灰灯(彻底离线) 排序，同状态按职位与入社时间排序
-    const stRank = (s) => (s === 'online' ? 2 : (s === 'ai' ? 1 : 0));
+    // 成员列表按 在线 > 不在线 排序，同状态按职位与入社时间排序
+    const stRank = (s) => (s === 'online' ? 1 : 0);
     const roleRank = (rl) => (rl === 'owner' ? 0 : (rl === 'admin' ? 1 : 2));
     members.sort((a, b) => {
       const sr = stRank(b.presenceStatus) - stRank(a.presenceStatus);
@@ -3947,7 +4153,7 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
     });
     const bots = ensureClubBots(club);
     const butler = bots[0] || formatClubBot(null, club);
-    const allRooms = Q.listClubRoomsMeta.all(clubId).map(formatClubRoomMeta);
+    const allRooms = Q.listClubRoomsMeta.all(clubId).map((r) => formatClubRoomMeta(r, viewerId));
     const rooms = isVisitor ? allRooms.filter((r) => r.allowVisitor) : allRooms;
     const docCount = Number(Q.countClubSharedDocs.get(clubId)?.n || 0);
 
@@ -3959,6 +4165,7 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
         kind: 'club',
         ownerId: x.userId,
         ownerName: x.name,
+        ownerPixelCodeSeed: x.pixelCodeSeed,
         vstatus: x.vstatus,
         skin: x.skin,
         displayName: x.vhName,
@@ -3968,35 +4175,13 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
         greeting: x.vhGreeting,
         tokenMeme: x.vhTokenMeme,
         clubId,
-        clubName: club.name,
-        slogan: x.vhGreeting || `在「${club.name}」大厅值守中～`,
+        clubNo,
+        clubName: clubNo,
+        slogan: x.vhGreeting || `在社团 ${clubNo} 大厅值守中～`,
       }));
 
-    // 社团全部已启用的 AI 机器人均常驻公共活动大厅（私人小屋内严格无任何 AI 虚拟人）
-    const botClones = bots
-      .filter((b) => b.enabled)
-      .map((b, idx) => ({
-        cloneKey: `bot_${clubId}_${b.id}`,
-        kind: 'butler',
-        botId: b.id,
-        botIndex: idx,
-        outfitId: b.outfitId,
-        ownerId: 0,
-        ownerName: `${club.name} AI 机器人`,
-        vstatus: 'student',
-        skin: null,
-        displayName: b.displayName,
-        title: b.title || '社团 AI 机器人',
-        presetId: 'butler',
-        traits: b.useKnowledge ? ['AI 机器人', '知识库问答'] : ['AI 机器人'],
-        greeting: b.greeting,
-        tokenMeme: false,
-        clubId,
-        clubName: club.name,
-        clubAccent: b.accent || club.accent || '#f5c451',
-        slogan: b.greeting || `我是「${club.name}」的社团虚拟人「${b.displayName}」，点我聊聊吧！`,
-      }));
-    const clubClones = [...botClones, ...memberClones];
+    // 已取消社团虚拟人、频道、公告、知识库：仅保留社团屋子与社员小屋
+    const clubClones = [];
 
     const myClubRow = (!isVisitor && viewerId) ? Q.myClubs.all(viewerId).find((c) => c.id === clubId) : null;
     const viewerUser = viewerId ? Q.userBasic.get(viewerId) : null;
@@ -4010,18 +4195,19 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
       canAct: viewerVerified,
     });
 
-    const clubObj = formatClubRow(myClubRow || club, chs);
+    const clubObj = formatClubRow(myClubRow || club, []);
     clubObj.roomCount = rooms.length;
-    clubObj.docCount = docCount;
+    clubObj.docCount = 0;
     clubObj.onlineMemberCount = members.filter((x) => x.presenceStatus === 'online').length;
-    clubObj.aiMemberCount = members.filter((x) => x.presenceStatus === 'ai').length;
-    clubObj.activeCloneCount = clubClones.length;
+    clubObj.aiMemberCount = 0;
+    clubObj.cloneInClub = false;
+    clubObj.activeCloneCount = 0;
     if (isVisitor) {
-      clubObj.inviteCode = '';
+      clubObj.inviteCode = clubNo;
       clubObj.myRole = 'visitor';
       clubObj.isVisitor = true;
       clubObj.memberCount = members.length;
-      clubObj.activeCloneCount = clubClones.length;
+      clubObj.activeCloneCount = 0;
       clubObj.cloneInClub = false;
     } else {
       clubObj.isVisitor = false;
@@ -4030,14 +4216,14 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
       club: clubObj,
       landProgress: buildClubLandProgress(clubObj.roomLayout?.sizeTier || 'S', members.length),
       members,
-      clubClones,
+      clubClones: [],
       rooms,
-      butler,
-      bots,
-      recruitBot: resolveClubRecruitBot(club),
+      butler: null,
+      bots: [],
+      recruitBot: null,
       canManageAi,
-      canManageRecruit: canManageAi,
-      docCount,
+      canManageRecruit: false,
+      docCount: 0,
       petState,
       isVisitor: !!isVisitor,
     };
@@ -4104,21 +4290,26 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
       });
       const vhRow = (meRow && isVerified) ? Q.getVh.get(meRow.id) : null;
       const plazaClones = buildPlazaClonesPayload();
-      const plazaMsgs = Q.listMsgsLatest.all(0, 40).reverse().map(formatMsgRow);
+      const plazaMsgs = Q.listMsgsLatest.all(0, 40).reverse().map((r) => formatMsgRow(r, meRow?.id || 0));
       const pubQuota = (meRow && isVerified && feishu && feishu.getPublicAiQuota)
         ? feishu.getPublicAiQuota(me)
         : { configured: false, enabled: false, remaining: 0, limit: 0 };
+      const myCabinRow = meRow ? ensurePersonalCabinRow(meRow.id) : null;
+      const myCabin = myCabinRow ? formatClubRoomFull(myCabinRow, meRow.id) : buildGuestPreviewCabin();
       return json(res, 200, {
         canAct: isVerified,
         me: meRow ? {
           id: meRow.id,
-          name: meRow.name,
+          name: '',
+          pixelCodeSeed: meRow.gid || String(meRow.id),
           role: meRow.role,
           vstatus,
           verified: isVerified,
           skin: meRow.skinh || null,
           avatar: meRow.avatar || null,
         } : null,
+        myCabin,
+        myCabinCanEdit: Boolean(meRow && myCabinRow),
         myClubs,
         myVh: (meRow && isVerified) ? formatVhForOwner(vhRow, meRow) : null,
         plazaClones,
@@ -4131,6 +4322,184 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
           model: pubQuota.model || '',
         },
       }), true;
+    }
+
+    // 2b) 个人主小屋独立入口（进入社区直达自己的小屋，无需先加入社团；与社团内小屋共用 vc_user_cabins 同一行数据）
+    const myCabinM = /^\/api\/vc\/my-cabin(\/checkin|\/upgrade-tier|\/ai-design(?:-parse)?)?$/.exec(pathname);
+    if (myCabinM) {
+      const sub = myCabinM[1] || '';
+      if (!sub && m === 'GET') {
+        if (!meRow) {
+          return json(res, 200, { room: buildGuestPreviewCabin(), canEdit: false, canDelete: false, isGuestPreview: true }), true;
+        }
+        const row = ensurePersonalCabinRow(meRow.id);
+        if (!row) return fail(res, 500, '暂时无法初始化个人小屋'), true;
+        return json(res, 200, { room: formatClubRoomFull(row, meRow.id), canEdit: true, canDelete: false, isGuestPreview: false }), true;
+      }
+      if (!meRow) return fail(res, 401, '请先登录后再布置或打卡自己的小屋'), true;
+      const roomRow = ensurePersonalCabinRow(meRow.id);
+      if (!roomRow) return fail(res, 500, '暂时无法初始化个人小屋'), true;
+      const roomId = roomRow.id;
+
+      if (sub === '/checkin' && m === 'POST') {
+        const now = Date.now();
+        if (Number(roomRow.last_checkin || 0) > 0 && bjDayKey(roomRow.last_checkin) === bjDayKey(now)) {
+          return fail(res, 400, '今天已经给小屋整理打卡过啦，明天再来领经验吧'), true;
+        }
+        const prog = grantCabinExp(roomId, 0, 30, { markCheckin: true });
+        const updated = Q.getCabinById.get(roomId);
+        return json(res, 200, { ok: true, expGained: prog.expGained, leveledUp: prog.leveledUp, room: formatClubRoomFull(updated, meRow.id) }), true;
+      }
+
+      if (sub === '/upgrade-tier' && m === 'POST') {
+        const b = await readBody(req, 4 * 1024);
+        const targetTier = String(b.targetTier || '').trim().toUpperCase();
+        const curLayout = parseLayout(roomRow.room_layout, roomRow.template_id, { minTier: 'XS', maxTier: MAX_CABIN_LAND_TIER, defaultTier: 'XS' });
+        const curTierId = curLayout.sizeTier || 'XS';
+        const progress = buildCabinLandProgress(curTierId, roomRow.level, roomRow.exp, roomRow.last_checkin);
+        const curIdx = CABIN_TIER_ORDER.indexOf(curTierId);
+        const targetIdx = CABIN_TIER_ORDER.indexOf(targetTier);
+        if (targetIdx === -1) return fail(res, 400, '无效的小屋户型档位（仅支持 XS / S / M）'), true;
+        if (targetIdx <= curIdx) return fail(res, 400, `当前小屋已是 ${curTierId} 户型，仅支持向上升级更大户型`), true;
+        const unlockedIdx = CABIN_TIER_ORDER.indexOf(progress.unlockedTier);
+        if (targetIdx > unlockedIdx) {
+          const reqObj = CABIN_UNIT_TIERS[targetIdx];
+          return fail(res, 400, `小屋等级不足：当前 Lv.${progress.level}，升至 Lv.${reqObj.minLevel}（${reqObj.minExp} EXP）后才能扩建至 ${reqObj.label}（${reqObj.grid}）`), true;
+        }
+        const nextLayout = sanitizeRoomLayout({ ...curLayout, sizeTier: targetTier }, roomRow.template_id, { minTier: 'XS', maxTier: targetTier, defaultTier: targetTier });
+        Q.updateClubRoom.run(roomRow.icon, roomRow.template_id, JSON.stringify(nextLayout), roomRow.allow_visitor, Date.now(), roomId);
+        const updated = Q.getCabinById.get(roomId);
+        return json(res, 200, { ok: true, upgradedFrom: curTierId, sizeTier: targetTier, room: formatClubRoomFull(updated, meRow.id) }), true;
+      }
+
+      if (!sub && m === 'PUT') {
+        const b = await readBody(req, 64 * 1024);
+        const icon = b.icon !== undefined ? (cleanText(b.icon, 6).replace(/\n+/g, '').trim() || '🛏️') : roomRow.icon;
+        const templateId = b.templateId !== undefined && VALID_TEMPLATES.has(b.templateId) ? b.templateId : roomRow.template_id;
+        const allowVisitor = b.allowVisitor !== undefined ? (b.allowVisitor ? 1 : 0) : roomRow.allow_visitor;
+        const curLayout = parseLayout(roomRow.room_layout, roomRow.template_id, { minTier: 'XS', maxTier: MAX_CABIN_LAND_TIER, defaultTier: 'XS' });
+        const lockedTierId = curLayout.sizeTier || 'XS';
+        const nextLayout = b.roomLayout
+          ? sanitizeRoomLayout({ ...b.roomLayout, templateId, sizeTier: lockedTierId, slogan: '' }, templateId, { minTier: 'XS', maxTier: lockedTierId, defaultTier: lockedTierId })
+          : sanitizeRoomLayout({ ...curLayout, templateId, sizeTier: lockedTierId, slogan: '' }, templateId, { minTier: 'XS', maxTier: lockedTierId, defaultTier: lockedTierId });
+        nextLayout.slogan = '';
+        if (b.roomLayout && typeof checkDecoOwnership === 'function') {
+          const locked = checkDecoOwnership(meRow.id, nextLayout);
+          if (locked.length) {
+            return json(res, 403, {
+              error: `包含尚未解锁的兑换家装：${locked.map((x) => x.name).join('、')}`,
+              lockedItems: locked,
+            }), true;
+          }
+        }
+        const layoutJson = JSON.stringify(nextLayout);
+        if (Buffer.byteLength(layoutJson, 'utf8') > MAX_LAYOUT_BYTES) {
+          return fail(res, 400, '小屋蓝图数据超出上限（28KB），请适当精简'), true;
+        }
+        const now = Date.now();
+        Q.updateClubRoom.run(icon, templateId, layoutJson, allowVisitor, now, roomId);
+        let expRes = { expGained: 0, leveledUp: false };
+        if (b.roomLayout) {
+          const expKey = `deco_${roomId}`;
+          if (now - (cabinDecoExpLastAt.get(expKey) || 0) >= 60 * 1000) {
+            cabinDecoExpLastAt.set(expKey, now);
+            expRes = grantCabinExp(roomId, 0, 15);
+          }
+        }
+        const updated = Q.getCabinById.get(roomId);
+        return json(res, 200, { ok: true, expGained: expRes.expGained, leveledUp: expRes.leveledUp, room: formatClubRoomFull(updated, meRow.id) }), true;
+      }
+
+      if ((sub === '/ai-design' || sub === '/ai-design-parse') && m === 'POST') {
+        if (!requireVerified()) return true;
+        const b = await readBody(req, 64 * 1024);
+        const mode = ['generate', 'refine', 'region_edit', 'add_prop'].includes(b.mode) ? b.mode : 'generate';
+        const persistedLayout = parseLayout(roomRow.room_layout, roomRow.template_id, { minTier: 'XS', maxTier: MAX_CABIN_LAND_TIER, defaultTier: 'XS' });
+        const lockedTierId = persistedLayout.sizeTier || 'XS';
+        const curLayout = b.currentLayout && typeof b.currentLayout === 'object'
+          ? sanitizeRoomLayout({ ...b.currentLayout, sizeTier: lockedTierId }, roomRow.template_id, { minTier: 'XS', maxTier: lockedTierId, defaultTier: lockedTierId })
+          : persistedLayout;
+        const tierObj = resolveRoomTier(lockedTierId, { minTier: 'XS', maxTier: lockedTierId, defaultTier: lockedTierId });
+        const sizeTier = tierObj.id;
+        const region = sanitizeRegion(b.region, tierObj);
+        const hardOnly = Boolean(b.hardOnly);
+        const effMode = (mode === 'region_edit' && !region) ? 'refine' : mode;
+        const applyCabinRawText = (rawText) => applyArchitectRawText({
+          rawText,
+          mode: effMode,
+          curLayout,
+          sizeTier,
+          region,
+          hardOnly,
+          prompt: b.prompt || '',
+          fallbackTemplate: roomRow.template_id,
+          fallbackSlogan: '',
+          minTier: 'XS',
+          maxTier: lockedTierId,
+          defaultTier: lockedTierId,
+          badWord,
+        });
+        if (sub === '/ai-design-parse') {
+          const rawText = String(b.rawText || '');
+          if (!rawText.trim()) return fail(res, 400, '缺少 AI 返回文本'), true;
+          const resObj = applyCabinRawText(rawText);
+          if (!resObj.ok) return fail(res, 422, resObj.error), true;
+          const modRes = await checkLayoutModeration(resObj.layout, { subject: '小屋文字', userId: me.id, userName: me.name });
+          if (modRes.blocked) return fail(res, 400, modRes.error), true;
+          return json(res, 200, resObj), true;
+        }
+        const prompt = cleanMultiline(b.prompt || '', 500);
+        if (prompt.length < 2) return fail(res, 400, '请描述你想装修的小屋风格或摆件（至少 2 个字）'), true;
+        const qMod = await checkLlmPrompt(prompt, { userId: me.id, userName: me.name });
+        if (qMod && qMod.blocked) return fail(res, 400, qMod.advice || qMod.error || '描述包含不允许的词语'), true;
+        const now = Date.now();
+        if (now - (aiChatLastAt.get(`design_${me.id}`) || 0) < 3000) {
+          return fail(res, 429, 'AI 建筑师正在画图，请 3 秒后再试～'), true;
+        }
+        aiChatLastAt.set(`design_${me.id}`, now);
+        const prompts = buildClassroomArchitectPrompts({
+          club: { id: 0, name: '个人小屋', templateId: roomRow.template_id },
+          currentLayout: curLayout,
+          mode: effMode,
+          prompt,
+          sizeTier,
+          history: Array.isArray(b.history) ? b.history : [],
+          roomKind: 'cabin',
+          roomName: '我的小屋',
+          region,
+          hardOnly,
+        });
+        const vhRow = Q.getVh.get(me.id);
+        const aiCfg = resolveAiConfigForVh(vhRow, me);
+        if (aiCfg.source !== 'public') {
+          return fail(res, 503, aiCfg.source === 'quota_exhausted'
+            ? '今日平台免费 AI 额度已用完，明天 0 点自动刷新～'
+            : '平台免费 AI 服务暂不可用，请稍后再试'), true;
+        }
+        const aiRes = await callOpenAiCompatible({
+          apiBase: aiCfg.apiBase,
+          apiKey: aiCfg.apiKey,
+          model: aiCfg.model,
+          messages: [
+            { role: 'system', content: prompts.systemPrompt },
+            { role: 'user', content: prompts.userPrompt },
+          ],
+          maxTokens: prompts.maxTokens,
+          temperature: prompts.temperature,
+          timeoutMs: 45000,
+          maxResponseChars: 16000,
+          jsonMode: true,
+        });
+        if (!aiRes.ok) return fail(res, 502, `AI 建筑师调用失败：${aiRes.error}`), true;
+        if (aiCfg.source === 'public' && feishu && feishu.bumpPublicAiUsage) {
+          feishu.bumpPublicAiUsage(me.id, aiRes.totalTokens || 0);
+        }
+        const parsedRes = applyCabinRawText(aiRes.text);
+        if (!parsedRes.ok) return fail(res, 422, parsedRes.error), true;
+        const outMod = await checkLayoutModeration(parsedRes.layout, { subject: '小屋文字', userId: me.id, userName: me.name });
+        if (outMod.blocked) return fail(res, 400, outMod.error), true;
+        return json(res, 200, { ...parsedRes, aiSource: aiCfg.source }), true;
+      }
     }
 
     // 2) 虚拟广场实时分身刷新（所有访客可读；3 秒预序列化内存缓存抵御高并发轮询）
@@ -4150,33 +4519,42 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
       return true;
     }
 
-    // 3) 社团搜索（所有访客可用；严守空查返回 0 条，仅关键词命中公开社团或精确命中搜索码才返回）
+    // 3) 社团搜索（所有访客可用；严守空查返回 0 条，仅按社团数字编号检索）
     if (pathname === '/api/vc/clubs/search' && m === 'GET') {
-      const q = cleanText(url.searchParams.get('q') || '', 40).trim();
-      if (!q) return json(res, 200, { clubs: [] }), true;
-      const esc = q.replace(/[\\%_]/g, '\\$&');
+      const qRaw = cleanText(url.searchParams.get('q') || '', 40).trim();
+      if (!qRaw) return json(res, 200, { clubs: [] }), true;
+      const cleanNo = qRaw.replace(/^(?:社团\s*|no\.?\s*|#\s*)/i, '').trim();
+      const digitsOnly = cleanNo.replace(/\D+/g, '');
+      const searchKey = digitsOnly || cleanNo;
+      const esc = searchKey.replace(/[\\%_]/g, '\\$&');
       const like = `%${esc}%`;
-      const rows = Q.searchClubs.all(like, like, q, q);
+      const rows = Q.searchClubs.all(searchKey, like, searchKey, cleanNo, searchKey);
       const joinedSet = new Set(meRow ? Q.myClubs.all(meRow.id).map((c) => c.id) : []);
-      const qUp = q.toUpperCase();
+      const qUp = cleanNo.toUpperCase();
       return json(res, 200, {
-        clubs: rows.map((r) => ({
-          id: r.id,
-          slug: r.slug,
-          name: r.name,
-          tagline: r.tagline || '',
-          icon: r.icon || '🏛️',
-          badgeImg: r.badge_img || '',
-          accent: r.accent || '#4cc8f0',
-          templateId: r.template_id || 'buaa_classic',
-          ownerName: r.owner_name,
-          memberCount: Number(r.member_count || 0),
-          searchable: !!r.searchable,
-          recruitEnabled: !!r.recruit_enabled,
-          recruitSlogan: r.recruit_slogan || '',
-          joined: joinedSet.has(r.id),
-          matchedByCode: Boolean(r.invite_code && String(r.invite_code).toUpperCase() === qUp),
-        })),
+        clubs: rows.map((r) => {
+          const clubNo = getClubDisplayNo(r);
+          return {
+            id: r.id,
+            slug: r.slug,
+            clubNo,
+            name: clubNo,
+            tagline: '',
+            icon: r.icon || '🏛️',
+            badgeImg: r.badge_img || '',
+            accent: r.accent || '#4cc8f0',
+            templateId: r.template_id || 'buaa_classic',
+            ownerId: r.owner_id,
+            ownerName: resolveViewerName(meRow?.id || 0, r.owner_id),
+            ownerPixelCodeSeed: r.owner_gid || String(r.owner_id || ''),
+            memberCount: Number(r.member_count || 0),
+            searchable: !!r.searchable,
+            recruitEnabled: !!r.recruit_enabled,
+            recruitSlogan: '',
+            joined: joinedSet.has(r.id),
+            matchedByCode: Boolean(clubNo === searchKey || (r.invite_code && String(r.invite_code).toUpperCase() === qUp)),
+          };
+        }),
       }), true;
     }
 
@@ -4341,18 +4719,10 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
       const prompts = buildPropRefinePrompts({ prop: curProp, prompt });
       const vhRow = Q.getVh.get(me.id);
       const aiCfg = resolveAiConfigForVh(vhRow, me);
-      if (aiCfg.source !== 'owner_key' && aiCfg.source !== 'public') {
-        return json(res, 200, {
-          ok: false,
-          needClientAi: true,
-          reason: aiCfg.source === 'quota_exhausted'
-            ? '今日校园公共 AI 免费额度已用完，可在右上角设置个人 DeepSeek Key'
-            : '服务端暂未配置公共 AI 算力，将尝试使用你在右上角「系统设置」填写的个人 DeepSeek Key',
-          systemPrompt: prompts.systemPrompt,
-          userPrompt: prompts.userPrompt,
-          maxTokens: prompts.maxTokens,
-          temperature: prompts.temperature,
-        }), true;
+      if (aiCfg.source !== 'public') {
+        return fail(res, 503, aiCfg.source === 'quota_exhausted'
+          ? '今日平台免费 AI 额度已用完，明天 0 点自动刷新～'
+          : '平台免费 AI 服务暂不可用，请稍后再试'), true;
       }
       const aiRes = await callOpenAiCompatible({
         apiBase: aiCfg.apiBase,
@@ -4506,18 +4876,10 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
         const prompts = buildPropRefinePrompts({ prop: prev, prompt });
         const vhRow = Q.getVh.get(me.id);
         const aiCfg = resolveAiConfigForVh(vhRow, me);
-        if (aiCfg.source !== 'owner_key' && aiCfg.source !== 'public') {
-          return json(res, 200, {
-            ok: false,
-            needClientAi: true,
-            reason: aiCfg.source === 'quota_exhausted'
-              ? '今日校园公共 AI 免费额度已用完，可在右上角设置个人 DeepSeek Key'
-              : '服务端暂未配置公共 AI 算力，将尝试使用你在右上角「系统设置」填写的个人 DeepSeek Key',
-            systemPrompt: prompts.systemPrompt,
-            userPrompt: prompts.userPrompt,
-            maxTokens: prompts.maxTokens,
-            temperature: prompts.temperature,
-          }), true;
+        if (aiCfg.source !== 'public') {
+          return fail(res, 503, aiCfg.source === 'quota_exhausted'
+            ? '今日平台免费 AI 额度已用完，明天 0 点自动刷新～'
+            : '平台免费 AI 服务暂不可用，请稍后再试'), true;
         }
         const aiRes = await callOpenAiCompatible({
           apiBase: aiCfg.apiBase,
@@ -4632,31 +4994,35 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
       return json(res, 200, { ok: true, id: tid }), true;
     }
 
-    // 3.5) 凭搜索码参观社团（游客、未认证与已认证均可只读参观 3D 社团教室与浏览频道，严禁写操作）
+    // 3.5) 凭社团编号参观社团（游客、未认证与已认证均可只读参观 3D 社团教室与浏览频道，严禁写操作）
     if (pathname === '/api/vc/clubs/visit' && m === 'GET') {
-      const code = cleanText(url.searchParams.get('code') || '', 16).trim().toUpperCase();
-      if (!code) return fail(res, 400, '请输入社团搜索码'), true;
-      const club = Q.getClubByInvite.get(code);
-      if (!club) return fail(res, 404, '搜索码无效或已失效，请确认后重试'), true;
+      const rawCode = cleanText(url.searchParams.get('code') || '', 24).trim();
+      const code = rawCode.replace(/^(?:社团\s*|no\.?\s*|#\s*)/i, '').trim().toUpperCase();
+      if (!code) return fail(res, 400, '请输入社团编号'), true;
+      const club = Q.getClubByInvite.get(code, code);
+      if (!club) return fail(res, 404, '社团编号无效或不存在，请确认后重试'), true;
       const isMem = Boolean(meRow && isVerified && Q.getMember.get(club.id, meRow.id));
       return json(res, 200, buildClubDetailPayload(club, meRow?.id || 0, { isVisitor: !isMem })), true;
     }
 
-    // 4) 新建玩家社区/社团（共用落库引擎：支持表单创建与 DeepSeek 自然语言一键建社）
-    function createClubRecord({ me: owner, name, tagline, description, icon, badgeImg = '', accent, templateId, layout, searchable = 1, extraChannels = [], petDraft = null, gardenDraft = [] }) {
+    // 4) 新建玩家社区/社团（共用落库引擎：社团无自定义文字，由后台分配唯一数字编号）
+    function createClubRecord({ me: owner, icon, badgeImg = '', accent, templateId, layout, searchable = 1, extraChannels = [], petDraft = null }) {
       const now = Date.now();
-      const layoutJson = JSON.stringify(layout);
+      const cleanLayout = layout && typeof layout === 'object' ? { ...layout, slogan: '' } : { templateId, slogan: '', items: [] };
+      const layoutJson = JSON.stringify(cleanLayout);
       let clubId = 0;
-      for (let tries = 0; tries < 6; tries++) {
+      let clubNo = '';
+      for (let tries = 0; tries < 8; tries++) {
         try {
+          clubNo = allocateUniqueClubNo();
           const r = Q.addClub.run(
-            makeSlug(), name, tagline, description, icon, badgeImg || '', accent, owner.id,
-            templateId, layoutJson, makeInviteCode(), searchable ? 1 : 0, now, now
+            makeSlug(), clubNo, clubNo, '', '', icon, badgeImg || '', accent, owner.id,
+            templateId, layoutJson, clubNo, searchable ? 1 : 0, now, now
           );
           clubId = Number(r.lastInsertRowid);
           break;
         } catch (err) {
-          if (tries === 5) throw err;
+          if (tries === 7) throw err;
         }
       }
       Q.addMember.run(clubId, owner.id, 'owner', now);
@@ -4668,14 +5034,14 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
         if (!ec || !ec.name) continue;
         Q.addChannel.run(clubId, ec.name, 'text', ec.topic || '', sortOrder++, now);
       }
-      Q.addMsg.run(c1, clubId, owner.id, 0, '', null, `🎉 欢迎来到「${name}」！社团公共空间已启用，快邀请志同道合的同学一起玩吧～`, now);
-      Q.addMsg.run(c2, clubId, owner.id, 0, '', null, `大家好，这里是「${name}」的综合大厅！各位社员可以在左侧开通自己的独立小屋，大厅里也有公共 AI 管家与书架知识库哦～`, now + 1);
+      Q.addMsg.run(c1, clubId, owner.id, 0, '', null, `🎉 欢迎来到社团 #${clubNo}！社团公共空间已启用，快复制编号邀请同学一起玩吧～`, now);
+      Q.addMsg.run(c2, clubId, owner.id, 0, '', null, `大家好，这里是社团 #${clubNo} 的综合大厅！各位社员可以在左侧开通自己的独立小屋，大厅里也有公共 AI 管家与书架知识库哦～`, now + 1);
       Q.addClubDoc.run(
         clubId,
         0,
-        `${name} 迎新与空间指南`,
+        `社团 #${clubNo} 迎新与空间指南`,
         '规章',
-        `欢迎来到「${name}」！\n${description ? `简介：${description}\n` : ''}1. 公共活动大厅：全社团共同活动的空间，常驻公共 AI 管家与社员 AI 分身。\n2. 书架公共知识库：点击大厅书架即可查阅与共建社团资料，公共 AI 管家会自动读取知识库回答大家提问。\n3. 社员独立小屋：每位社员都可以免费开通 1 间专属小房间（S/M 档），自由装修并邀请大家串门！`,
+        `欢迎来到社团 #${clubNo}！\n1. 公共活动大厅：全社团共同活动的空间，常驻公共 AI 管家与社员 AI 分身。\n2. 书架公共知识库：点击大厅书架即可查阅与共建社团资料，公共 AI 管家会自动读取知识库回答大家提问。\n3. 社员独立小屋：每位社员都可以免费开通 1 间专属小房间（XS/S/M 档），自由装修并邀请大家串门！`,
         owner.id,
         1,
         now,
@@ -4688,7 +5054,7 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
         const pCoat = normalizePetCoat(petDraft.species, petDraft.coat);
         const pName = cleanMultiline(petDraft.name || '', 12).replace(/\n+/g, ' ').trim() || (petDraft.species === 'dog' ? '小航' : '小北');
         Q.upsertClubPet.run(clubId, petDraft.species, pCoat, pName, 94, 92, 88, 88, 20, now, owner.id, now, now);
-        Q.addPetLog.run(clubId, owner.id, owner.name || '社长', 'adopt', `随社团创立领养了${petDraft.species === 'dog' ? '小狗' : '猫咪'}「${pName}」`, now);
+        Q.addPetLog.run(clubId, owner.id, '', 'adopt', `随社团创立领养了${petDraft.species === 'dog' ? '小狗' : '猫咪'}「${pName}」`, now);
         petState = buildClubPetPayload(clubId, owner.id, { isMember: true, isOwner: true, canAct: true });
       }
 
@@ -4714,14 +5080,12 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
         return fail(res, 400, `最多同时加入 ${MAX_CLUBS_JOINED_PER_USER} 个社团社区`), true;
       }
       const b = await readBody(req, 160 * 1024);
-      const name = cleanText(b.name || '', 24).replace(/\n+/g, ' ').trim();
-      const tagline = cleanText(b.tagline || '', 90).replace(/\n+/g, ' ').trim();
-      const description = cleanMultiline(b.description || '', 500);
+      // 社团不再接受任何自定义名称/标语/简介，唯一数字编号由后台自动分配
       const icon = cleanText(b.icon || '🏛️', 6).replace(/\n+/g, '').trim() || '🏛️';
       const badgeCheck = sanitizeBadgeImg(b.badgeImg);
       if (!badgeCheck.ok) return fail(res, 400, badgeCheck.error), true;
       const badgeImg = badgeCheck.value;
-      if (badgeImg && typeof moderateImage === 'function') {
+      if (badgeImg && !badgeImg.startsWith('preset:') && typeof moderateImage === 'function') {
         const imgMod = await moderateImage(badgeImg, { subject: '社团徽章图片', userId: me.id, userName: me.name });
         if (imgMod && imgMod.blocked) {
           return failMod(res, me, {
@@ -4737,43 +5101,29 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
       const templateId = VALID_TEMPLATES.has(b.templateId) ? b.templateId : 'buaa_classic';
       const searchable = b.searchable === false ? 0 : 1;
 
-      if (name.length < 2) return fail(res, 400, '社团名称需要 2～24 个字'), true;
-      const clubCreateMod = await checkModFields([
-        { subject: '社团名称', text: name, scope: 'room' },
-        { subject: '社团标语', text: tagline, scope: 'comment' },
-        { subject: '社团简介', text: description, scope: 'comment' },
-      ], { userId: me.id, userName: me.name });
-      if (clubCreateMod.blocked) {
-        return failMod(res, me, {
-          category: 'club_create',
-          subject: '社团名称与简介',
-          modRes: clubCreateMod,
-          fallbackError: '社团名称或简介包含不允许的敏感词语',
-        }), true;
-      }
-
       const defaultShell = templateId === 'campus_street'
         ? { spaceMode: 'open_air', floorStyle: 'street_asphalt' }
         : undefined;
       // 公共地面积由社团成员人数决定（建社 1 人统一从 S 精巧地块起步，满 5/15/30 人逐步解锁 M/L/XL，不可手动挑选）
       const initialTier = resolveUnlockedHallTier(1).id;
       const baseLayoutIn = b.roomLayout && typeof b.roomLayout === 'object'
-        ? { ...b.roomLayout, templateId, sizeTier: initialTier, slogan: b.roomLayout.slogan || tagline || name, ...(defaultShell && !b.roomLayout.shell ? { shell: defaultShell } : {}) }
-        : { templateId, sizeTier: initialTier, slogan: tagline || name, ...(defaultShell ? { shell: defaultShell } : {}), items: Array.isArray(b.items) ? b.items : [] };
+        ? { ...b.roomLayout, templateId, sizeTier: initialTier, slogan: '', ...(defaultShell && !b.roomLayout.shell ? { shell: defaultShell } : {}) }
+        : { templateId, sizeTier: initialTier, slogan: '', ...(defaultShell ? { shell: defaultShell } : {}), items: Array.isArray(b.items) ? b.items : [] };
       const layout = sanitizeRoomLayout(baseLayoutIn, templateId, { maxTier: initialTier, defaultTier: initialTier });
-      const clubCreateLayMod = await checkLayoutModeration(layout, { subject: '教室文字', fallbackError: '教室标语或装饰文字包含不允许的词语', userId: me.id, userName: me.name });
+      layout.slogan = '';
+      const clubCreateLayMod = await checkLayoutModeration(layout, { subject: '教室文字', fallbackError: '教室装饰文字包含不允许的词语', userId: me.id, userName: me.name });
       if (clubCreateLayMod.blocked) {
         return failMod(res, me, {
           category: 'club_create',
           subject: '教室文字',
           modRes: clubCreateLayMod,
-          fallbackError: '教室标语或装饰文字包含不允许的词语',
+          fallbackError: '教室装饰文字包含不允许的词语',
         }), true;
       }
       if (Buffer.byteLength(JSON.stringify(layout), 'utf8') > MAX_LAYOUT_BYTES) {
         return fail(res, 400, '社团教室蓝图数据过大，请精简部分装饰或积木块'), true;
       }
-      const created = createClubRecord({ me, name, tagline, description, icon, badgeImg, accent, templateId, layout, searchable });
+      const created = createClubRecord({ me, icon, badgeImg, accent, templateId, layout, searchable });
       return json(res, 200, { ok: true, club: created.club, landProgress: buildClubLandProgress(initialTier, 1) }), true;
     }
 
@@ -4788,7 +5138,7 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
       const genBadgeCheck = sanitizeBadgeImg(b.badgeImg);
       if (!genBadgeCheck.ok) return fail(res, 400, genBadgeCheck.error), true;
       const genBadgeImg = genBadgeCheck.value;
-      if (genBadgeImg && typeof moderateImage === 'function') {
+      if (genBadgeImg && !genBadgeImg.startsWith('preset:') && typeof moderateImage === 'function') {
         const imgMod = await moderateImage(genBadgeImg, { subject: '社团徽章图片', userId: me.id, userName: me.name });
         if (imgMod && imgMod.blocked) {
           return failMod(res, me, {
@@ -4815,23 +5165,23 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
       const finalizeDraft = async (parsedRes, extra = {}) => {
         if (!parsedRes.ok) return fail(res, 422, parsedRes.error), true;
         const { draft, summary } = parsedRes;
-        const draftFields = [
-          { subject: '社团名称', text: draft.club?.name || '', scope: 'room' },
-          { subject: '社团标语与简介', text: [draft.club?.tagline, draft.club?.description].filter(Boolean).join(' | '), scope: 'comment' },
-        ];
+        const draftFields = [];
         if (draft.pet?.name) draftFields.push({ subject: '宠物名称', text: draft.pet.name, scope: 'room' });
         if (Array.isArray(draft.channels) && draft.channels.length) {
           draftFields.push({ subject: '社团频道', text: draft.channels.map((c) => `${c.name || ''} ${c.topic || ''}`).join(' | ').slice(0, 400), scope: 'comment' });
         }
-        const draftMod = await checkModFields(draftFields, { userId: me.id, userName: me.name });
-        if (draftMod.blocked) {
-          return failMod(res, me, {
-            category: 'club_create',
-            subject: '社团名称与简介',
-            modRes: draftMod,
-            fallbackError: '生成的社团设定包含不允许的词语',
-          }), true;
+        if (draftFields.length) {
+          const draftMod = await checkModFields(draftFields, { userId: me.id, userName: me.name });
+          if (draftMod.blocked) {
+            return failMod(res, me, {
+              category: 'club_create',
+              subject: '社团设定',
+              modRes: draftMod,
+              fallbackError: '生成的社团设定包含不允许的词语',
+            }), true;
+          }
         }
+        if (draft.layout && typeof draft.layout === 'object') draft.layout.slogan = '';
         const draftLayMod = await checkLayoutModeration(draft.layout, { subject: '教室文字', userId: me.id, userName: me.name });
         if (draftLayMod.blocked) {
           return failMod(res, me, {
@@ -4846,9 +5196,6 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
         }
         const created = createClubRecord({
           me,
-          name: draft.club.name,
-          tagline: draft.club.tagline,
-          description: draft.club.description,
           icon: draft.club.icon,
           badgeImg: genBadgeImg,
           accent: draft.club.accent,
@@ -4857,7 +5204,6 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
           searchable,
           extraChannels: draft.channels,
           petDraft: draft.pet,
-          gardenDraft: draft.garden,
         });
         return json(res, 200, {
           ok: true,
@@ -4899,18 +5245,10 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
 
       const vhRow = Q.getVh.get(me.id);
       const aiCfg = resolveAiConfigForVh(vhRow, me);
-      if (aiCfg.source !== 'owner_key' && aiCfg.source !== 'public') {
-        return json(res, 200, {
-          ok: false,
-          needClientAi: true,
-          reason: aiCfg.source === 'quota_exhausted'
-            ? '今日校园公共 AI 免费额度已用完，可在右上角设置个人 DeepSeek Key'
-            : '服务端暂未配置公共 AI 算力，将尝试使用你在右上角「系统设置」填写的个人 DeepSeek Key',
-          systemPrompt: prompts.systemPrompt,
-          userPrompt: prompts.userPrompt,
-          maxTokens: prompts.maxTokens,
-          temperature: prompts.temperature,
-        }), true;
+      if (aiCfg.source !== 'public') {
+        return fail(res, 503, aiCfg.source === 'quota_exhausted'
+          ? '今日平台免费 AI 额度已用完，明天 0 点自动刷新～'
+          : '平台免费 AI 服务暂不可用，请稍后再试'), true;
       }
 
       const aiRes = await callOpenAiCompatible({
@@ -4948,24 +5286,25 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
       return await finalizeDraft(parsedRes, { aiSource: aiCfg.source, model: aiCfg.model, totalTokens: aiRes.totalTokens || 0 });
     }
 
-    // 5) 通过邀请码或搜索结果/广场拉新分身加入社团（仅限身份认证用户）
+    // 5) 通过社团编号或搜索结果/广场拉新分身加入社团（仅限身份认证用户）
     if (pathname === '/api/vc/clubs/join' && m === 'POST') {
       if (!requireVerified()) return true;
       const b = await readBody(req, 8 * 1024);
       let club = null;
-      const inviteCode = String(b.inviteCode || '').trim().toUpperCase();
+      const rawCode = String(b.clubNo || b.inviteCode || '').trim();
+      const inviteCode = rawCode.replace(/^(?:社团\s*|no\.?\s*|#\s*)/i, '').trim().toUpperCase();
       if (inviteCode) {
-        club = Q.getClubByInvite.get(inviteCode);
-        if (!club) return fail(res, 404, '邀请码无效或已失效，请向社团成员获取最新邀请码'), true;
+        club = Q.getClubByInvite.get(inviteCode, inviteCode);
+        if (!club) return fail(res, 404, '社团编号无效或不存在，请确认编号后重试'), true;
       } else if (Number.isInteger(Number(b.clubId)) && Number(b.clubId) > 0) {
         club = Q.getClub.get(Number(b.clubId));
         if (!club) return fail(res, 404, '找不到这个社团社区'), true;
         const canJoinDirectly = !!club.searchable || !!club.recruit_enabled;
         if (!canJoinDirectly && !Q.getMember.get(club.id, me.id)) {
-          return fail(res, 403, '该社团为私密社区，仅支持通过邀请码加入'), true;
+          return fail(res, 403, '该社团为私密社区，仅支持输入社团编号加入'), true;
         }
       } else {
-        return fail(res, 400, '请提供邀请码或选择搜索到的社团'), true;
+        return fail(res, 400, '请输入社团编号或选择搜索到的社团'), true;
       }
 
       const existing = Q.getMember.get(club.id, me.id);
@@ -4994,8 +5333,10 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
 
       // 社团完整详情（已加入成员可进入；公开或纳新中社团支持 ?visit=1 参观；私密社团需精确 ?code=...）
       if (!sub && m === 'GET') {
-        const visitCode = cleanText(url.searchParams.get('code') || '', 16).trim().toUpperCase();
-        const validCode = Boolean(visitCode && club.invite_code && String(club.invite_code).toUpperCase() === visitCode);
+        const rawVisitCode = cleanText(url.searchParams.get('code') || '', 24).trim();
+        const visitCode = rawVisitCode.replace(/^(?:社团\s*|no\.?\s*|#\s*)/i, '').trim().toUpperCase();
+        const clubNo = getClubDisplayNo(club);
+        const validCode = Boolean(visitCode && ((clubNo && clubNo === visitCode) || (club.invite_code && String(club.invite_code).toUpperCase() === visitCode)));
         const publicVisit = Boolean(url.searchParams.get('visit') === '1' && (club.searchable || club.recruit_enabled));
         if (mem && isVerified) {
           return json(res, 200, buildClubDetailPayload(club, meRow.id, { isVisitor: false })), true;
@@ -5003,11 +5344,14 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
         if (validCode || publicVisit) {
           return json(res, 200, buildClubDetailPayload(club, meRow?.id || 0, { isVisitor: true })), true;
         }
-        return fail(res, 403, '需要加入该社团或提供有效搜索码方可参观'), true;
+        return fail(res, 403, '需要加入该社团或提供有效社团编号方可参观'), true;
       }
 
-      // 查看社团官方纳新信息（成员可读；纳新开启中或公开社团可供广场同学查看了解）
-      if (sub === '/recruit' && m === 'GET') {
+      // 社团纳新虚拟人/广场摊位已取消
+      if (sub === '/recruit' || sub === '/recruit/chat') {
+        return fail(res, 410, '社团虚拟人与纳新对话功能已取消'), true;
+      }
+      if (false && sub === '/recruit' && m === 'GET') {
         const isMember = Boolean(mem && isVerified);
         if (!isMember && !club.recruit_enabled && !club.searchable) {
           return fail(res, 403, '该社团暂未对外开放纳新'), true;
@@ -5018,19 +5362,15 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
       // 以下全部属于写操作：严格要求校园身份认证
       if (!requireVerified()) return true;
 
-      // 社团级官方纳新管理（仅社长、社团管理员或站点管理员有权限，绝不开放给普通社员或个人页面）
+      // 社团级官方纳新管理（仅社长、社团管理员或站点管理员有权限，社团不允许自定义纳新标语/简介）
       if (sub === '/recruit' && m === 'PUT') {
         if (!mem || !isClubManager(mem, me)) {
           return fail(res, 403, '只有社长或社团管理员可以管理社团纳新'), true;
         }
         const b = await readBody(req, 16 * 1024);
         const recruitEnabled = b.recruitEnabled !== undefined ? (b.recruitEnabled ? 1 : 0) : (club.recruit_enabled ? 1 : 0);
-        const recruitSlogan = b.recruitSlogan !== undefined
-          ? cleanText(b.recruitSlogan || '', 60).replace(/\n+/g, ' ').trim()
-          : (club.recruit_slogan || '');
-        const recruitDesc = b.recruitDesc !== undefined
-          ? cleanMultiline(b.recruitDesc || '', 400)
-          : (club.recruit_desc || '');
+        const recruitSlogan = '';
+        const recruitDesc = '';
         let recruitBotId = Number(club.recruit_bot_id || 0);
         if (b.recruitBotId !== undefined) {
           const wantedBotId = Math.max(0, Math.floor(Number(b.recruitBotId) || 0));
@@ -5039,18 +5379,6 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
             if (!botRow) return fail(res, 400, '指定的纳新 AI 机器人不存在'), true;
           }
           recruitBotId = wantedBotId;
-        }
-        const recruitSetMod = await checkModFields([
-          { subject: '纳新标语', text: recruitSlogan, scope: 'comment' },
-          { subject: '纳新简介', text: recruitDesc, scope: 'comment' },
-        ], { userId: me.id, userName: me.name });
-        if (recruitSetMod.blocked) {
-          return failMod(res, me, {
-            category: 'club_recruit',
-            subject: `社团纳新文案（${club.name}）`,
-            modRes: recruitSetMod,
-            fallbackError: '纳新标语或简介包含不允许的词语',
-          }), true;
         }
         const now = Date.now();
         Q.updateClubRecruit.run(recruitEnabled, recruitSlogan, recruitDesc, recruitBotId, now, now, clubId);
@@ -5154,36 +5482,37 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
         }), true;
       }
 
-      // 社长或社团管理员修改社团资料 / 切换教室模板 / 保存 3 层教室蓝图（地块档位/隔断/地台/家具/定制积木）
+      // 社长或社团管理员修改社团设置 / 保存 3 层教室蓝图（社团编号永久锁定，不允许自定义名称/标语/简介）
       if (!sub && m === 'PUT') {
         if (!mem || !isClubManager(mem, me)) {
           return fail(res, 403, '只有社长或社团管理员可以修改社团与教室设置'), true;
         }
         const b = await readBody(req, 160 * 1024);
-        const name = b.name !== undefined ? cleanText(b.name, 24).replace(/\n+/g, ' ').trim() : club.name;
-        const tagline = b.tagline !== undefined ? cleanText(b.tagline, 90).replace(/\n+/g, ' ').trim() : club.tagline;
-        const description = b.description !== undefined ? cleanMultiline(b.description, 500) : club.description;
+        const clubNo = getClubDisplayNo(club);
+        const name = clubNo;
+        const tagline = '';
+        const description = '';
         const icon = b.icon !== undefined ? (cleanText(b.icon, 6).replace(/\n+/g, '').trim() || '🏛️') : club.icon;
         let badgeImg = club.badge_img || '';
         if (b.badgeImg !== undefined) {
           const badgeCheck = sanitizeBadgeImg(b.badgeImg);
           if (!badgeCheck.ok) return fail(res, 400, badgeCheck.error), true;
           badgeImg = badgeCheck.value;
-          if (badgeImg && badgeImg !== (club.badge_img || '') && typeof moderateImage === 'function') {
+          if (badgeImg && !badgeImg.startsWith('preset:') && badgeImg !== (club.badge_img || '') && typeof moderateImage === 'function') {
             const imgMod = await moderateImage(badgeImg, {
               subject: '社团徽章图片',
               userId: me.id,
               userName: me.name,
               clubId: club.id,
-              clubName: club.name,
+              clubName: clubNo,
             });
             if (imgMod && imgMod.blocked) {
               return failMod(res, me, {
                 category: 'club_badge',
-                subject: `社团徽章（${club.name}）`,
+                subject: `社团徽章（#${clubNo}）`,
                 modRes: imgMod,
-                items: [{ kind: 'image', field: 'badgeImg', label: `社团徽章（${club.name}）`, mediaData: badgeImg, hash: imgMod.contentHash }],
-                applyAction: { type: 'club_badge', clubId: club.id, clubName: club.name },
+                items: [{ kind: 'image', field: 'badgeImg', label: `社团徽章（#${clubNo}）`, mediaData: badgeImg, hash: imgMod.contentHash }],
+                applyAction: { type: 'club_badge', clubId: club.id, clubName: clubNo },
                 fallbackError: '社团徽章图片未通过安全审核，请更换合规图片',
               }), true;
             }
@@ -5193,33 +5522,29 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
         // 模板仅在创建社团时选定，创建后永久锁定不可再切换，后续通过空间装修/材质/家具自由改建
         const templateId = club.template_id;
         const searchable = b.searchable !== undefined ? (b.searchable ? 1 : 0) : club.searchable;
-        if (name.length < 2) return fail(res, 400, '社团名称需要 2～24 个字'), true;
-        const clubUpdMod = await checkModFields([
-          { subject: '社团名称', text: name, scope: 'room' },
-          { subject: '社团标语', text: tagline, scope: 'comment' },
-          { subject: '社团简介', text: description, scope: 'comment' },
-        ], { userId: me.id, userName: me.name });
-        if (clubUpdMod.blocked) {
-          return failMod(res, me, {
-            category: 'club_info',
-            subject: `社团信息（${club.name}）`,
-            modRes: clubUpdMod,
-            fallbackError: '社团名称或简介包含不允许的敏感词语',
-          }), true;
-        }
         const curLayout = parseLayout(club.room_layout, club.template_id);
         // 公共地面积由成员人数解锁并通过专属升级接口自愿升级，保存装修/设置严格锁定当前已生效档位，不可手动改大或改小
         const lockedTier = curLayout.sizeTier || 'S';
         const nextLayout = b.roomLayout
-          ? sanitizeRoomLayout({ ...b.roomLayout, templateId, sizeTier: lockedTier }, templateId, { maxTier: lockedTier, defaultTier: lockedTier })
-          : sanitizeRoomLayout({ ...curLayout, templateId, sizeTier: lockedTier }, templateId, { maxTier: lockedTier, defaultTier: lockedTier });
-        const clubUpdLayMod = await checkLayoutModeration(nextLayout, { subject: '教室文字', fallbackError: '教室标语、家具标签或定制摆件文字包含不允许的词语', userId: me.id, userName: me.name });
+          ? sanitizeRoomLayout({ ...b.roomLayout, templateId, sizeTier: lockedTier, slogan: '' }, templateId, { maxTier: lockedTier, defaultTier: lockedTier })
+          : sanitizeRoomLayout({ ...curLayout, templateId, sizeTier: lockedTier, slogan: '' }, templateId, { maxTier: lockedTier, defaultTier: lockedTier });
+        nextLayout.slogan = '';
+        if (b.roomLayout && typeof checkDecoOwnership === 'function') {
+          const locked = checkDecoOwnership(me.id, nextLayout);
+          if (locked.length) {
+            return json(res, 403, {
+              error: `包含尚未解锁的兑换家装：${locked.map((x) => x.name).join('、')}`,
+              lockedItems: locked,
+            }), true;
+          }
+        }
+        const clubUpdLayMod = await checkLayoutModeration(nextLayout, { subject: '教室文字', fallbackError: '教室家具标签或定制摆件文字包含不允许的词语', userId: me.id, userName: me.name });
         if (clubUpdLayMod.blocked) {
           return failMod(res, me, {
             category: 'club_info',
-            subject: `教室文字（${club.name}）`,
+            subject: `教室文字（#${clubNo}）`,
             modRes: clubUpdLayMod,
-            fallbackError: '教室标语、家具标签或定制摆件文字包含不允许的词语',
+            fallbackError: '教室家具标签或定制摆件文字包含不允许的词语',
           }), true;
         }
         const layoutJson = JSON.stringify(nextLayout);
@@ -5363,16 +5688,10 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
 
         const vhRow = Q.getVh.get(me.id);
         const aiCfg = resolveAiConfigForVh(vhRow, me);
-        if (aiCfg.source !== 'owner_key' && aiCfg.source !== 'public') {
-          return json(res, 200, {
-            ok: false,
-            needClientAi: true,
-            reason: aiCfg.source === 'quota_exhausted' ? '今日校园公共 AI 免费额度已用完，可在右上角设置个人 DeepSeek Key' : '服务端暂未配置公共 AI 算力，将尝试使用你在右上角「系统设置」填写的个人 DeepSeek Key',
-            systemPrompt: prompts.systemPrompt,
-            userPrompt: prompts.userPrompt,
-            maxTokens: prompts.maxTokens,
-            temperature: prompts.temperature,
-          }), true;
+        if (aiCfg.source !== 'public') {
+          return fail(res, 503, aiCfg.source === 'quota_exhausted'
+            ? '今日平台免费 AI 额度已用完，明天 0 点自动刷新～'
+            : '平台免费 AI 服务暂不可用，请稍后再试'), true;
         }
 
         const aiRes = await callOpenAiCompatible({
@@ -5417,19 +5736,13 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
         return json(res, 200, { ...parsedRes, aiSource: aiCfg.source, model: aiCfg.model, totalTokens: aiRes.totalTokens || 0 }), true;
       }
 
-      // 重置邀请码
+      // 社团编号永久唯一（不重置为随机字母码）
       if (sub === '/invite-reset' && m === 'POST') {
         if (!mem || (mem.role !== 'owner' && me.role !== 'admin')) {
-          return fail(res, 403, '只有社长可以重置邀请码'), true;
+          return fail(res, 403, '只有社长可以管理社团编号'), true;
         }
-        let code = makeInviteCode();
-        for (let i = 0; i < 6; i++) {
-          try {
-            Q.updateClubInvite.run(code, Date.now(), clubId);
-            break;
-          } catch { code = makeInviteCode(); }
-        }
-        return json(res, 200, { ok: true, inviteCode: code }), true;
+        const clubNo = getClubDisplayNo(club);
+        return json(res, 200, { ok: true, clubNo, inviteCode: clubNo, message: '社团数字编号由系统永久分配，不可更改' }), true;
       }
 
       // 社长解散社团
@@ -5459,7 +5772,7 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
           const prevDeps = Q.listUserClubDeployments.all(me.id);
           const prevClub = prevDeps.find((d) => d.clone_in_club && Number(d.id) !== clubId);
           const prevVh = Q.getVh.get(me.id);
-          if (prevClub) movedFrom = `「${prevClub.name}」大厅`;
+          if (prevClub) movedFrom = `社团 #${getClubDisplayNo(prevClub)} 大厅`;
           else if (prevVh && prevVh.plaza_roam) movedFrom = '虚拟广场';
           // 严格保证个人唯一分身：先清空其他所有社团和广场驻地，再驻守本社团大厅
           Q.clearAllMemberClonesForUser.run(me.id);
@@ -5496,8 +5809,11 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
         }), true;
       }
 
-      // 新建 Discord 频道
-      if (sub === '/channels' && m === 'POST') {
+      // 社团频道与发言/公告功能已取消
+      if (sub === '/channels' || sub.startsWith('/channels/')) {
+        return fail(res, 410, '社团发言与公告功能已取消'), true;
+      }
+      if (false && sub === '/channels' && m === 'POST') {
         if (!mem || (mem.role !== 'owner' && me.role !== 'admin')) {
           return fail(res, 403, '只有社长可以新建频道'), true;
         }
@@ -5538,11 +5854,13 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
       }
     }
 
-    // 统一辅助：校验社团读权限（已认证社员、公开社团 ?visit=1 串门 或 凭精确搜索码 ?code=... 参观）
+    // 统一辅助：校验社团读权限（已认证社员、公开社团 ?visit=1 串门 或 凭精确社团编号 ?code=... 参观）
     const checkClubRead = (club, mem) => {
       if (mem && isVerified) return { ok: true, isVisitor: false };
-      const visitCode = cleanText(url.searchParams.get('code') || '', 16).trim().toUpperCase();
-      const validCode = Boolean(visitCode && club?.invite_code && String(club.invite_code).toUpperCase() === visitCode);
+      const rawCode = cleanText(url.searchParams.get('code') || '', 24).trim();
+      const visitCode = rawCode.replace(/^(?:社团\s*|no\.?\s*|#\s*)/i, '').trim().toUpperCase();
+      const clubNo = getClubDisplayNo(club);
+      const validCode = Boolean(visitCode && ((clubNo && clubNo === visitCode) || (club?.invite_code && String(club.invite_code).toUpperCase() === visitCode)));
       const publicVisit = Boolean(club?.searchable && (url.searchParams.get('visit') === '1' || pathname.includes('/garden') || pathname.includes('/pet')));
       if (validCode || publicVisit) return { ok: true, isVisitor: true };
       return { ok: false, isVisitor: true };
@@ -5561,64 +5879,58 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
       // 获取社团全部小屋轻量列表（不含蓝图 JSON）
       if (!roomId && m === 'GET') {
         const rd = checkClubRead(club, mem);
-        if (!rd.ok) return fail(res, 403, '需要加入该社团或提供有效搜索码方可查看小屋列表'), true;
-        const all = Q.listClubRoomsMeta.all(clubId).map(formatClubRoomMeta);
+        if (!rd.ok) return fail(res, 403, '需要加入该社团或提供有效社团编号方可查看小屋列表'), true;
+        const all = Q.listClubRoomsMeta.all(clubId).map((r) => formatClubRoomMeta(r, meRow?.id || 0));
         return json(res, 200, { rooms: rd.isVisitor ? all.filter((r) => r.allowVisitor) : all }), true;
       }
 
-      // 社员开通自己的独立小屋（每人每社团 1 间，开局统一为 XS 温馨单间 8×7m=56格，升级后可自愿扩建）
+      // 社员开通自己的全站唯一独立小屋（每人全站仅 1 间，自动连接到其加入的所有社团大厅，开局统一为 XS）
       if (!roomId && m === 'POST') {
         if (!requireVerified()) return true;
-        if (!mem) return fail(res, 403, '加入该社团后才能开通自己的独立小屋'), true;
-        const existing = Q.getClubRoomByOwner.get(clubId, me.id);
+        if (!mem) return fail(res, 403, '加入该社团后才能开通自己的小屋'), true;
+        const existing = Q.getClubRoomByOwner.get(me.id);
         if (existing) {
-          const full = Q.getClubRoom.get(existing.id, clubId);
-          return json(res, 200, { ok: true, alreadyExists: true, room: formatClubRoomFull(full) }), true;
+          return json(res, 200, { ok: true, alreadyExists: true, room: formatClubRoomFull({ ...existing, club_id: clubId }, me.id) }), true;
         }
         const b = await readBody(req, 32 * 1024);
-        const defaultName = `${meRow.name.slice(0, 10)}的小屋`;
-        const name = cleanText(b.name || defaultName, 20).replace(/\n+/g, ' ').trim() || defaultName;
         const icon = cleanText(b.icon || '🛏️', 6).replace(/\n+/g, '').trim() || '🛏️';
         const templateId = VALID_TEMPLATES.has(b.templateId) ? b.templateId : 'cozy_wood_home';
         const allowVisitor = b.allowVisitor === false ? 0 : 1;
-        const roomCreateMod = await checkModText(name, 'room', { subject: '小屋名称', userId: me.id, userName: me.name });
-        if (roomCreateMod.blocked) return fail(res, 400, roomCreateMod.error || '小屋名称包含不允许的敏感词语'), true;
 
         const defaultShell = templateId === 'campus_street'
           ? { spaceMode: 'open_air', floorStyle: 'street_asphalt' }
           : undefined;
-        // 强制初始型号为 XS（忽略前端任何手工传入的 sizeTier，升级后才可自愿扩建至 S / M）
+        // 强制初始型号为 XS，标语强制置空
         const baseIn = b.roomLayout && typeof b.roomLayout === 'object'
-          ? { ...b.roomLayout, templateId, sizeTier: 'XS', ...(defaultShell && !b.roomLayout.shell ? { shell: defaultShell } : {}) }
-          : { templateId, sizeTier: 'XS', slogan: `${name} · 欢迎来串门`, ...(defaultShell ? { shell: defaultShell } : {}), items: Array.isArray(b.items) ? b.items : [] };
+          ? { ...b.roomLayout, templateId, sizeTier: 'XS', slogan: '', ...(defaultShell && !b.roomLayout.shell ? { shell: defaultShell } : {}) }
+          : { templateId, sizeTier: 'XS', slogan: '', ...(defaultShell ? { shell: defaultShell } : {}), items: Array.isArray(b.items) ? b.items : [] };
         const layout = sanitizeRoomLayout(baseIn, templateId, { minTier: 'XS', maxTier: 'XS', defaultTier: 'XS' });
-        const roomCreateLayMod = await checkLayoutModeration(layout, { subject: '小屋文字', fallbackError: '小屋标语或装饰文字包含不允许的词语', userId: me.id, userName: me.name });
-        if (roomCreateLayMod.blocked) return fail(res, 400, roomCreateLayMod.error), true;
+        layout.slogan = '';
         const layoutJson = JSON.stringify(layout);
         if (Buffer.byteLength(layoutJson, 'utf8') > MAX_LAYOUT_BYTES) {
           return fail(res, 400, '小屋蓝图数据过大，请精简部分装饰'), true;
         }
         const now = Date.now();
-        const r = Q.addClubRoom.run(clubId, me.id, name, icon, templateId, layoutJson, allowVisitor, now, now);
+        const r = Q.addClubRoom.run(me.id, icon, templateId, layoutJson, allowVisitor, now, now);
         const created = Q.getClubRoom.get(Number(r.lastInsertRowid), clubId);
-        return json(res, 200, { ok: true, room: formatClubRoomFull(created) }), true;
+        return json(res, 200, { ok: true, room: formatClubRoomFull(created, me.id) }), true;
       }
 
       // 单间小屋操作
       if (roomId > 0) {
         const roomRow = Q.getClubRoom.get(roomId, clubId);
-        if (!roomRow) return fail(res, 404, '这间社员小屋不存在或已被关闭'), true;
+        if (!roomRow) return fail(res, 404, '这间社员小屋不存在或未连接到本社团'), true;
 
         // 按需加载单间小屋完整 3D 蓝图
         if (!roomSub && m === 'GET') {
           const rd = checkClubRead(club, mem);
-          if (!rd.ok) return fail(res, 403, '需要加入该社团或提供有效搜索码方可串门'), true;
+          if (!rd.ok) return fail(res, 403, '需要加入该社团或提供有效社团编号方可串门'), true;
           if (rd.isVisitor && !roomRow.allow_visitor) {
             return fail(res, 403, '屋主设置了仅社团成员可串门'), true;
           }
           const canEdit = Boolean(!rd.isVisitor && meRow && (roomRow.owner_user_id === meRow.id || meRow.role === 'admin'));
-          const canDelete = Boolean(canEdit || (!rd.isVisitor && mem && mem.role === 'owner'));
-          return json(res, 200, { room: formatClubRoomFull(roomRow), canEdit, canDelete, isVisitor: rd.isVisitor }), true;
+          const canDelete = canEdit;
+          return json(res, 200, { room: formatClubRoomFull(roomRow, meRow?.id || 0), canEdit, canDelete, isVisitor: rd.isVisitor }), true;
         }
 
         if (!requireVerified()) return true;
@@ -5638,7 +5950,7 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
             ok: true,
             expGained: prog.expGained,
             leveledUp: prog.leveledUp,
-            room: formatClubRoomFull(updated),
+            room: formatClubRoomFull(updated, me.id),
           }), true;
         }
 
@@ -5660,40 +5972,45 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
             return fail(res, 400, `小屋等级不足：当前 Lv.${progress.level}，升至 Lv.${reqObj.minLevel}（${reqObj.minExp} EXP）后才能扩建至 ${reqObj.label}（${reqObj.grid}）`), true;
           }
           const nextLayout = sanitizeRoomLayout({ ...curLayout, sizeTier: targetTier }, roomRow.template_id, { minTier: 'XS', maxTier: targetTier, defaultTier: targetTier });
-          Q.updateClubRoom.run(roomRow.name, roomRow.icon, roomRow.template_id, JSON.stringify(nextLayout), roomRow.allow_visitor, Date.now(), roomId, clubId);
+          Q.updateClubRoom.run(roomRow.icon, roomRow.template_id, JSON.stringify(nextLayout), roomRow.allow_visitor, Date.now(), roomId);
           const updated = Q.getClubRoom.get(roomId, clubId);
           return json(res, 200, {
             ok: true,
             upgradedFrom: curTierId,
             sizeTier: targetTier,
-            room: formatClubRoomFull(updated),
+            room: formatClubRoomFull(updated, me.id),
           }), true;
         }
 
-        // 屋主修改小屋名称/模板/隐私/3层蓝图（严格锁定已持久化的 sizeTier，禁止手动跳档）
+        // 屋主修改小屋模板/隐私/3层蓝图（不设自定义名称与标语，严格锁定 sizeTier）
         if (!roomSub && m === 'PUT') {
           if (!isRoomOwner) return fail(res, 403, '只有小屋主人可以装修和修改自己的小屋'), true;
           const b = await readBody(req, 64 * 1024);
-          const name = b.name !== undefined ? cleanText(b.name, 20).replace(/\n+/g, ' ').trim() : roomRow.name;
+          const name = '';
           const icon = b.icon !== undefined ? (cleanText(b.icon, 6).replace(/\n+/g, '').trim() || '🛏️') : roomRow.icon;
           const templateId = b.templateId !== undefined && VALID_TEMPLATES.has(b.templateId) ? b.templateId : roomRow.template_id;
           const allowVisitor = b.allowVisitor !== undefined ? (b.allowVisitor ? 1 : 0) : roomRow.allow_visitor;
-          if (name.length < 1) return fail(res, 400, '小屋名称不能为空'), true;
-          const roomUpdMod = await checkModText(name, 'room', { subject: '小屋名称', userId: me.id, userName: me.name });
-          if (roomUpdMod.blocked) return fail(res, 400, roomUpdMod.error || '小屋名称包含不允许的敏感词语'), true;
           const curLayout = parseLayout(roomRow.room_layout, roomRow.template_id, { minTier: 'XS', maxTier: MAX_CABIN_LAND_TIER, defaultTier: 'XS' });
           const lockedTierId = curLayout.sizeTier || 'XS';
           const nextLayout = b.roomLayout
-            ? sanitizeRoomLayout({ ...b.roomLayout, templateId, sizeTier: lockedTierId }, templateId, { minTier: 'XS', maxTier: lockedTierId, defaultTier: lockedTierId })
-            : sanitizeRoomLayout({ ...curLayout, templateId, sizeTier: lockedTierId }, templateId, { minTier: 'XS', maxTier: lockedTierId, defaultTier: lockedTierId });
-          const roomUpdLayMod = await checkLayoutModeration(nextLayout, { subject: '小屋文字', fallbackError: '小屋标语或装饰文字包含不允许的词语', userId: me.id, userName: me.name });
-          if (roomUpdLayMod.blocked) return fail(res, 400, roomUpdLayMod.error), true;
+            ? sanitizeRoomLayout({ ...b.roomLayout, templateId, sizeTier: lockedTierId, slogan: '' }, templateId, { minTier: 'XS', maxTier: lockedTierId, defaultTier: lockedTierId })
+            : sanitizeRoomLayout({ ...curLayout, templateId, sizeTier: lockedTierId, slogan: '' }, templateId, { minTier: 'XS', maxTier: lockedTierId, defaultTier: lockedTierId });
+          nextLayout.slogan = '';
+          if (b.roomLayout && typeof checkDecoOwnership === 'function') {
+            const locked = checkDecoOwnership(me.id, nextLayout);
+            if (locked.length) {
+              return json(res, 403, {
+                error: `包含尚未解锁的兑换家装：${locked.map((x) => x.name).join('、')}`,
+                lockedItems: locked,
+              }), true;
+            }
+          }
           const layoutJson = JSON.stringify(nextLayout);
           if (Buffer.byteLength(layoutJson, 'utf8') > MAX_LAYOUT_BYTES) {
             return fail(res, 400, '小屋蓝图数据超出上限（28KB），请适当精简'), true;
           }
           const now = Date.now();
-          Q.updateClubRoom.run(name, icon, templateId, layoutJson, allowVisitor, now, roomId, clubId);
+          Q.updateClubRoom.run(icon, templateId, layoutJson, allowVisitor, now, roomId);
           let expRes = { expGained: 0, leveledUp: false };
           if (b.roomLayout) {
             const expKey = `deco_${roomId}`;
@@ -5703,13 +6020,13 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
             }
           }
           const updated = Q.getClubRoom.get(roomId, clubId);
-          return json(res, 200, { ok: true, expGained: expRes.expGained, leveledUp: expRes.leveledUp, room: formatClubRoomFull(updated) }), true;
+          return json(res, 200, { ok: true, expGained: expRes.expGained, leveledUp: expRes.leveledUp, room: formatClubRoomFull(updated, me.id) }), true;
         }
 
-        // 关闭/删除小屋（屋主、社长或管理员可删）
+        // 关闭/删除小屋（仅屋主本人或管理员可删，避免单个社团社长误删成员跨社团共享的唯一小屋）
         if (!roomSub && m === 'DELETE') {
-          if (!isRoomOwner && !isClubOwner) return fail(res, 403, '只有屋主或社长可以关闭这间小屋'), true;
-          Q.delClubRoom.run(roomId, clubId);
+          if (!isRoomOwner) return fail(res, 403, '只有小屋主人可以关闭自己的小屋'), true;
+          Q.delClubRoom.run(roomId);
           return json(res, 200, { ok: true }), true;
         }
 
@@ -5779,18 +6096,10 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
           });
           const vhRow = Q.getVh.get(me.id);
           const aiCfg = resolveAiConfigForVh(vhRow, me);
-          if (aiCfg.source !== 'owner_key' && aiCfg.source !== 'public') {
-            return json(res, 200, {
-              ok: false,
-              needClientAi: true,
-              reason: aiCfg.source === 'quota_exhausted'
-                ? '今日校园公共 AI 免费额度已用完，可在右上角设置个人 DeepSeek Key'
-                : '服务端暂未配置公共 AI 算力，将尝试使用你在右上角「系统设置」填写的个人 DeepSeek Key',
-              systemPrompt: prompts.systemPrompt,
-              userPrompt: prompts.userPrompt,
-              maxTokens: prompts.maxTokens,
-              temperature: prompts.temperature,
-            }), true;
+          if (aiCfg.source !== 'public') {
+            return fail(res, 503, aiCfg.source === 'quota_exhausted'
+              ? '今日平台免费 AI 额度已用完，明天 0 点自动刷新～'
+              : '平台免费 AI 服务暂不可用，请稍后再试'), true;
           }
           const aiRes = await callOpenAiCompatible({
             apiBase: aiCfg.apiBase,
@@ -5841,9 +6150,12 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
       return json(res, 200, { ok: true, userId: targetUid, role: nextRole }), true;
     }
 
-    // 6.3b) 社团 AI 管理总览（仅社长与社团管理员可见：独立 API 设置 + 每日消耗统计 + 成员消耗与限额）
+    // 6.3b-d) 社团虚拟人 / AI 管家功能已取消
     const aiAdmM = /^\/api\/vc\/clubs\/(\d+)\/(ai-admin|ai-config)$/.exec(pathname);
     if (aiAdmM) {
+      return fail(res, 410, '社团虚拟人功能已取消'), true;
+    }
+    if (false && aiAdmM) {
       if (!requireVerified()) return true;
       const clubId = Number(aiAdmM[1]);
       const act = aiAdmM[2];
@@ -5859,30 +6171,12 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
       if (act === 'ai-config' && m === 'PUT') {
         const b = await readBody(req, 16 * 1024);
         const existing = Q.getClubAiConfig.get(clubId);
-        const aiMode = b.aiMode === 'club_key' ? 'club_key' : 'public';
-        const aiBaseUrl = String(b.aiBaseUrl ?? existing?.ai_base_url ?? 'https://api.deepseek.com/v1').trim();
-        const aiModel = cleanText(b.aiModel ?? existing?.ai_model ?? 'deepseek-chat', 64).replace(/\n+/g, '').trim() || 'deepseek-chat';
-        if (aiMode === 'club_key' && !isSafeAiBaseUrl(aiBaseUrl)) {
-          return fail(res, 400, 'API 接口地址必须为合法的公网 HTTPS 地址'), true;
-        }
-        let keyEnc = existing?.ai_key_enc || '';
-        let keyHint = existing?.ai_key_hint || '';
-        if (b.clearApiKey) {
-          keyEnc = '';
-          keyHint = '';
-        } else if (typeof b.aiApiKey === 'string' && b.aiApiKey.trim()) {
-          const plainKey = b.aiApiKey.trim();
-          if (plainKey.length < 8 || plainKey.length > 260) {
-            return fail(res, 400, 'API Key 长度不合法（8～260 字符）'), true;
-          }
-          keyEnc = encryptSecret(plainKey);
-          keyHint = maskApiKey(plainKey);
-        }
+        // 全站统一提供免费 AI 额度，不再要求社团填写 API Key
         const dailyClubLimit = Math.max(0, Math.min(50000, Math.floor(Number(b.dailyClubLimit ?? existing?.daily_club_limit ?? 200) || 0)));
         const dailyMemberLimit = Math.max(0, Math.min(5000, Math.floor(Number(b.dailyMemberLimit ?? existing?.daily_member_limit ?? 20) || 0)));
         const dailyMemberTokenLimit = Math.max(0, Math.min(5000000, Math.floor(Number(b.dailyMemberTokenLimit ?? existing?.daily_member_token_limit ?? 0) || 0)));
         Q.upsertClubAiConfig.run(
-          clubId, aiMode, aiBaseUrl, aiModel, keyEnc, keyHint,
+          clubId, 'public', '', '', '', '',
           dailyClubLimit, dailyMemberLimit, dailyMemberTokenLimit, me.id, Date.now()
         );
         return json(res, 200, {
@@ -5922,10 +6216,13 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
       return json(res, 200, { ok: true, admin: buildClubAiAdminPayload(club, meRow, mem) }), true;
     }
 
-    // 6.3d) 社团多 AI 机器人 CRUD + 单机器人 RAG 对话（+ 兼容旧 /butler* 路由）
+    // 6.3d) 社团虚拟人 / AI 管家路由已取消
     const botM = /^\/api\/vc\/clubs\/(\d+)\/bots(?:\/(\d+)(\/chat(?:-save)?)?)?$/.exec(pathname);
     const legacyBm = !botM ? /^\/api\/vc\/clubs\/(\d+)\/butler(\/chat(?:-save)?)?$/.exec(pathname) : null;
     if (botM || legacyBm) {
+      return fail(res, 410, '社团虚拟人功能已取消'), true;
+    }
+    if (false && (botM || legacyBm)) {
       const clubId = Number((botM || legacyBm)[1]);
       const club = Q.getClub.get(clubId);
       if (!club) return fail(res, 404, '这个社团不存在或已解散'), true;
@@ -6127,12 +6424,10 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
         }));
         const systemPrompt = buildClubBotSystemPrompt(bot, club, rooms, knowledge, me.name);
         const aiCfg = resolveAiConfigForClubBot(clubId, me);
-        if (aiCfg.source !== 'club_key' && aiCfg.source !== 'public') {
-          const reason = aiCfg.source === 'club_key_missing'
-            ? '社团已设为使用独立共用 API，但管理员尚未填写社团 API Key，请先在「AI 机器人管理 → API 与限额」中配置'
-            : (aiCfg.source === 'quota_exhausted'
-              ? '今日校园公共 AI 免费额度已用完，社团管理员可在「API 与限额」配置社团独立共用 API Key'
-              : '本社团暂未配置社团独立 API Key，且校园公共 AI 未开启；请社团管理员在「AI 机器人管理 → API 与限额」配置社团共用 API');
+        if (aiCfg.source !== 'public') {
+          const reason = aiCfg.source === 'quota_exhausted'
+            ? '今日平台免费 AI 额度已用完，明天 0 点自动刷新～'
+            : '平台免费 AI 服务暂不可用，请稍后再试';
           return fail(res, 503, reason), true;
         }
 
@@ -6209,9 +6504,12 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
       }
     }
 
-    // 6.4) 社团书架公共知识库（全员共建 + 社长置顶管理 + 自动同步给大厅公共 AI 管家）
+    // 6.4) 社团知识库功能已取消
     const dm = /^\/api\/vc\/clubs\/(\d+)\/docs(?:\/(\d+))?$/.exec(pathname);
     if (dm) {
+      return fail(res, 410, '社团知识库功能已取消'), true;
+    }
+    if (false && dm) {
       const clubId = Number(dm[1]);
       const docId = dm[2] ? Number(dm[2]) : 0;
       const club = Q.getClub.get(clubId);
@@ -6224,7 +6522,7 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
         const q = cleanText(url.searchParams.get('q') || '', 40).trim().toLowerCase();
         const cat = cleanText(url.searchParams.get('category') || '', 12).trim();
         const botId = Math.max(0, Number(url.searchParams.get('botId')) || 0);
-        let docs = (botId > 0 ? Q.listBotDocs.all(clubId, botId) : Q.listClubSharedDocs.all(clubId)).map(formatClubDoc);
+        let docs = (botId > 0 ? Q.listBotDocs.all(clubId, botId) : Q.listClubSharedDocs.all(clubId)).map((d) => formatClubDoc(d, meRow?.id || 0));
         if (cat && cat !== '全部') docs = docs.filter((d) => d.category === cat);
         if (q) docs = docs.filter((d) => d.title.toLowerCase().includes(q) || d.content.toLowerCase().includes(q) || d.category.toLowerCase().includes(q));
         return json(res, 200, {
@@ -6271,7 +6569,7 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
         }
         const now = Date.now();
         const id = Number(Q.addClubDoc.run(clubId, botId, title, category, content, me.id, pinned, now, now).lastInsertRowid);
-        return json(res, 200, { ok: true, doc: formatClubDoc(Q.getClubDoc.get(id, clubId)) }), true;
+        return json(res, 200, { ok: true, doc: formatClubDoc(Q.getClubDoc.get(id, clubId), me.id) }), true;
       }
 
       if (docId > 0) {
@@ -6302,7 +6600,7 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
           }), true;
         }
           Q.updateClubDoc.run(title, category, content, pinned, Date.now(), docId, clubId);
-          return json(res, 200, { ok: true, doc: formatClubDoc(Q.getClubDoc.get(docId, clubId)) }), true;
+          return json(res, 200, { ok: true, doc: formatClubDoc(Q.getClubDoc.get(docId, clubId), me.id) }), true;
         }
         if (m === 'DELETE') {
           Q.delClubDoc.run(docId, clubId);
@@ -6311,9 +6609,12 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
       }
     }
 
-    // 6.5) 空间打卡留言簿（大厅 roomId=0 / 社员小屋 roomId>0）
+    // 6.5) 社团与小屋留言簿功能已取消
     const gm = /^\/api\/vc\/clubs\/(\d+)\/guestbook(?:\/(\d+))?$/.exec(pathname);
     if (gm) {
+      return fail(res, 410, '社区留言与聊天功能已取消'), true;
+    }
+    if (false && gm) {
       const clubId = Number(gm[1]);
       const entryId = gm[2] ? Number(gm[2]) : 0;
       const club = Q.getClub.get(clubId);
@@ -6329,7 +6630,8 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
           clubId: g.club_id,
           roomId: g.room_id,
           userId: g.user_id,
-          userName: g.user_name,
+          userName: resolveViewerName(meRow?.id || 0, g.user_id),
+          pixelCodeSeed: g.user_gid || String(g.user_id || ''),
           vstatus: g.vstatus || 'none',
           skin: g.skinh || null,
           content: g.content,
@@ -6369,7 +6671,7 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
         return json(res, 200, {
           ok: true,
           cabinExpGained,
-          entry: { id, clubId, roomId, userId: me.id, userName: me.name, vstatus, skin: meRow.skinh || null, content, created: now },
+          entry: { id, clubId, roomId, userId: me.id, userName: '', pixelCodeSeed: meRow.gid || String(me.id), vstatus, skin: meRow.skinh || null, content, created: now },
         }), true;
       }
 
@@ -6433,10 +6735,10 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
         if (existing) {
           const live = computeClubPetLive(existing, now);
           Q.upsertClubPet.run(clubId, species, coat, name, live.health, live.mood, live.hunger, live.thirst, live.exp, now, existing.adopted_by, existing.created, now);
-          Q.addPetLog.run(clubId, me.id, me.name, 'update', `更新了社团宠物资料：${species === 'dog' ? '🐶' : '🐱'} ${name}`, now);
+          Q.addPetLog.run(clubId, me.id, '', 'update', `更新了社团宠物资料：${species === 'dog' ? '🐶' : '🐱'} ${name}`, now);
         } else {
           Q.upsertClubPet.run(clubId, species, coat, name, 94, 90, 86, 86, 10, now, me.id, now, now);
-          Q.addPetLog.run(clubId, me.id, me.name, 'adopt', `正式领养了社团${species === 'dog' ? '小狗' : '猫咪'}「${name}」回家！`, now);
+          Q.addPetLog.run(clubId, me.id, '', 'adopt', `正式领养了社团${species === 'dog' ? '小狗' : '猫咪'}「${name}」回家！`, now);
         }
         Q.trimPetLogs.run(clubId, clubId);
         const payload = buildClubPetPayload(clubId, me.id, { isMember: true, isOwner, canManage: canManagePet, canAct: true });
@@ -6510,7 +6812,7 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
         }
 
         Q.updateClubPetVitals.run(health, mood, hunger, thirst, exp, now, now, clubId);
-        Q.addPetLog.run(clubId, me.id, me.name, action, logNote, now);
+        Q.addPetLog.run(clubId, me.id, '', action, logNote, now);
         Q.trimPetLogs.run(clubId, clubId);
         const payload = buildClubPetPayload(clubId, me.id, { isMember: !!mem, isOwner, canManage: canManagePet, canAct: true });
         return json(res, 200, {
@@ -6566,7 +6868,7 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
           curItems.push(targetVase);
         }
         const nextLay = sanitizeRoomLayout({ ...curLay, items: curItems }, room.template_id || 'cozy_wood_home', { minTier: 'XS', maxTier: curLay.sizeTier || 'XS', defaultTier: curLay.sizeTier || 'XS' });
-        Q.updateClubRoom.run(room.name, room.icon, room.template_id, JSON.stringify(nextLay), room.allow_visitor, now, roomId, clubId);
+        Q.updateClubRoom.run(room.icon, room.template_id, JSON.stringify(nextLay), room.allow_visitor, now, roomId);
         const isPot = targetVase.vessel === 'pot';
         return json(res, 200, {
           ok: true,
@@ -6605,9 +6907,12 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
       }), true;
     }
 
-    // 7) 频道聊天消息（channelId = 0 为广场大厅；>0 为社团 Discord 频道）
+    // 7) 社区与社团发言/公告消息功能已取消
     const chm = /^\/api\/vc\/channels\/(\d+)\/messages(?:\/(\d+))?$/.exec(pathname);
     if (chm) {
+      return fail(res, 410, '社区与社团发言、公告及聊天功能已取消'), true;
+    }
+    if (false && chm) {
       const channelId = Number(chm[1]);
       const msgId = chm[2] ? Number(chm[2]) : 0;
       let clubId = 0;
@@ -6619,11 +6924,13 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
         const isClubMember = Boolean(meRow && isVerified && Q.getMember.get(clubId, meRow.id));
         if (!isClubMember) {
           if (m === 'GET') {
-            const visitCode = cleanText(url.searchParams.get('code') || '', 16).trim().toUpperCase();
+            const rawVisitCode = cleanText(url.searchParams.get('code') || '', 24).trim();
+            const visitCode = rawVisitCode.replace(/^(?:社团\s*|no\.?\s*|#\s*)/i, '').trim().toUpperCase();
             const clubRow = Q.getClub.get(clubId);
-            const validCode = Boolean(visitCode && clubRow?.invite_code && String(clubRow.invite_code).toUpperCase() === visitCode);
+            const cNo = getClubDisplayNo(clubRow);
+            const validCode = Boolean(visitCode && ((cNo && cNo === visitCode) || (clubRow?.invite_code && String(clubRow.invite_code).toUpperCase() === visitCode)));
             const publicVisit = Boolean(url.searchParams.get('visit') === '1' && clubRow?.searchable);
-            if (!validCode && !publicVisit) return fail(res, 403, '需要加入该社团或提供有效搜索码方可查看'), true;
+            if (!validCode && !publicVisit) return fail(res, 403, '需要加入该社团或提供有效社团编号方可查看'), true;
           } else {
             if (!requireVerified()) return true;
             return fail(res, 403, '加入该社团后才能发言'), true;
@@ -6639,7 +6946,7 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
         const hasMore = rows.length > limit;
         const slice = hasMore ? rows.slice(0, limit) : rows;
         slice.reverse();
-        return json(res, 200, { messages: slice.map(formatMsgRow), hasMore }), true;
+        return json(res, 200, { messages: slice.map((r) => formatMsgRow(r, meRow?.id || 0)), hasMore }), true;
       }
       if (!msgId && m === 'POST') {
         if (!requireVerified()) return true;
@@ -6663,8 +6970,13 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
         msgLastAt.set(me.id, now);
         const id = Number(Q.addMsg.run(channelId, clubId, me.id, 0, '', replyToId, content, now).lastInsertRowid);
         const row = Q.listMsgsLatest.all(channelId, 1)[0];
-        const msg = row ? formatMsgRow(row) : { id, channelId, clubId, userId: me.id, userName: me.name, content, created: now };
-        if (onBroadcastChannel) onBroadcastChannel(channelId, clubId, msg);
+        const msg = row
+          ? formatMsgRow(row, me.id)
+          : { id, channelId, clubId, userId: me.id, userName: '', pixelCodeSeed: meRow.gid || String(me.id), content, created: now };
+        const broadcastMsg = row
+          ? formatMsgRow(row, 0)
+          : { id, channelId, clubId, userId: me.id, userName: '', pixelCodeSeed: meRow.gid || String(me.id), content, created: now };
+        if (onBroadcastChannel) onBroadcastChannel(channelId, clubId, broadcastMsg);
         return json(res, 200, { ok: true, message: msg }), true;
       }
       if (msgId && m === 'DELETE') {
@@ -6680,22 +6992,36 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
       }
     }
 
-    // 8) 我的虚拟人（大肥鱼风人设 + 全部多分身状态 + 访客与长期记忆，仅限身份认证用户）
+    // 8) 个人 AI 分身托管功能已取消（统一仅保留在线/不在线状态）
+    if (pathname === '/api/vc/vh/me' && (m === 'PUT' || m === 'POST')) {
+      return fail(res, 410, '分身托管功能已取消'), true;
+    }
+    if (pathname === '/api/vc/vh/me/test' && m === 'POST') {
+      return fail(res, 410, '分身托管功能已取消'), true;
+    }
     if (pathname === '/api/vc/vh/me' && m === 'GET') {
+      return json(res, 200, { disabled: true, vh: null, deployments: [], visitors: [], memories: [] }), true;
+    }
+    if (false && pathname === '/api/vc/vh/me' && m === 'GET') {
       if (!requireVerified()) return true;
       const vhRow = Q.getVh.get(me.id);
-      const deployments = Q.listUserClubDeployments.all(me.id).map((r) => ({
-        clubId: r.id,
-        clubName: r.name,
-        clubIcon: r.icon || '🏛️',
-        clubBadgeImg: r.badge_img || '',
-        clubAccent: r.accent || '#4cc8f0',
-        tagline: r.tagline || '',
-        cloneInClub: !!r.clone_in_club,
-      }));
+      const deployments = Q.listUserClubDeployments.all(me.id).map((r) => {
+        const clubNo = getClubDisplayNo(r);
+        return {
+          clubId: r.id,
+          clubNo,
+          clubName: clubNo,
+          clubIcon: r.icon || '🏛️',
+          clubBadgeImg: r.badge_img || '',
+          clubAccent: r.accent || '#4cc8f0',
+          tagline: '',
+          cloneInClub: !!r.clone_in_club,
+        };
+      });
       const visitors = Q.listVhVisitors.all(me.id).map((v) => ({
         visitorId: v.visitor_id,
-        visitorName: v.visitor_name,
+        visitorName: resolveViewerName(me.id, v.visitor_id),
+        visitorPixelCodeSeed: v.visitor_gid || String(v.visitor_id || ''),
         vstatus: v.vstatus || 'none',
         skin: v.skinh || null,
         msgCount: Number(v.msg_count || 0),
@@ -6706,7 +7032,7 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
       const memories = Q.listVhMemories.all(me.id).map((r) => ({
         id: r.id,
         visitorId: r.visitor_user_id,
-        visitorName: r.visitor_name || '',
+        visitorName: r.visitor_user_id ? resolveViewerName(me.id, r.visitor_user_id) : '',
         source: r.source || 'manual',
         content: r.content,
         created: r.created,
@@ -6734,7 +7060,7 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
       const prev = Q.getVh.get(me.id);
 
       const enabled = b.enabled ? 1 : 0;
-      const displayName = cleanText(b.displayName || `${meRow.name}的虚拟人`, 20).replace(/\n+/g, ' ').trim() || `${meRow.name}的虚拟人`;
+      const displayName = cleanText(b.displayName || '我的虚拟人', 20).replace(/\n+/g, ' ').trim() || '我的虚拟人';
       const title = cleanText(b.title || '', 40).replace(/\n+/g, ' ').trim();
       const presetId = ['dafeiyu', 'senior', 'geek', 'cozy_artist', 'custom'].includes(b.presetId) ? b.presetId : 'custom';
       const traits = Array.isArray(b.traits)
@@ -6937,9 +7263,12 @@ CREATE TABLE IF NOT EXISTS vc_club_ai_member_limits(
       }
     }
 
-    // 12) 查看任意玩家的虚拟人公开档案（所有访客可读）+ 发言对话（仅限身份认证用户）
+    // 12) 个人分身对话接口已取消
     const vhPubM = /^\/api\/vc\/vh\/(\d+)\/(profile|chat|chat-save)$/.exec(pathname);
     if (vhPubM) {
+      return fail(res, 410, '分身托管功能已取消'), true;
+    }
+    if (false && vhPubM) {
       const ownerId = Number(vhPubM[1]);
       const act = vhPubM[2];
       const ownerUser = Q.userBasic.get(ownerId);

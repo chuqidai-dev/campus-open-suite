@@ -19,19 +19,42 @@ import {
   computeCabinLandProgress,
 } from './community-templates.js';
 import { createCommunityStage } from './community-stage.js';
+import { createStudyRoomController } from './study-panel.js';
+import { createCozyDecoController } from './deco-cozy-ui.js';
+import {
+  CLUB_BADGE_PALETTES,
+  CLUB_BADGE_CATEGORIES,
+  CLUB_BADGE_ICONS,
+  DEFAULT_CLUB_BADGE_ICON,
+  DEFAULT_CLUB_BADGE_PALETTE,
+  formatClubBadgePreset,
+  parseClubBadgePreset,
+  getFallbackClubBadgePreset,
+  renderClubBadgeSvg,
+} from './club-badge-catalog.js';
 import { CHARACTER_ACTIONS, getCharacterActionMeta } from '../../avatar-studio/src/character.js';
 import { getBind, onKeybindsChange, getMoveKeysCompactLabel, formatKeyCode, isMobileTouchUI } from '../../art-engine/src/campus-keybinds.js';
+import {
+  createPixelCodeSlotEl,
+  createIdentityEl,
+  createCabinTitleEl,
+  formatCabinTitleText,
+  formatClubNo,
+  formatClubLabel,
+  copyTextToClipboard,
+  createClubCopyBtn,
+} from '../../avatar-studio/src/pixel-identity.js';
 
 /**
- * hibuaa 虚拟社区 · 右侧 Discord 风格社区面板 + 左侧 3D 校园同风虚拟广场/教室联动控制器
+ * CampusSuite 虚拟社区 · 右侧 Discord 风格社区面板 + 左侧 3D 校园同风虚拟广场/教室联动控制器
  * - 玩家自建社区（仅搜索或邀请码加入，不盲目暴露私密列表）
  * - 4 套预设虚拟社团教室模板 + 社长教室布置模式（面向未来自由编辑）
  * - 唯一个人 AI 分身离线驻守调度（每人仅 1 个个人分身；社团可设多名社团虚拟人）
  * - 大肥鱼风 AI 虚拟人设工作室 + AI 算力接入 + 跨玩家聊天上下文记忆与访客日志
  */
 
-const CLUB_ICONS = ['🏛️', '✈️', '🤖', '💻', '🎨', '🎵', '📷', '📚', '☕', '🎮', '🔭', '🏀'];
-const CABIN_ICONS = ['🛏️', '☕', '📚', '🎨', '🎮', '🎸', '🪴', '🐱', '🔭', '💻', '🍵', '✨'];
+const CLUB_ICONS = ['', '', '', '', '', '', '', '', '', '', '', ''];
+const CABIN_ICONS = ['', '', '', '', '', '', '', '', '', '', '', ''];
 const DOC_CATEGORIES = ['全部', '资料', '攻略', '规章', '活动', '问答', '其他'];
 const CLUB_ACCENTS = ['#4cc8f0', '#f0a830', '#e86c7a', '#58c98a', '#8c9cff', '#e89068', '#56b4d3', '#d882e8'];
 
@@ -43,7 +66,7 @@ const TRAIT_POOL = [
 const PERSONA_PRESETS = {
   dafeiyu: {
     id: 'dafeiyu',
-    label: '🐟 蓝白大肥鱼风',
+    label: '蓝白大肥鱼风',
     title: '住在数据海里的软萌傲娇AI小分身',
     traits: ['软萌', '傲娇', '有网感', '摸鱼达人', '嘴硬心软'],
     speakingStyle: '简短灵动有网感，通常一两句话不啰嗦，爱用呜哇、哼、捏、~等拟声词；拒绝冷冰冰的客服腔，被夸会傲娇反击。',
@@ -57,7 +80,7 @@ const PERSONA_PRESETS = {
   },
   senior: {
     id: 'senior',
-    label: '🎓 热情北航学长/姐',
+    label: '热情北航学长/姐',
     title: '北航学院路百事通 · 社团招新大使',
     traits: ['社牛热情', '温柔学长/姐', '幽默玩梗'],
     speakingStyle: '亲切接地气，像真实北航学长学姐发微信聊天一样自然，偶尔带点学院路生活梗（合一楼茶百道、绿园鸭子、新主楼迷路）。',
@@ -71,7 +94,7 @@ const PERSONA_PRESETS = {
   },
   geek: {
     id: 'geek',
-    label: '💻 理工技术宅',
+    label: '理工技术宅',
     title: '飞行社 / 机器人社技术担当',
     traits: ['技术极客', '学术大佬', '高冷慢热'],
     speakingStyle: '平时言简意赅略带冷幽默，但一聊到航模、嵌入式、AI、开源项目或硬核技术就会眼睛放光侃侃而谈。',
@@ -85,7 +108,7 @@ const PERSONA_PRESETS = {
   },
   cozy_artist: {
     id: 'cozy_artist',
-    label: '🎨 二次元 / 文艺党',
+    label: '二次元 / 文艺党',
     title: '动漫社 & 摄影社常驻成员',
     traits: ['温柔学长/姐', '摸鱼达人', '二次元'],
     speakingStyle: '松弛治愈、自然亲切，喜欢聊新番漫画、画画、摄影、音乐和校园日常。',
@@ -140,16 +163,49 @@ export function createVirtualCommunityUI(opts) {
     sendWsPacket,
     openMyProfile,
     openUserProfile,
+    getFriendRemark,
+    getSelfRemark,
+    isFriendUser,
+    renderPixelAvatarEl,
     toggleFriendsPanel,
     getFriendBadgeState,
     openShooterGame,
     openNekketsuGame,
     openBeijing1Game,
+    onStudyTagsChanged,
+    onStudyStatsChanged,
     onOpenChange,
   } = opts;
 
+  const resolveRemark = (uid, fallbackRemark = '') => {
+    const num = Number(uid || 0);
+    const local = (num > 0 && typeof getFriendRemark === 'function') ? String(getFriendRemark(num) || '').trim() : '';
+    return local || String(fallbackRemark || '').trim();
+  };
+  const clubNoOf = (c) => formatClubNo(c);
+  const clubDisp = (c) => formatClubLabel(c, { prefix: '#' });
+  const cabinTitleParams = (r) => {
+    const myUid = Number(serverMe?.id || getMe?.()?.id || 0);
+    const ownerUid = Number(r?.ownerUserId || 0);
+    const isMine = myUid > 0 && ownerUid === myUid;
+    const remark = isMine ? '' : resolveRemark(ownerUid, r?.ownerRemark || r?.ownerName || '');
+    const pixelId = isMine
+      ? (getMe?.()?.pixelId || getMe?.()?.pixelCodeSeed || r?.ownerPixelId || r?.ownerPixelCodeSeed || '')
+      : (r?.ownerPixelId || r?.ownerPixelCodeSeed || '');
+    return {
+      ownerUserId: ownerUid,
+      remark,
+      pixelId,
+      seed: pixelId || (ownerUid > 0 ? String(ownerUid) : ''),
+      isSelf: isMine,
+    };
+  };
+
   let overlay = null;
   let stage = null;
+  let studyCtrl = null;
+  let cozyDecoCtrl = null;
+  let domLeftStage = null;
   let open = false;
   let bootstrapped = false;
   let mobilePane = 'stage';
@@ -176,14 +232,16 @@ export function createVirtualCommunityUI(opts) {
   // 状态数据
   let canAct = false;            // 仅已通过北航身份认证（student/alumni）的用户可发言与操作
   let serverMe = null;
+  let myHomeCabin = null;
+  let myHomeCabinCanEdit = false;
   let myClubs = [];
   let myVh = null;
   let publicAi = { configured: false, enabled: false, remaining: 0, limit: 0, model: '' };
   let plazaClones = [];
   let plazaMessages = [];
 
-  // 当前视图状态
-  let activeSpace = 'plaza';     // 'plaza' | 'club'
+  // 当前视图状态：默认直达自己的温馨小屋 ('home')，不再默认进广场
+  let activeSpace = 'home';      // 'home' | 'study' | 'club' | 'plaza'
   let activeClubId = 0;
   let activeClubDetail = null;   // { club, members, clubClones, rooms, butler, docCount, isVisitor }
   let activeRoomId = 0;          // 0 = 公共活动大厅, >0 = 社员独立小屋 ID
@@ -231,8 +289,8 @@ export function createVirtualCommunityUI(opts) {
     '8·深海防风夹克', '9·丹宁叠穿休闲装', '10·暖米围巾丸子头', '11·翠绿文艺针织', '12·活力街舞潮装',
   ];
 
-  function cacheGetCabin(clubId, roomId) {
-    const k = `${clubId}:${roomId}`;
+  function cacheGetCabin(_clubId, roomId) {
+    const k = String(roomId);
     if (!cabinCache.has(k)) return null;
     const val = cabinCache.get(k);
     cabinCache.delete(k);
@@ -240,8 +298,8 @@ export function createVirtualCommunityUI(opts) {
     return val;
   }
 
-  function cacheSetCabin(clubId, roomId, val) {
-    const k = `${clubId}:${roomId}`;
+  function cacheSetCabin(_clubId, roomId, val) {
+    const k = String(roomId);
     if (cabinCache.has(k)) cabinCache.delete(k);
     cabinCache.set(k, val);
     while (cabinCache.size > CABIN_CACHE_MAX) {
@@ -250,11 +308,27 @@ export function createVirtualCommunityUI(opts) {
     }
   }
 
-  function cacheDropCabin(clubId, roomId) {
-    cabinCache.delete(`${clubId}:${roomId}`);
+  function cacheDropCabin(_clubId, roomId) {
+    cabinCache.delete(String(roomId));
+  }
+
+  function isInHomeCabin() {
+    return activeSpace === 'home' && Boolean(activeRoomData?.room);
+  }
+
+  function isInAnyCabin() {
+    return (activeSpace === 'home' || (activeSpace === 'club' && activeRoomId > 0)) && Boolean(activeRoomData?.room);
+  }
+
+  function getCabinApiBase() {
+    if (activeSpace === 'home') return '/api/vc/my-cabin';
+    return `/api/vc/clubs/${activeClubId}/rooms/${activeRoomId}`;
   }
 
   function canEditCurrentRoom() {
+    if (activeSpace === 'home') {
+      return Boolean(activeRoomData?.canEdit && activeRoomData?.room && !activeRoomData.room.isGuestPreview);
+    }
     if (!canAct || activeSpace !== 'club' || !activeClubDetail?.club || activeClubDetail.isVisitor) return false;
     if (activeRoomId > 0) return Boolean(activeRoomData?.canEdit);
     return Boolean(
@@ -281,12 +355,12 @@ export function createVirtualCommunityUI(opts) {
     const vs = currentVStatus();
     const box = el('div', compact ? 'vc-readonly-bar compact' : 'vc-readonly-bar');
     const msg = customText || (!loggedIn
-      ? '🔒 游客仅可查看广场、搜索社团及凭搜索码参观，登录并完成校园认证后即可发言与操作'
+      ? '游客仅可查看广场、搜索社团及凭搜索码参观，登录并完成校园认证后即可发言与操作'
       : (vs === 'pending'
-        ? '⏳ 你的校园身份认证正在审核中，通过后即可发言与操作（当前仅可查看与参观）'
-        : '🎓 仅限已完成北航身份认证的用户发言与操作，认证后解锁全部功能'));
+        ? '你的校园身份认证正在审核中，通过后即可发言与操作（当前仅可查看与参观）'
+        : '仅限已完成北航身份认证的用户发言与操作，认证后解锁全部功能'));
     box.appendChild(el('span', 'vc-ro-txt', msg));
-    const btn = el('button', 'vc-btn primary sm', !loggedIn ? '登录 / 认证' : (vs === 'pending' ? '查看认证' : '🎓 去认证'));
+    const btn = el('button', 'vc-btn primary sm', !loggedIn ? '登录 / 认证' : (vs === 'pending' ? '查看认证' : '去认证'));
     btn.type = 'button';
     btn.onclick = () => {
       if (!loggedIn) {
@@ -331,26 +405,22 @@ export function createVirtualCommunityUI(opts) {
     return (clean.slice(0, 2) || '社').toUpperCase();
   }
 
-  function getClubShortLabel(name) {
-    const clean = String(name || '社团').trim();
-    return clean.length > 4 ? clean.slice(0, 4) : clean;
+  function getClubShortLabel(clubOrNo) {
+    const no = formatClubNo(clubOrNo);
+    return no ? `#${no}` : '社团';
   }
 
   function createClubBadgeEl(club, size = 'md') {
     const wrap = el('span', `vc-club-badge sz-${size}`);
-    const accent = /^#[0-9a-fA-F]{6}$/.test(String(club?.accent || '')) ? club.accent : '#4cc8f0';
+    const parsed = parseClubBadgePreset(club?.badgeImg);
+    const cNo = formatClubNo(club);
+    const resolved = parsed || getFallbackClubBadgePreset(Number(club?.id || cNo || 0));
+    const accent = resolved?.palette?.border
+      || (/^#[0-9a-fA-F]{6}$/.test(String(club?.accent || '')) ? club.accent : '#4cc8f0');
     wrap.style.setProperty('--badge-accent', accent);
-    if (club?.badgeImg && String(club.badgeImg).startsWith('data:image/')) {
-      const img = document.createElement('img');
-      img.className = 'vc-club-badge-img';
-      img.src = club.badgeImg;
-      img.alt = club.name || '社团徽章';
-      img.draggable = false;
-      wrap.appendChild(img);
-    } else {
-      wrap.classList.add('is-mono');
-      wrap.appendChild(el('span', 'vc-club-badge-mono', getClubMonoText(club?.name)));
-    }
+    wrap.classList.add('is-preset');
+    wrap.appendChild(renderClubBadgeSvg(resolved.icon.id, resolved.palette.id));
+    wrap.title = cNo ? `社团 #${cNo} · ${resolved.icon.label}` : resolved.icon.label;
     return wrap;
   }
 
@@ -447,260 +517,123 @@ export function createVirtualCommunityUI(opts) {
   }
 
   function createBadgeDesignerWidget({ initialImg = '', initialAccent = CLUB_ACCENTS[0], getClubName, onImgChange, onAccentChange }) {
-    let curImg = initialImg || '';
-    let curAccent = initialAccent || CLUB_ACCENTS[0];
-    let studioOpen = false;
-    let studioTab = 'emblem'; // 'emblem' | 'pixel'
-    let emblemShape = 'rounded';
-    let emblemBorder = '#e6c268';
-    let emblemText = '';
-    const PIXEL_N = 12;
-    const pixelCells = new Array(PIXEL_N * PIXEL_N).fill('');
-    let pixelBg = '#122638';
-    let pixelPen = '#52c8f2';
-    let painting = false;
-    const PIXEL_PALETTE = [
-      '#52c8f2', '#e6c268', '#ffffff', '#e86c7a', '#58c98a',
-      '#8c9cff', '#e89068', '#c89b6e', '#2b587c', '#122638', '',
-    ];
+    const initParsed = parseClubBadgePreset(initialImg);
+    let curIconId = initParsed?.icon?.id || DEFAULT_CLUB_BADGE_ICON;
+    let curPaletteId = initParsed?.palette?.id || DEFAULT_CLUB_BADGE_PALETTE;
+    let curCat = 'all';
 
-    const root = el('div', 'vc-badge-designer');
-    const top = el('div', 'vc-badge-top');
-    const prevWrap = el('div', 'vc-badge-prev-wrap');
-    const prevBox = el('div', 'vc-badge-prev-box');
-    const prevHint = el('div', 'vc-badge-prev-hint');
-    prevWrap.append(prevBox, prevHint);
+    const getCurPalette = () => CLUB_BADGE_PALETTES.find((p) => p.id === curPaletteId) || CLUB_BADGE_PALETTES[0];
+    const getCurIcon = () => CLUB_BADGE_ICONS.find((i) => i.id === curIconId) || CLUB_BADGE_ICONS[0];
+    let curImg = formatClubBadgePreset(curIconId, curPaletteId);
+    let curAccent = getCurPalette().border || initialAccent || CLUB_ACCENTS[0];
+    if (onImgChange) onImgChange(curImg);
+    if (onAccentChange) onAccentChange(curAccent);
 
-    const refreshPreview = () => {
+    const root = el('div', 'vc-badge-designer vc-bp-root');
+    const top = el('div', 'vc-bp-head');
+    const prevBox = el('div', 'vc-badge-prev-box vc-bp-prev');
+    const headMeta = el('div', 'vc-bp-meta');
+    const prevName = el('div', 'vc-bp-name');
+    const prevSub = el('div', 'vc-bp-sub');
+    headMeta.append(prevName, prevSub);
+
+    const btnRand = el('button', 'vc-mini-btn', '🎲 随机搭配');
+    btnRand.type = 'button';
+    btnRand.onclick = () => {
+      const randIcon = CLUB_BADGE_ICONS[Math.floor(Math.random() * CLUB_BADGE_ICONS.length)];
+      const randPal = CLUB_BADGE_PALETTES[Math.floor(Math.random() * CLUB_BADGE_PALETTES.length)];
+      curIconId = randIcon.id;
+      curPaletteId = randPal.id;
+      syncAll();
+    };
+    top.append(prevBox, headMeta, btnRand);
+
+    // 1) 配色方案选择器（10 套精选和谐配色）
+    const palWrap = el('div', 'vc-bp-section');
+    palWrap.appendChild(el('div', 'vc-bp-sec-lbl', '选择配色方案'));
+    const palRow = el('div', 'vc-bp-palettes');
+    const palBtns = [];
+    for (const pal of CLUB_BADGE_PALETTES) {
+      const pb = el('button', 'vc-bp-pal');
+      pb.type = 'button';
+      pb.dataset.pal = pal.id;
+      pb.title = pal.label;
+      const dot = el('span', 'vc-bp-pal-dot');
+      dot.style.background = `linear-gradient(135deg, ${pal.bg1} 50%, ${pal.accent} 50%)`;
+      dot.style.borderColor = pal.border;
+      pb.append(dot, el('span', 'vc-bp-pal-lbl', pal.label));
+      pb.onclick = () => {
+        curPaletteId = pal.id;
+        syncAll();
+      };
+      palBtns.push(pb);
+      palRow.appendChild(pb);
+    }
+    palWrap.appendChild(palRow);
+
+    // 2) 预设图案分类与 24 款北航/学习/运动图案网
+    const iconWrap = el('div', 'vc-bp-section');
+    const catRow = el('div', 'vc-bp-cats');
+    const catBtns = [];
+    for (const c of CLUB_BADGE_CATEGORIES) {
+      const cb = el('button', `vc-bp-cat${c.id === curCat ? ' active' : ''}`, c.label);
+      cb.type = 'button';
+      cb.dataset.cat = c.id;
+      cb.onclick = () => {
+        curCat = c.id;
+        catBtns.forEach((b) => b.classList.toggle('active', b.dataset.cat === curCat));
+        renderIconGrid();
+      };
+      catBtns.push(cb);
+      catRow.appendChild(cb);
+    }
+    const iconGrid = el('div', 'vc-bp-grid');
+    iconWrap.append(el('div', 'vc-bp-sec-lbl', '选择预设图案（不可上传自定义图片）'), catRow, iconGrid);
+
+    const renderIconGrid = () => {
+      iconGrid.textContent = '';
+      const list = curCat === 'all' ? CLUB_BADGE_ICONS : CLUB_BADGE_ICONS.filter((x) => x.cat === curCat);
+      for (const ic of list) {
+        const tile = el('button', `vc-bp-tile${ic.id === curIconId ? ' active' : ''}`);
+        tile.type = 'button';
+        tile.dataset.icon = ic.id;
+        tile.title = ic.label;
+        const icoBox = el('span', 'vc-bp-tile-ico');
+        icoBox.appendChild(renderClubBadgeSvg(ic.id, curPaletteId));
+        tile.append(icoBox, el('span', 'vc-bp-tile-lbl', ic.label));
+        tile.onclick = () => {
+          curIconId = ic.id;
+          syncAll();
+        };
+        iconGrid.appendChild(tile);
+      }
+    };
+
+    const syncAll = () => {
+      curImg = formatClubBadgePreset(curIconId, curPaletteId);
+      const pal = getCurPalette();
+      const ic = getCurIcon();
+      curAccent = pal.border || CLUB_ACCENTS[0];
+      if (onImgChange) onImgChange(curImg);
+      if (onAccentChange) onAccentChange(curAccent);
+
       prevBox.textContent = '';
       prevBox.appendChild(createClubBadgeEl({
-        name: (getClubName ? getClubName() : '') || '社团',
+        clubNo: getClubName ? getClubName() : '',
         badgeImg: curImg,
         accent: curAccent,
       }, 'lg'));
-      prevHint.textContent = curImg ? '自定义徽章图' : '默认字标';
-      btnClear.hidden = !curImg;
+      prevName.textContent = ic.label;
+      prevSub.textContent = `配色：${pal.label}`;
+      palBtns.forEach((b) => b.classList.toggle('active', b.dataset.pal === curPaletteId));
+      renderIconGrid();
     };
 
-    const ctrl = el('div', 'vc-badge-ctrl');
-    const actRow = el('div', 'vc-badge-acts');
-
-    const fileInp = document.createElement('input');
-    fileInp.type = 'file';
-    fileInp.accept = 'image/png,image/jpeg,image/webp';
-    fileInp.hidden = true;
-    fileInp.onchange = async () => {
-      const f = fileInp.files && fileInp.files[0];
-      fileInp.value = '';
-      if (!f) return;
-      try {
-        const dataUrl = await cropImageFileToBadgeDataUrl(f);
-        curImg = dataUrl;
-        if (onImgChange) onImgChange(curImg);
-        refreshPreview();
-        showBanner('社团徽章图片已导入（128×128 裁剪完成）');
-      } catch (e) {
-        showBanner(e.message || '导入图片失败');
-      }
-    };
-
-    const btnUpload = el('button', 'vc-mini-btn primary', '上传图片');
-    btnUpload.type = 'button';
-    btnUpload.onclick = () => fileInp.click();
-
-    const btnStudio = el('button', 'vc-mini-btn', '设计徽章');
-    btnStudio.type = 'button';
-    btnStudio.onclick = () => {
-      studioOpen = !studioOpen;
-      btnStudio.classList.toggle('primary', studioOpen);
-      studioBox.hidden = !studioOpen;
-      if (studioOpen) renderStudioBody();
-    };
-
-    const btnClear = el('button', 'vc-mini-btn danger', '清除图片');
-    btnClear.type = 'button';
-    btnClear.onclick = () => {
-      curImg = '';
-      if (onImgChange) onImgChange('');
-      refreshPreview();
-    };
-
-    actRow.append(btnUpload, btnStudio, btnClear, fileInp);
-
-    const colRow = el('div', 'vc-chip-row vc-badge-accents');
-    const colBtns = [];
-    for (const ac of CLUB_ACCENTS) {
-      const b = el('button', `vc-col-pick${ac === curAccent ? ' active' : ''}`);
-      b.type = 'button';
-      b.title = `主题色 ${ac}`;
-      b.style.background = ac;
-      b.dataset.c = ac;
-      b.onclick = () => {
-        curAccent = ac;
-        colBtns.forEach((x) => x.classList.toggle('active', x.dataset.c === ac));
-        if (onAccentChange) onAccentChange(curAccent);
-        refreshPreview();
-      };
-      colBtns.push(b);
-      colRow.appendChild(b);
-    }
-
-    ctrl.append(actRow, el('div', 'vc-badge-sub', '支持上传本地 PNG/JPG/WebP（自动方图裁剪），或点击「设计徽章」在线制作字标 / 像素徽章'), colRow);
-    top.append(prevWrap, ctrl);
-
-    const studioBox = el('div', 'vc-badge-studio');
-    studioBox.hidden = true;
-
-    const renderStudioBody = () => {
-      studioBox.textContent = '';
-      const tabBar = el('div', 'vc-badge-stabs');
-      for (const [tid, tlbl] of [['emblem', '字标徽章'], ['pixel', '像素手绘 (12×12)']]) {
-        const tb = el('button', `vc-mini-btn${studioTab === tid ? ' primary' : ''}`, tlbl);
-        tb.type = 'button';
-        tb.onclick = () => { studioTab = tid; renderStudioBody(); };
-        tabBar.appendChild(tb);
-      }
-      studioBox.appendChild(tabBar);
-
-      if (studioTab === 'emblem') {
-        const rowA = el('div', 'vc-badge-srow');
-        const inpTxt = el('input', 'vc-input vc-badge-txt-inp');
-        inpTxt.maxLength = 2;
-        inpTxt.placeholder = '1-2字';
-        inpTxt.value = emblemText || getClubMonoText(getClubName ? getClubName() : '社');
-        stopInputKeyLeak(inpTxt);
-        inpTxt.oninput = () => { emblemText = inpTxt.value.trim().slice(0, 2); };
-
-        const shpWrap = el('div', 'vc-chip-row');
-        for (const [sid, slbl] of [['rounded', '圆角方'], ['circle', '圆形'], ['shield', '盾牌']]) {
-          const sb = el('button', `vc-mini-btn${emblemShape === sid ? ' primary' : ''}`, slbl);
-          sb.type = 'button';
-          sb.onclick = () => { emblemShape = sid; renderStudioBody(); };
-          shpWrap.appendChild(sb);
-        }
-
-        const brdWrap = el('div', 'vc-chip-row');
-        for (const [bcol, blbl] of [['#e6c268', '金边'], ['#52c8f2', '青边'], ['#f2f6fa', '白边']]) {
-          const bb = el('button', `vc-mini-btn${emblemBorder === bcol ? ' primary' : ''}`, blbl);
-          bb.type = 'button';
-          bb.onclick = () => { emblemBorder = bcol; renderStudioBody(); };
-          brdWrap.appendChild(bb);
-        }
-
-        const btnGen = el('button', 'vc-btn primary sm', '生成并应用徽章');
-        btnGen.type = 'button';
-        btnGen.onclick = () => {
-          const txt = (inpTxt.value || '').trim().slice(0, 2) || getClubMonoText(getClubName ? getClubName() : '社');
-          emblemText = txt;
-          curImg = renderEmblemToDataUrl({ text: txt, bg: curAccent, border: emblemBorder, shape: emblemShape });
-          if (onImgChange) onImgChange(curImg);
-          refreshPreview();
-          showBanner(`已生成「${txt}」社团徽章图！`);
-        };
-        rowA.append(inpTxt, shpWrap, brdWrap, btnGen);
-        studioBox.appendChild(rowA);
-      } else {
-        const pWrap = el('div', 'vc-px-wrap');
-        const grid = el('div', 'vc-px-grid');
-        grid.style.background = pixelBg;
-        const paintCell = (idx, cellEl, erase = false) => {
-          const c = erase ? '' : pixelPen;
-          pixelCells[idx] = c;
-          cellEl.style.background = c || 'transparent';
-        };
-        const onStopPaint = () => { painting = false; };
-        grid.addEventListener('pointerup', onStopPaint);
-        grid.addEventListener('pointerleave', onStopPaint);
-        grid.addEventListener('contextmenu', (e) => e.preventDefault());
-
-        for (let i = 0; i < PIXEL_N * PIXEL_N; i++) {
-          const cell = el('div', 'vc-px-cell');
-          if (pixelCells[i]) cell.style.background = pixelCells[i];
-          cell.addEventListener('pointerdown', (e) => {
-            e.preventDefault();
-            painting = true;
-            paintCell(i, cell, e.button === 2);
-          });
-          cell.addEventListener('pointerenter', (e) => {
-            if (!painting) return;
-            paintCell(i, cell, e.buttons === 2);
-          });
-          grid.appendChild(cell);
-        }
-
-        const pSide = el('div', 'vc-px-side');
-        const palRow = el('div', 'vc-px-pal');
-        for (const pc of PIXEL_PALETTE) {
-          const sw = el('button', `vc-px-sw${pixelPen === pc ? ' active' : ''}${pc === '' ? ' is-eraser' : ''}`, pc === '' ? '擦' : '');
-          sw.type = 'button';
-          if (pc) sw.style.background = pc;
-          sw.title = pc ? `画笔色 ${pc}` : '橡皮擦';
-          sw.onclick = () => {
-            pixelPen = pc;
-            palRow.querySelectorAll('.vc-px-sw').forEach((x) => x.classList.remove('active'));
-            sw.classList.add('active');
-          };
-          palRow.appendChild(sw);
-        }
-
-        const pBtns = el('div', 'vc-badge-acts');
-        const btnBg = el('button', 'vc-mini-btn', '换底色');
-        btnBg.type = 'button';
-        btnBg.onclick = () => {
-          const bgs = ['#122638', '#1d3b4c', '#3c2a24', '#273c2e', '#f4eee0'];
-          pixelBg = bgs[(bgs.indexOf(pixelBg) + 1) % bgs.length];
-          grid.style.background = pixelBg;
-        };
-        const btnClrPx = el('button', 'vc-mini-btn danger', '清空');
-        btnClrPx.type = 'button';
-        btnClrPx.onclick = () => {
-          pixelCells.fill('');
-          renderStudioBody();
-        };
-        const btnApplyPx = el('button', 'vc-btn primary sm', '应用像素徽章');
-        btnApplyPx.type = 'button';
-        btnApplyPx.onclick = () => {
-          const cv = document.createElement('canvas');
-          cv.width = 128;
-          cv.height = 128;
-          const ctx = cv.getContext('2d');
-          if (!ctx) return;
-          ctx.fillStyle = pixelBg;
-          ctx.fillRect(0, 0, 128, 128);
-          const pad = 8;
-          const step = (128 - pad * 2) / PIXEL_N;
-          for (let i = 0; i < pixelCells.length; i++) {
-            const c = pixelCells[i];
-            if (!c) continue;
-            const gx = i % PIXEL_N;
-            const gy = Math.floor(i / PIXEL_N);
-            ctx.fillStyle = c;
-            ctx.fillRect(Math.floor(pad + gx * step), Math.floor(pad + gy * step), Math.ceil(step), Math.ceil(step));
-          }
-          ctx.strokeStyle = curAccent;
-          ctx.lineWidth = 4;
-          ctx.strokeRect(2, 2, 124, 124);
-          curImg = cv.toDataURL('image/png');
-          if (onImgChange) onImgChange(curImg);
-          refreshPreview();
-          showBanner('像素手绘社团徽章已应用！');
-        };
-        pBtns.append(btnBg, btnClrPx, btnApplyPx);
-        pSide.append(
-          el('div', 'vc-badge-sub', isMobileTouchUI() ? '点击/拖动画像素，选「擦」清除' : '左键点击/拖动画像素，右键或选「擦」清除'),
-          palRow,
-          pBtns
-        );
-        pWrap.append(grid, pSide);
-        studioBox.appendChild(pWrap);
-      }
-    };
-
-    root.append(top, studioBox);
-    refreshPreview();
+    root.append(top, palWrap, iconWrap);
+    syncAll();
     return {
       el: root,
-      refreshName: () => { if (!curImg) refreshPreview(); },
+      refreshName: () => {},
       getBadgeImg: () => curImg,
       getAccent: () => curAccent,
     };
@@ -750,7 +683,7 @@ export function createVirtualCommunityUI(opts) {
   }
 
   function placePropFromLibrary(prop) {
-    if (!stage || !activeClubDetail?.club || !canEditCurrentRoom()) {
+    if (!stage || (!activeClubDetail?.club && !isInHomeCabin()) || !canEditCurrentRoom()) {
       return showBanner('仅可在自己拥有编辑权限的社团大厅或个人小屋中摆放家具');
     }
     pushAiArchUndo();
@@ -875,7 +808,7 @@ export function createVirtualCommunityUI(opts) {
   };
 
   function currentArchScopeKey() {
-    return `${activeClubId}:${activeRoomId}`;
+    return activeSpace === 'home' ? `home:${activeRoomId}` : `${activeClubId}:${activeRoomId}`;
   }
 
   function resetAiArchForScope(scopeKey) {
@@ -900,18 +833,21 @@ export function createVirtualCommunityUI(opts) {
   }
 
   async function saveCurrentDraftLayoutToCloud() {
-    if (!activeClubDetail?.club || !stage) return false;
+    if ((!activeClubDetail?.club && !isInHomeCabin()) || !stage) return false;
     const draft = stage.getDraftLayout();
-    if (activeRoomId > 0 && activeRoomData?.room) {
+    if (isInAnyCabin() && activeRoomData?.room) {
       const nextTpl = draft.templateId || activeRoomData.room.templateId || 'cozy_wood_home';
-      const r = await api(`/api/vc/clubs/${activeClubId}/rooms/${activeRoomId}`, {
+      const r = await api(getCabinApiBase(), {
         templateId: nextTpl,
         roomLayout: draft,
       }, 'PUT');
       if (r?.room) {
         activeRoomData = { ...activeRoomData, room: r.room };
-        cacheSetCabin(activeClubId, activeRoomId, activeRoomData);
-        if (Array.isArray(activeClubDetail.rooms)) {
+        if (activeSpace === 'home' || Number(r.room.ownerUserId) === Number(serverMe?.id || getMe?.()?.id || 0)) {
+          myHomeCabin = r.room;
+        }
+        cacheSetCabin(activeClubId, r.room.id, activeRoomData);
+        if (activeClubDetail && Array.isArray(activeClubDetail.rooms)) {
           activeClubDetail.rooms = activeClubDetail.rooms.map((rm) => (
             rm.id === r.room.id
               ? {
@@ -949,7 +885,7 @@ export function createVirtualCommunityUI(opts) {
       activeClubDetail.club = r.club;
       myClubs = myClubs.map((c) => (c.id === r.club.id ? r.club : c));
       aiArch.dirty = false;
-      aiArch.statusMsg = '✅ 新版公共大厅 3D 蓝图已保存到云端！';
+      aiArch.statusMsg = '新版公共大厅 3D 蓝图已保存到云端！';
       aiArch.statusKind = 'ok';
       return true;
     }
@@ -1125,18 +1061,7 @@ export function createVirtualCommunityUI(opts) {
 
     let res = await api(endpoint, payload);
     if (res?.needClientAi) {
-      const localCfg = getLocalAiCfg ? getLocalAiCfg() : null;
-      if (!localCfg || !localCfg.apiKey) {
-        throw new Error(`${res.reason || '未配置 AI 算力'}（请在右上角「设置」填写 DeepSeek API Key）`);
-      }
-      const rawText = await callLocalAiCompletion([
-        { role: 'system', content: res.systemPrompt },
-        { role: 'user', content: res.userPrompt },
-      ], localCfg, res.maxTokens || 1800);
-      res = await api(parseEndpoint, {
-        ...payload,
-        rawText,
-      });
+      throw new Error(res.reason || '平台免费 AI 额度暂不可用，请稍后再试');
     }
     if (!res?.ok || !res.prop) {
       throw new Error(res?.error || 'AI 微调未能生成结果，请重试');
@@ -1197,11 +1122,12 @@ export function createVirtualCommunityUI(opts) {
     return computeHallLandProgress(curTier, memberCount);
   }
 
-  function clampBlueprintToTier(lay, tierId) {
+  function clampBlueprintToTier(lay, tierId, roomKind = null) {
     if (!lay || typeof lay !== 'object') return lay;
-    const tier = getRoomSizeTier(tierId || 'S');
-    const hw = +(tier.w * 0.5 - 0.6).toFixed(2);
-    const hd = +(tier.d * 0.5 - 0.65).toFixed(2);
+    const effKind = roomKind || (isInAnyCabin() ? 'cabin' : 'hall');
+    const tier = getRoomSizeTier(tierId || (effKind === 'cabin' ? 'XS' : 'S'), effKind);
+    const hw = +(tier.w * 0.5 - 0.20).toFixed(2);
+    const hd = +(tier.d * 0.5 - 0.20).toFixed(2);
     const out = JSON.parse(JSON.stringify(lay));
     out.sizeTier = tier.id;
     const cl = (v, lo, hi) => +Math.max(lo, Math.min(hi, Number(v) || 0)).toFixed(2);
@@ -1213,9 +1139,9 @@ export function createVirtualCommunityUI(opts) {
     }
     if (Array.isArray(out.zones)) {
       out.zones = out.zones.map((z) => {
-        const zw = Math.min(Number(z.w) || 2, tier.w - 1.2);
-        const zd = Math.min(Number(z.d) || 2, tier.d - 1.2);
-        return { ...z, w: +zw.toFixed(2), d: +zd.toFixed(2), x: cl(z.x, -(tier.w * 0.5 - zw * 0.5 - 0.4), tier.w * 0.5 - zw * 0.5 - 0.4), z: cl(z.z, -(tier.d * 0.5 - zd * 0.5 - 0.4), tier.d * 0.5 - zd * 0.5 - 0.4) };
+        const zw = Math.min(Number(z.w) || 2, tier.w - 0.4);
+        const zd = Math.min(Number(z.d) || 2, tier.d - 0.4);
+        return { ...z, w: +zw.toFixed(2), d: +zd.toFixed(2), x: cl(z.x, -(tier.w * 0.5 - zw * 0.5 - 0.04), tier.w * 0.5 - zw * 0.5 - 0.04), z: cl(z.z, -(tier.d * 0.5 - zd * 0.5 - 0.04), tier.d * 0.5 - zd * 0.5 - 0.04) };
       });
     }
     if (Array.isArray(out.partitions)) {
@@ -1330,15 +1256,18 @@ export function createVirtualCommunityUI(opts) {
   async function checkinCurrentCabin() {
     const club = activeClubDetail?.club;
     const room = activeRoomData?.room;
-    if (!club || !room || cabinCheckinBusy) return false;
+    if ((!club && !isInHomeCabin()) || !room || cabinCheckinBusy) return false;
     cabinCheckinBusy = true;
     renderMain();
     try {
-      const r = await api(`/api/vc/clubs/${club.id}/rooms/${room.id}/checkin`, {}, 'POST');
+      const r = await api(`${getCabinApiBase()}/checkin`, {}, 'POST');
       if (r?.room) {
         activeRoomData = { ...activeRoomData, room: r.room };
-        cacheSetCabin(club.id, room.id, activeRoomData);
-        if (Array.isArray(activeClubDetail.rooms)) {
+        if (activeSpace === 'home' || Number(r.room.ownerUserId) === Number(serverMe?.id || getMe?.()?.id || 0)) {
+          myHomeCabin = r.room;
+        }
+        cacheSetCabin(club?.id || 0, room.id, activeRoomData);
+        if (activeClubDetail && Array.isArray(activeClubDetail.rooms)) {
           activeClubDetail.rooms = activeClubDetail.rooms.map((x) => (
             x.id === r.room.id ? { ...x, level: r.room.level, exp: r.room.exp, sizeTier: r.room.sizeTier, cabinProgress: r.room.cabinProgress } : x
           ));
@@ -1362,21 +1291,24 @@ export function createVirtualCommunityUI(opts) {
   async function upgradeCurrentCabinTier(targetTier) {
     const club = activeClubDetail?.club;
     const room = activeRoomData?.room;
-    if (!club || !room || cabinUpgradeBusy) return false;
+    if ((!club && !isInHomeCabin()) || !room || cabinUpgradeBusy) return false;
     cabinUpgradeBusy = true;
     renderMain();
     try {
-      const r = await api(`/api/vc/clubs/${club.id}/rooms/${room.id}/upgrade-tier`, { targetTier }, 'POST');
+      const r = await api(`${getCabinApiBase()}/upgrade-tier`, { targetTier }, 'POST');
       if (r?.room) {
         activeRoomData = { ...activeRoomData, room: r.room };
-        cacheSetCabin(club.id, room.id, activeRoomData);
-        if (Array.isArray(activeClubDetail.rooms)) {
+        if (activeSpace === 'home' || Number(r.room.ownerUserId) === Number(serverMe?.id || getMe?.()?.id || 0)) {
+          myHomeCabin = r.room;
+        }
+        cacheSetCabin(club?.id || 0, room.id, activeRoomData);
+        if (activeClubDetail && Array.isArray(activeClubDetail.rooms)) {
           activeClubDetail.rooms = activeClubDetail.rooms.map((x) => (
             x.id === r.room.id ? { ...x, sizeTier: r.room.sizeTier, level: r.room.level, exp: r.room.exp, cabinProgress: r.room.cabinProgress } : x
           ));
         }
         landUpgradeDismissedFor = '';
-        if (stage && activeRoomId === room.id) {
+        if (stage && (activeRoomId === room.id || activeSpace === 'home')) {
           const wasDirty = aiArch.dirty;
           stage.setSizeTierDraft(r.room.sizeTier);
           aiArch.dirty = wasDirty;
@@ -1422,7 +1354,7 @@ export function createVirtualCommunityUI(opts) {
     expLeft.append(
       el('div', 'vc-cabin-exp-txt', isMaxLv
         ? `已达最高等级 Lv.${cp.maxLevel}（总经验 ${cp.exp} EXP）`
-        : `距 Lv.${cp.level + 1} 还差 ${cp.needMoreExp} EXP（${cp.exp}/${cp.nextLevelExp} · 整理打卡/装修/留言均可涨经验）`),
+        : `距 Lv.${cp.level + 1} 还差 ${cp.needMoreExp} EXP（${cp.exp}/${cp.nextLevelExp} · 整理打卡/装修均可涨经验）`),
       (() => {
         const bar = el('div', 'vc-cabin-exp-bar');
         const fill = el('div', 'vc-cabin-exp-fill');
@@ -1533,30 +1465,32 @@ export function createVirtualCommunityUI(opts) {
 
   function openDecoStudio(initialMode = null) {
     const club = activeClubDetail?.club;
-    if (!club || !canEditCurrentRoom()) {
-      showBanner(activeRoomId > 0 ? '只有小屋主人可以装修该小屋' : '仅社长或社团管理员可进行大厅装修');
+    if ((!club && !isInHomeCabin()) || !canEditCurrentRoom()) {
+      if (activeSpace === 'home' && isGuest?.()) {
+        requireAuth?.('登录后即可自由装修并保存自己的专属小屋');
+        return;
+      }
+      showBanner(isInAnyCabin() ? '只有小屋主人可以装修该小屋' : '仅社长或社团管理员可进行大厅装修');
       return;
     }
     resetAiArchForScope(currentArchScopeKey());
-    if (initialMode === 'soft' || initialMode === 'add_prop') {
-      decoWorkMode = 'soft';
-    } else if (initialMode === 'hard' || initialMode === 'region_edit' || initialMode === 'generate' || initialMode === 'refine') {
-      decoWorkMode = 'hard';
-    }
     closeStageQuickBar();
     rightMode = 'deco_studio';
     decoSaveTplOpen = false;
-    // 进入装修自动同步 3D 状态：硬装默认开启框选网格，软装默认家具直拖与旋转
+    setMobileDrawer(false);
+    // 进入星布谷地式全屏沉浸装修模式：隐藏右侧栏，3D 房间占满全屏，底栏悬浮家具与墙地抽屉
+    if (overlay) overlay.classList.add('is-cozy-deco');
     if (stage) {
+      stage.setRegionSelectMode?.(false);
       if (!stage.isEditMode?.()) stage.setEditMode(true);
-      stage.setRegionSelectMode?.(decoWorkMode === 'hard');
     }
-    ensureRoomTemplatesLoaded();
-    ensurePropLibraryLoaded();
-    ensurePanelVisible();
+    cozyDecoCtrl?.open?.(initialMode === 'themes' ? { tab: 'themes' } : {});
     renderDecoToolbar();
     syncStageControls();
-    renderAllRight();
+    requestAnimationFrame(() => {
+      stage?.handleResize?.();
+      setTimeout(() => stage?.handleResize?.(), 120);
+    });
   }
 
   function openClubSettings() {
@@ -1565,6 +1499,7 @@ export function createVirtualCommunityUI(opts) {
       showBanner('仅社长或社团管理员可管理社团设置');
       return;
     }
+    if (cozyDecoCtrl?.isActive?.()) leaveDecoStudio('club_settings');
     rightMode = 'club_settings';
     ensurePanelVisible();
     setMobileDrawer(false);
@@ -1572,6 +1507,8 @@ export function createVirtualCommunityUI(opts) {
   }
 
   function leaveDecoStudio(nextMode = 'channel') {
+    cozyDecoCtrl?.close?.();
+    if (overlay) overlay.classList.remove('is-cozy-deco');
     if (stage?.isRegionSelectMode?.()) stage.setRegionSelectMode(false);
     if (stage?.isEditMode?.()) stage.setEditMode(false);
     propLib.open = false;
@@ -1582,6 +1519,10 @@ export function createVirtualCommunityUI(opts) {
     renderDecoToolbar();
     syncStageControls();
     renderAllRight();
+    requestAnimationFrame(() => {
+      stage?.handleResize?.();
+      setTimeout(() => stage?.handleResize?.(), 120);
+    });
   }
 
   function openAiArchitect(initialMode = null) {
@@ -1697,62 +1638,15 @@ export function createVirtualCommunityUI(opts) {
     }
   }
 
-  function openStageChatRoom(channelId) {
-    const club = activeClubDetail?.club;
-    const chatCh = activeSpace === 'plaza' ? null : getClubChatChannel(club);
-    const targetCid = activeSpace === 'plaza'
-      ? 0
-      : (chatCh ? Number(chatCh.id) : (Number(channelId) || 0));
-    activeChannelId = targetCid;
-    if (isMobilePortraitVc()) {
-      rightMode = 'channel';
-      setPanelMode('collapsed');
-    } else if (panelMode === 'collapsed' && isWideDesktopVc()) {
-      setPanelMode('peek');
-    }
-    stageChatOpen = true;
-    stageActionTrayOpen = false;
-    closeStageQuickBar();
-    renderSidebar();
+  function openStageChatRoom() {
+    // 社区与社团内已取消聊天功能
+    stageChatOpen = false;
     syncStageBottomDock();
-    loadChannelMessages(targetCid);
-    if (canAct && domStageChatInp && !domStageChatInp.disabled && !isMobilePortraitVc()) {
-      requestAnimationFrame(() => domStageChatInp.focus());
-    }
   }
 
-  async function openChannelBoard(channelId) {
-    if (activeSpace !== 'club' || !activeClubDetail?.club) return;
-    const chs = activeClubDetail.club.channels || [];
-    const ch = chs.find((x) => Number(x.id) === Number(channelId));
-    if (!ch) return;
-    if (isClubStageChatChannel(ch, activeClubDetail.club)) {
-      openStageChatRoom(ch.id);
-      return;
-    }
-    const cid = Number(ch.id);
-    rightMode = 'channel_board';
-    boardChannelId = cid;
-    boardMessages = [];
-    boardLoading = true;
-    replyToMsg = null;
-    ensurePanelVisible();
-    renderAllRight();
-    try {
-      const codeParam = clubVisitQuery('&');
-      const r = await api(`/api/vc/channels/${cid}/messages?limit=50${codeParam}`);
-      if (Number(boardChannelId) === cid) {
-        boardMessages = r?.messages || [];
-        boardLoading = false;
-        if (rightMode === 'channel_board') renderMain();
-      }
-    } catch (e) {
-      if (Number(boardChannelId) === cid) {
-        boardLoading = false;
-        showBanner(e.message || `加载「${ch.name}」失败`);
-        if (rightMode === 'channel_board') renderMain();
-      }
-    }
+  async function openChannelBoard() {
+    // 社团发言与公告功能已取消
+    returnFromMainPanel();
   }
 
   function setPanelCollapsed(on) {
@@ -1777,7 +1671,7 @@ export function createVirtualCommunityUI(opts) {
       if (nearbyInteractTarget && !isEditingNow) {
         if (nearbyInteractTarget.targetType === 'prop') {
           const p = nearbyInteractTarget.data || nearbyInteractTarget.prop;
-          domNearChip.textContent = `${p?.icon || '⚡'} ${p?.short || p?.title || '交互'}`;
+          domNearChip.textContent = p?.short || p?.title || '交互';
         } else {
           const c = nearbyInteractTarget.data || nearbyInteractTarget;
           domNearChip.textContent = c.displayName || (c.kind === 'butler' ? '社团虚拟人' : 'AI分身');
@@ -1809,7 +1703,7 @@ export function createVirtualCommunityUI(opts) {
     if (overlay) return;
     overlay = el('div', 'vc-overlay');
     overlay.id = 'vc-overlay';
-    overlay.setAttribute('aria-label', 'hibuaa 虚拟社区');
+    overlay.setAttribute('aria-label', 'CampusSuite 虚拟社区');
 
     // 阻止滚轮/拖拽穿透到底层主校园 3D 视图
     for (const evt of ['pointerdown', 'pointermove', 'wheel']) {
@@ -1819,9 +1713,9 @@ export function createVirtualCommunityUI(opts) {
     // 社区 3D 舞台返回/动作按钮下方无框滚动白字公告（透明无底框、零遮挡点击）
     const noticeBar = el('div', 'vc-official-notice');
     noticeBar.setAttribute('role', 'status');
-    noticeBar.setAttribute('aria-label', '社区公告');
+    noticeBar.setAttribute('aria-label', '官方公告');
     const noticeTrack = el('div', 'vc-official-notice-track');
-    const noticeMsg = '社区公告：欢迎体验 Campus Open Suite 开源虚拟广场、社团大礼堂与插卡式共创空间！';
+    const noticeMsg = 'Campus Open Suite · 开源 3D 水彩像素校园社区与虚拟自习空间（支持全屏小屋装修与番茄目标专注）';
     noticeTrack.append(
       el('span', 'vc-official-notice-txt', noticeMsg),
       el('span', 'vc-official-notice-txt', noticeMsg),
@@ -1833,6 +1727,7 @@ export function createVirtualCommunityUI(opts) {
     domBody.dataset.mobilePane = 'stage';
 
     const leftStage = el('section', 'vc-left-stage');
+    domLeftStage = leftStage;
     const canvasWrap = el('div', 'vc-stage-canvas-wrap');
     const overhead = el('div', 'vc-stage-overhead');
     domStageHud = el('div', 'vc-stage-hud');
@@ -1864,7 +1759,7 @@ export function createVirtualCommunityUI(opts) {
     };
 
     // 手机端 3D 场景右上角快捷切入社团面板按钮（桌面端自动隐藏）
-    domStageMobSwitch = el('button', 'vc-stage-mob-switch', '💬 社团');
+    domStageMobSwitch = el('button', 'vc-stage-mob-switch', '社团');
     domStageMobSwitch.type = 'button';
     domStageMobSwitch.onclick = () => setMobilePane('discord');
 
@@ -1970,7 +1865,7 @@ export function createVirtualCommunityUI(opts) {
     const fireSingleTapInteract = () => {
       lastInteractFireMs = performance.now();
       const ok = stage?.triggerInteract();
-      if (!ok) showBanner('附近暂无可交互对象，可走近 NPC/宠物或切到底部「频道」');
+      if (!ok) showBanner('附近暂无可交互对象，可走近家具或传送门交互');
     };
     domNearChip = el('div', 'vc-near-chip', '');
     domNearChip.hidden = true;
@@ -2001,9 +1896,9 @@ export function createVirtualCommunityUI(opts) {
     mobActs.append(domNearChip, domBtnInteract);
     domMobControls.append(joyBase, mobActs);
 
-    // 底部居中与大地图 1:1 统一风格的「聊天 + 动作」无缝组合坞（全屏 3D 广场/社团大厅也能直接聊天冒泡与做动作！）
+    // 底部居中仅保留「动作」坞（社区内已全面关闭聊天与冒泡）
     domStageChatDock = el('section', 'vc-stage-chat-dock');
-    domStageChatDock.setAttribute('aria-label', '社区聊天与互动动作');
+    domStageChatDock.setAttribute('aria-label', '角色互动动作');
 
     domStageCmdHandles = el('div', 'bottom-cmd-handles vc-stage-cmd-handles');
     domStageActionTray = el('div', 'action-tray vc-stage-action-tray');
@@ -2012,39 +1907,7 @@ export function createVirtualCommunityUI(opts) {
     domStageActionTray.hidden = true;
 
     const handleRow = el('div', 'bottom-handle-row');
-    domStageChatHandle = el('button', 'chat-handle vc-stage-chat-handle');
-    domStageChatHandle.type = 'button';
-    domStageChatHandle.title = '点击打开聊天框';
-    domStageChatHandle.setAttribute('aria-expanded', 'false');
-    domStageChatHandle.innerHTML = `<svg class="chat-bubble-ico" viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true">`
-      + `<rect x="2" y="2" width="12" height="9" fill="#091824"/>`
-      + `<rect x="1" y="3" width="14" height="7" fill="#091824"/>`
-      + `<rect x="3" y="11" width="4" height="2" fill="#091824"/>`
-      + `<rect x="2" y="13" width="2" height="2" fill="#091824"/>`
-      + `<rect x="2" y="3" width="12" height="7" fill="#d8f2fc"/>`
-      + `<rect x="3" y="10" width="3" height="2" fill="#d8f2fc"/>`
-      + `<rect x="3" y="3" width="10" height="1" fill="#ffffff"/>`
-      + `<rect x="4" y="6" width="2" height="2" fill="#1d8db8"/>`
-      + `<rect x="7" y="6" width="2" height="2" fill="#1d8db8"/>`
-      + `<rect x="10" y="6" width="2" height="2" fill="#1d8db8"/>`
-      + `</svg>`;
-    domStageChatHandle.onclick = () => {
-      stageChatOpen = !stageChatOpen;
-      if (stageChatOpen) {
-        stageLastBottomTab = 'chat';
-        stageActionTrayOpen = false;
-        closeStageQuickBar();
-        const cid = activeSpace === 'plaza' ? 0 : (getClubChatChannel()?.id || activeChannelId || 0);
-        loadChannelMessages(cid);
-      } else {
-        renderSidebar();
-      }
-      syncStageBottomDock();
-      if (stageChatOpen && canAct && domStageChatInp && !domStageChatInp.disabled) {
-        requestAnimationFrame(() => domStageChatInp.focus());
-      }
-    };
-
+    domStageChatHandle = null;
     domStageActionHandle = el('button', 'action-handle vc-stage-action-handle');
     domStageActionHandle.type = 'button';
     domStageActionHandle.title = isMobileTouchUI() ? '角色动作' : '角色动作（快捷键 B / 1-8）';
@@ -2062,87 +1925,26 @@ export function createVirtualCommunityUI(opts) {
 
     domStageDockToggle = el('button', 'dock-chev-handle vc-stage-dock-toggle');
     domStageDockToggle.type = 'button';
-    domStageDockToggle.title = '展开/收起面板';
+    domStageDockToggle.title = '展开/收起动作栏';
     domStageDockToggle.setAttribute('aria-expanded', 'false');
     domStageDockToggle.innerHTML = '<span class="chat-handle-chev" aria-hidden="true"></span>';
     domStageDockToggle.onclick = () => {
-      if (stageChatOpen || stageActionTrayOpen) {
-        stageChatOpen = false;
-        stageActionTrayOpen = false;
-        renderSidebar();
-      } else if (stageLastBottomTab === 'action') {
-        stageActionTrayOpen = true;
-        closeStageQuickBar();
-      } else {
-        stageChatOpen = true;
-        closeStageQuickBar();
-        const cid = activeSpace === 'plaza' ? 0 : (getClubChatChannel()?.id || activeChannelId || 0);
-        loadChannelMessages(cid);
-      }
+      stageChatOpen = false;
+      stageActionTrayOpen = !stageActionTrayOpen;
+      if (stageActionTrayOpen) closeStageQuickBar();
       syncStageBottomDock();
     };
 
-    handleRow.append(domStageChatHandle, domStageActionHandle, domStageDockToggle);
+    handleRow.append(domStageActionHandle, domStageDockToggle);
     domStageCmdHandles.append(handleRow);
 
     const stageChatPanel = el('div', 'chat-panel vc-stage-chat-panel');
-    domStageChatPane = el('div', 'chat-pane vc-stage-chat-pane');
-    domStageChatPane.hidden = true;
-    domStageChatRooms = el('div', 'vc-stage-room-bar');
-    domStageChatHist = el('div', 'chat-history vc-stage-chat-hist');
-    domStageChatHist.setAttribute('role', 'log');
-    domStageChatHist.setAttribute('aria-live', 'polite');
-
-    const stageChatForm = el('form', 'vc-stage-chat-form');
-    domStageChatInp = el('input', 'vc-stage-chat-inp');
-    domStageChatInp.type = 'text';
-    domStageChatInp.maxLength = 600;
-    domStageChatInp.placeholder = '输入聊天内容…（同时头顶冒泡）';
-    stopInputKeyLeak(domStageChatInp);
-    domStageChatInp.addEventListener('focus', () => {
-      if (!canAct) {
-        domStageChatInp.blur();
-        if (isGuest && isGuest()) requireAuth?.('登录后即可在社区聊天发言');
-        else openVerify?.();
-      }
-    });
-    domStageChatSend = el('button', 'vc-btn primary sm vc-stage-chat-send', '发送');
-    domStageChatSend.type = 'submit';
-    stageChatForm.onsubmit = async (e) => {
-      e.preventDefault();
-      if (!canAct) {
-        if (isGuest && isGuest()) requireAuth?.('登录后即可在社区聊天发言');
-        else openVerify?.();
-        return;
-      }
-      const isVisitorClub = activeSpace === 'club' && Boolean(activeClubDetail?.isVisitor || activeClubDetail?.club?.isVisitor);
-      if (isVisitorClub) {
-        showBanner('当前为参观模式，加入该社团后即可在此发言');
-        return;
-      }
-      const text = domStageChatInp.value.trim();
-      if (!text) return;
-      const cid = activeSpace === 'plaza' ? 0 : (getClubChatChannel()?.id || activeChannelId || 0);
-      domStageChatSend.disabled = true;
-      try {
-        const r = await api(`/api/vc/channels/${cid}/messages`, { content: text });
-        domStageChatInp.value = '';
-        if (r?.message && !activeMessages.some((m) => m.id === r.message.id)) {
-          activeMessages.push(r.message);
-          if (cid === 0) plazaMessages = activeMessages;
-        }
-        stage?.showSpeechBubble('self', text);
-        if (sendWsPacket) sendWsPacket({ t: 'vsay', s: text.slice(0, 60) });
-        syncStageBottomDock();
-      } catch (err) {
-        showBanner(err.message || '发送失败');
-      } finally {
-        domStageChatSend.disabled = false;
-      }
-    };
-    stageChatForm.append(domStageChatInp, domStageChatSend);
-    domStageChatPane.append(domStageChatRooms, domStageChatHist, stageChatForm);
-    stageChatPanel.append(domStageChatPane, domStageActionTray);
+    domStageChatPane = null;
+    domStageChatRooms = null;
+    domStageChatHist = null;
+    domStageChatInp = null;
+    domStageChatSend = null;
+    stageChatPanel.append(domStageActionTray);
     domStageChatDock.append(domStageCmdHandles, stageChatPanel);
 
     leftStage.append(canvasWrap, overhead, domModelGizmo, domStageHud, domStageTopLeft, domStageMobSwitch, domDecoBar, noticeBar, domQuickBar, domStageChatDock, domStageHint, domMobControls);
@@ -2194,7 +1996,11 @@ export function createVirtualCommunityUI(opts) {
       container: canvasWrap,
       overheadLayer: overhead,
       getPlayerOutfit,
-      getPlayerName: () => getMe()?.name || '游客',
+      getPlayerName: () => '',
+      getPlayerSeed: () => getMe()?.pixelCodeSeed || String(getMe()?.id || ''),
+      getFriendRemark: (uid) => resolveRemark(uid),
+      getSelfRemark: () => (typeof getSelfRemark === 'function' ? String(getSelfRemark() || '').trim() : ''),
+      isFriendUser: (uid) => Boolean(typeof isFriendUser === 'function' && isFriendUser(uid)),
       getMyUserId: () => getMe()?.id || 0,
       getTimePreset,
       getQuality,
@@ -2202,10 +2008,8 @@ export function createVirtualCommunityUI(opts) {
       getClickMove: () => Boolean(typeof getClickMove === 'function' && getClickMove()),
       isStageOccluded: () => isMobilePortraitVc() && panelMode === 'full' && rightMode !== 'deco_studio' && rightMode !== 'ai_architect',
       decodeSkinHash,
-      onSelectClone: (cloneData) => {
-        if (cloneData?.kind === 'butler') openButlerChat(cloneData.botId || 0);
-        else if (cloneData?.kind === 'recruit' && cloneData?.isClubRecruit) openClubRecruitBooth(cloneData);
-        else openVhChat(cloneData);
+      onSelectClone: () => {
+        // 已取消社团虚拟人与个人分身对话
       },
       onSelectRemote: (uid) => {
         if (uid > 0 && openUserProfile) openUserProfile(uid);
@@ -2223,6 +2027,7 @@ export function createVirtualCommunityUI(opts) {
         syncStageBottomDock();
         if (quickBarState?.kind === 'actions') renderStageQuickBar();
       },
+      onShowBanner: (msg) => showBanner?.(msg),
       onToggleActions: () => {
         stageActionTrayOpen = !stageActionTrayOpen;
         if (stageActionTrayOpen) {
@@ -2235,24 +2040,125 @@ export function createVirtualCommunityUI(opts) {
         syncStageControls();
         renderDecoToolbar();
         renderModelGizmo();
-        if (rightMode === 'deco_studio') renderMain();
+        if (cozyDecoCtrl?.isActive?.()) cozyDecoCtrl.render();
+        else if (rightMode === 'deco_studio') renderMain();
       },
       onLayoutDraftChange: () => {
         aiArch.dirty = true;
         renderDecoToolbar();
         renderModelGizmo();
-        if (rightMode === 'deco_studio') {
+        if (cozyDecoCtrl?.isActive?.()) {
+          cozyDecoCtrl.render();
+        } else if (rightMode === 'deco_studio') {
           const pill = domMain?.querySelector('.vc-deco-dirty-pill');
           if (pill) { pill.textContent = '未保存'; pill.classList.add('dirty'); }
         }
       },
       onRegionChange: () => {
         renderDecoToolbar();
-        if (rightMode === 'deco_studio' || rightMode === 'ai_architect') renderMain();
+        if (!cozyDecoCtrl?.isActive?.() && (rightMode === 'deco_studio' || rightMode === 'ai_architect')) renderMain();
       },
       canEditRoom: () => canEditCurrentRoom(),
       isDesignPanelOpen: () => rightMode === 'deco_studio' || rightMode === 'ai_architect',
       onDecoAnchor: (anchor) => updateModelGizmoPos(anchor),
+    });
+
+    studyCtrl = createStudyRoomController({
+      api,
+      showBanner,
+      getMe,
+      isGuest,
+      requireAuth,
+      sendWsPacket,
+      stageWrap: domLeftStage,
+      getStage: () => stage,
+      openUserProfile,
+      renderPixelAvatarEl,
+      onStudyTagsChanged: (tags) => { onStudyTagsChanged?.(tags); },
+      onStudyStatsChanged: (st) => { onStudyStatsChanged?.(st); },
+      onRoomTitleChanged: () => { syncStageControls(); renderSidebar(); },
+      onPanelRefreshRequest: () => { if (rightMode === 'study_room') renderAllRight(); },
+      onToggleStudyPanel: () => {
+        if (rightMode === 'study_room' && panelMode !== 'collapsed') {
+          setPanelMode('collapsed');
+        } else {
+          rightMode = 'study_room';
+          ensurePanelVisible();
+          renderAllRight();
+        }
+      },
+      onClosePanel: () => {
+        returnFromMainPanel();
+      },
+      onJumpToStudyRoom: async (roomKey = '', sitNearUserId = 0) => {
+        await enterStudyRoom(roomKey || '', { openPanel: true, sitNearUserId });
+      },
+      onReturnFromFloating: async (meta) => {
+        if (!open) {
+          if (meta?.kind === 'study') {
+            await openCommunity({ mode: 'study', roomKey: meta.roomKey || '' });
+          } else if (meta?.kind === 'group_hall' && meta.clubId) {
+            await openCommunity({ clubId: meta.clubId });
+          } else {
+            await openCommunity(null);
+          }
+        } else if (meta?.kind === 'study') {
+          await enterStudyRoom(meta.roomKey || '', { openPanel: true });
+        } else if (meta?.kind === 'group_hall' && meta.clubId) {
+          await enterClub(meta.clubId);
+        } else {
+          await enterHomeCabin({ collapse: false });
+        }
+        rightMode = 'study_room';
+        ensurePanelVisible();
+        renderAllRight();
+      },
+    });
+
+    cozyDecoCtrl = createCozyDecoController({
+      stageMount: domLeftStage,
+      api,
+      showBanner,
+      getStage: () => stage,
+      isGuest: () => Boolean(isGuest?.()),
+      isInAnyCabin: () => isInAnyCabin(),
+      getRoomMeta: () => {
+        const isCabin = isInAnyCabin();
+        const club = activeClubDetail?.club;
+        const land = isCabin ? getCurrentCabinLandProgress() : getCurrentClubLandProgress();
+        const tierId = isCabin
+          ? (activeRoomData?.room?.sizeTier || activeRoomData?.room?.roomLayout?.sizeTier || 'XS')
+          : (club?.roomLayout?.sizeTier || 'S');
+        return {
+          title: isCabin
+            ? (activeSpace === 'home' ? `我的小屋 · Lv.${land?.level || 1}` : '社员小屋装修')
+            : `小组自习室 · #${club ? formatClubNo(club) : ''}`,
+          isCabin,
+          tierId,
+          defaultTemplateId: isCabin
+            ? (activeRoomData?.room?.templateId || 'cozy_wood_home')
+            : (club?.templateId || 'buaa_classic'),
+          canUpgrade: Boolean(land?.canUpgrade),
+          unlockedTier: land?.unlockedTier || '',
+          onUpgrade: (targetTier) => {
+            if (isCabin) upgradeCurrentCabinTier(targetTier).then(() => cozyDecoCtrl?.render?.());
+            else upgradeClubHallLandTier(targetTier).then(() => cozyDecoCtrl?.render?.());
+          },
+        };
+      },
+      getUndoCount: () => aiArch.undoStack.length,
+      pushUndo: () => pushAiArchUndo(),
+      popUndo: () => aiArch.undoStack.pop(),
+      isDirty: () => Boolean(aiArch.dirty),
+      setDirty: (v) => { aiArch.dirty = Boolean(v); },
+      onSaveToCloud: async () => {
+        const ok = await saveCurrentDraftLayoutToCloud();
+        renderRail();
+        renderSidebar();
+        return ok;
+      },
+      onExit: () => leaveDecoStudio('channel'),
+      clampBlueprintToTier,
     });
   }
 
@@ -2262,7 +2168,7 @@ export function createVirtualCommunityUI(opts) {
       return;
     }
     if (activeSpace === 'club') {
-      enterPlaza('club_hub', { collapse: true });
+      enterStudyRoom('');
       return;
     }
     closeCommunity();
@@ -2272,11 +2178,18 @@ export function createVirtualCommunityUI(opts) {
     if (!domStageTopLeft) return;
     domStageTopLeft.textContent = '';
 
-    // 左上角严格一层一层返回：社员小屋 → 社团大厅 → 虚拟广场 → 校园大地图（不在社团里直接跳回校园）
-    const inCabin = activeSpace === 'club' && activeRoomId > 0 && Boolean(activeRoomData?.room);
+    // 左上角严格一层一层返回：社员小屋 → 小组自习室 → 自习室 / 校园大地图；顶层自习/小屋/广场一键返回校园
+    const inHome = activeSpace === 'home';
+    const inPlaza = activeSpace === 'plaza';
+    const inStudy = activeSpace === 'study';
+    const inCabin = (activeSpace === 'club' && activeRoomId > 0 && Boolean(activeRoomData?.room)) || (inHome && Boolean(activeRoomData?.room));
     const inClubHall = activeSpace === 'club' && !inCabin;
-    const backLbl = inCabin ? '‹ 返回大厅' : (inClubHall ? '‹ 返回广场' : '‹ 返回校园');
-    const backTip = inCabin ? '返回社团公共大厅' : (inClubHall ? '返回虚拟社区广场' : '返回校园大地图');
+    const backLbl = (inCabin && activeSpace === 'club')
+      ? '‹ 返回小组自习室'
+      : (inClubHall ? '‹ 返回自习室' : '‹ 返回校园');
+    const backTip = (inCabin && activeSpace === 'club')
+      ? '返回小组公共自习室'
+      : (inClubHall ? '返回全校自习室' : '返回校园大地图');
     const btnBack = el('button', 'map-back-btn vc-back-btn', backLbl);
     btnBack.type = 'button';
     btnBack.title = backTip;
@@ -2284,33 +2197,89 @@ export function createVirtualCommunityUI(opts) {
     btnBack.onclick = () => stepBackFromStage();
     domStageTopLeft.appendChild(btnBack);
 
-    // 社员独立小屋内：保留纯净「小屋装修」按钮（左上角返回键已统一回到社团大厅，不再并排双返回键）
+    // 个人小屋内保留「🍅 目标/番茄」「小屋装修 / 换风格 / 氛围光」；小组公共自习室内保留「🍅 目标/番茄」与「装修自习室」
     if (inCabin) {
+      const isDecoOpen = rightMode === 'deco_studio';
+      const isHomeStudyOpen = panelMode === 'full' && rightMode === 'study_room';
+      if (inHome && !isDecoOpen && !isHomeStudyOpen && !stage?.isEditMode?.()) {
+        const btnHomeStudy = el('button', 'map-back-btn vc-edit-btn active', studyCtrl?.isFocusing?.() ? '🍅 专注中' : '🍅 目标/番茄');
+        btnHomeStudy.type = 'button';
+        btnHomeStudy.title = '打开我的小屋目标清单与番茄时钟';
+        btnHomeStudy.onclick = () => {
+          rightMode = 'study_room';
+          ensurePanelVisible();
+          renderAllRight();
+        };
+        domStageTopLeft.appendChild(btnHomeStudy);
+      }
       if (canEditCurrentRoom()) {
-        const isDecoOpen = rightMode === 'deco_studio';
         const btnCabinDeco = el('button', `map-back-btn vc-edit-btn${isDecoOpen ? ' active' : ''}`, isDecoOpen ? '退出装修' : '小屋装修');
         btnCabinDeco.type = 'button';
         btnCabinDeco.onclick = () => (isDecoOpen ? leaveDecoStudio('channel') : openDecoStudio());
         domStageTopLeft.appendChild(btnCabinDeco);
+        if (!isDecoOpen) {
+          const btnThemes = el('button', 'map-back-btn vc-edit-btn vc-cabin-themes-btn', '换风格');
+          btnThemes.type = 'button';
+          btnThemes.title = '一键预览与切换 8 套理想个人小屋主题风格';
+          btnThemes.onclick = () => openDecoStudio('themes');
+          domStageTopLeft.appendChild(btnThemes);
+        }
+      }
+      if (!isDecoOpen) {
+        const curMood = stage?.getCabinLightOverride?.() || 'auto';
+        const moodInfo = {
+          auto:   { lbl: '氛围光：主题', next: 'day' },
+          day:    { lbl: '氛围光：暖阳', next: 'sunset' },
+          sunset: { lbl: '氛围光：黄昏', next: 'night' },
+          night:  { lbl: '氛围光：夜灯', next: 'auto' },
+        }[curMood] || { lbl: '氛围光：主题', next: 'day' };
+        const btnMood = el('button', `map-back-btn vc-cabin-mood-btn${curMood !== 'auto' ? ' active' : ''}`, moodInfo.lbl);
+        btnMood.type = 'button';
+        btnMood.title = '切换小屋氛围光效（主题默认 / 午后暖阳 / 暮色黄昏 / 深夜台灯）';
+        btnMood.onclick = () => {
+          stage?.setCabinLightOverride?.(moodInfo.next);
+          syncStageControls();
+        };
+        domStageTopLeft.appendChild(btnMood);
+      }
+    } else if (inClubHall) {
+      const isStudyPanelOpen = panelMode === 'full' && rightMode === 'study_room';
+      if (!isStudyPanelOpen && !stage?.isEditMode?.()) {
+        const btnOpenGroupStudy = el('button', 'map-back-btn vc-edit-btn active', studyCtrl?.isFocusing?.() ? '🍅 专注中' : '🍅 目标/番茄');
+        btnOpenGroupStudy.type = 'button';
+        btnOpenGroupStudy.onclick = () => {
+          rightMode = 'study_room';
+          ensurePanelVisible();
+          renderAllRight();
+        };
+        domStageTopLeft.appendChild(btnOpenGroupStudy);
+      }
+      if (canEditCurrentRoom()) {
+        const isDecoOpen = rightMode === 'deco_studio';
+        const btnHallDeco = el('button', `map-back-btn vc-edit-btn${isDecoOpen ? ' active' : ''}`, isDecoOpen ? '退出装修' : '装修自习室');
+        btnHallDeco.type = 'button';
+        btnHallDeco.onclick = () => (isDecoOpen ? leaveDecoStudio('channel') : openDecoStudio());
+        domStageTopLeft.appendChild(btnHallDeco);
       }
     } else if (panelCollapsed && rightMode === 'deco_studio' && canEditCurrentRoom()) {
-      // 全屏预览装修时提供一键返回右侧装修工作台
       const btnOpenDeco = el('button', 'map-back-btn vc-edit-btn active', '展开装修面板');
       btnOpenDeco.type = 'button';
       btnOpenDeco.onclick = () => setPanelCollapsed(false);
       domStageTopLeft.appendChild(btnOpenDeco);
     }
 
-    // 同步底部与大地图一致的「聊天 + 动作」无缝组合坞（动作按钮不再占左上角；公共大厅装修统一在侧栏「大厅装修」）
     syncStageBottomDock();
 
-    // 当前房间位置浮标（仅在收起面板全屏 3D 时展示）
+    // 当前房间位置浮标（小屋动态展示为「<备注名或HiUnia几何字符>的小屋」）
     if (panelCollapsed && activeSpace === 'club' && activeClubDetail?.club) {
       const roomPill = el('span', 'vc-room-pill');
       if (activeRoomId > 0 && activeRoomData?.room) {
-        roomPill.textContent = activeRoomData.room.name;
+        roomPill.append(
+          document.createTextNode(`${clubDisp(activeClubDetail.club)} · `),
+          createCabinTitleEl({ ...cabinTitleParams(activeRoomData.room), size: 'xs' }),
+        );
       } else {
-        roomPill.textContent = activeClubDetail.club.name;
+        roomPill.textContent = `${clubDisp(activeClubDetail.club)} · 小组自习室`;
       }
       domStageTopLeft.appendChild(roomPill);
     }
@@ -2323,10 +2292,12 @@ export function createVirtualCommunityUI(opts) {
       domStagePanelToggle.setAttribute('aria-label', lbl);
     }
 
+    // 全校自习室舞台顶部已有可点击的实时番茄胶囊（st-hud-timer），不再于左上角重复堆叠「🍅 番茄/搭子」按键
+
     if (domStageMobSwitch) {
-      domStageMobSwitch.textContent = activeSpace === 'club' && activeClubDetail?.club
-        ? `💬 ${activeClubDetail.club.name}`
-        : '💬 社团';
+      domStageMobSwitch.textContent = inStudy
+        ? '🍅 自习'
+        : (inHome ? '小屋' : (activeSpace === 'club' && activeClubDetail?.club ? `${clubDisp(activeClubDetail.club)}` : '社团'));
     }
     syncMobTabbar();
   }
@@ -2342,8 +2313,9 @@ export function createVirtualCommunityUI(opts) {
 
     const curAct = stage?.getSelfAction?.() || '';
     const actMeta = getCharacterActionMeta(curAct);
-    const anyOpen = stageChatOpen || stageActionTrayOpen;
-    const activeTab = stageActionTrayOpen ? 'action' : (stageChatOpen ? 'chat' : '');
+    stageChatOpen = false;
+    const anyOpen = stageActionTrayOpen;
+    const activeTab = stageActionTrayOpen ? 'action' : '';
     domStageChatDock.classList.toggle('open', anyOpen);
     if (activeTab) domStageChatDock.dataset.dockTab = activeTab;
     else delete domStageChatDock.dataset.dockTab;
@@ -2369,14 +2341,27 @@ export function createVirtualCommunityUI(opts) {
       if (stageActionTrayOpen) {
         domStageActionTray.textContent = '';
         const touchUI = isMobileTouchUI();
-        for (const a of CHARACTER_ACTIONS) {
+        const interactiveIds = new Set(['high_five', 'hand_hold']);
+        const orderedActs = [
+          ...CHARACTER_ACTIONS.filter((a) => a.id === 'call_wave'),
+          ...CHARACTER_ACTIONS.filter((a) => a.id !== 'call_wave' && !interactiveIds.has(a.id)),
+          ...CHARACTER_ACTIONS.filter((a) => interactiveIds.has(a.id)),
+        ];
+        for (const a of orderedActs) {
           const on = curAct === a.id;
-          const b = el('button', `action-btn${on ? ' active' : ''}`);
+          const isDuo = interactiveIds.has(a.id);
+          const noDuoTarget = isDuo && !(stage?.hasNearbyDuoPartner?.(3.6));
+          const kindCls = a.id === 'call_wave'
+            ? ' action-btn-call'
+            : (isDuo ? ' action-btn-interactive' : '');
+          const b = el('button', `action-btn${kindCls}${noDuoTarget ? ' is-no-target' : ''}${on ? ' active' : ''}`);
           b.type = 'button';
           b.dataset.action = a.id;
-          b.title = touchUI ? a.label : `${a.label}（快捷键 ${a.key}）`;
+          b.title = isDuo
+            ? `${a.label}（双人动作，需靠近另一位玩家）`
+            : ((!touchUI && a.key) ? `${a.label}（快捷键 ${a.key}）` : a.label);
           b.append(el('span', 'action-btn-lbl', a.label));
-          if (!touchUI) b.append(el('span', 'action-btn-key', a.key));
+          if (!touchUI && a.key) b.append(el('span', 'action-btn-key', a.key));
           b.onclick = () => {
             stage?.setSelfAction(a.id, { toggle: true });
             syncStageBottomDock();
@@ -2394,7 +2379,7 @@ export function createVirtualCommunityUI(opts) {
       } else if (activeClubDetail?.club) {
         const club = activeClubDetail.club;
         const chatCh = getClubChatChannel(club);
-        domStageChatRooms.appendChild(el('span', 'vc-stage-room-club', club.name));
+        domStageChatRooms.appendChild(el('span', 'vc-stage-room-club', clubDisp(club)));
         domStageChatRooms.appendChild(el('span', 'vc-stage-room-pill active', chatCh?.name || '综合大厅'));
       }
     }
@@ -2412,7 +2397,20 @@ export function createVirtualCommunityUI(opts) {
           const isMe = myUid > 0 && Number(m.userId) === myUid;
           const row = el('div', `chat-msg${isMe ? ' me' : ''}`);
           const ts = el('span', 'chat-msg-time', `${fmtTime(m.created)} `);
-          const nm = el('span', 'vc-stage-chat-name', `${m.isAi && m.aiLabel ? m.aiLabel : m.userName}：`);
+          const nm = el('span', 'vc-stage-chat-name');
+          if (m.isAi && m.aiLabel) {
+            nm.textContent = `${m.aiLabel}：`;
+          } else {
+            nm.appendChild(createIdentityEl({
+              userId: m.userId,
+              seed: m.pixelCodeSeed || String(m.userId || ''),
+              remark: isMe ? '' : resolveRemark(m.userId, m.userName),
+              isSelf: isMe,
+              selfLabel: '我',
+              size: 'xs',
+            }));
+            nm.appendChild(document.createTextNode('：'));
+          }
           row.append(ts, nm, document.createTextNode(m.content || ''));
           domStageChatHist.appendChild(row);
         }
@@ -2505,9 +2503,13 @@ export function createVirtualCommunityUI(opts) {
 
   function renderModelGizmo() {
     if (!domModelGizmo) return;
+    if (cozyDecoCtrl?.isActive?.()) {
+      domModelGizmo.hidden = true;
+      domModelGizmo.textContent = '';
+      return;
+    }
     const canShow = Boolean(
-      activeSpace === 'club'
-      && activeClubDetail?.club
+      (activeSpace === 'home' || (activeSpace === 'club' && activeClubDetail?.club))
       && canEditCurrentRoom()
       && (stage?.isEditMode?.() || rightMode === 'deco_studio' || rightMode === 'ai_architect')
     );
@@ -2587,9 +2589,16 @@ export function createVirtualCommunityUI(opts) {
 
   function renderDecoToolbar() {
     renderModelGizmo();
+    studyCtrl?.renderStageHud?.();
     if (!domDecoBar) return;
-    const isEditingNow = Boolean(activeSpace === 'club' && stage?.isEditMode() && activeClubDetail?.club && canEditCurrentRoom());
-    const isRegionPicking = Boolean(activeSpace === 'club' && stage?.isRegionSelectMode?.() && activeClubDetail?.club && canEditCurrentRoom());
+    if (cozyDecoCtrl?.isActive?.()) {
+      domDecoBar.hidden = true;
+      domDecoBar.textContent = '';
+      if (domMobControls) domMobControls.classList.add('is-editing');
+      return;
+    }
+    const isEditingNow = Boolean((activeSpace === 'home' || (activeSpace === 'club' && activeClubDetail?.club)) && stage?.isEditMode() && canEditCurrentRoom());
+    const isRegionPicking = Boolean((activeSpace === 'home' || (activeSpace === 'club' && activeClubDetail?.club)) && stage?.isRegionSelectMode?.() && canEditCurrentRoom());
     if (domMobControls) domMobControls.classList.toggle('is-editing', isEditingNow || isRegionPicking);
     if (!isEditingNow && !isRegionPicking) {
       domDecoBar.hidden = true;
@@ -2643,12 +2652,15 @@ export function createVirtualCommunityUI(opts) {
   }
 
   // 官方游戏方形圆角 Logo（纯扁平矢量 SVG，与社区深蓝青暖金视觉同源，导航轨与广场侧栏共用）
-  const GAME_LOGO_VALOR_SVG = `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-    <rect x="0.75" y="0.75" width="22.5" height="22.5" rx="4.8" fill="#10253a" stroke="#e6c268" stroke-width="1.4"/>
-    <path d="M1.8 18.4L12 14.1L22.2 18.4V19.2C22.2 21 21 22.2 19.2 22.2H4.8C3 22.2 1.8 21 1.8 19.2Z" fill="#091624"/>
-    <path d="M4.3 6.1L9.2 6.1L13.1 17.9L9.5 17.9Z" fill="#ff4d63"/>
-    <path d="M19.7 6.1L15.1 6.1L12.7 13.7L15.9 13.7Z" fill="#52d6ff"/>
-    <path d="M12 4.5L13.7 6.8L12 9.1L10.3 6.8Z" fill="#f5cf6b"/>
+  const GAME_LOGO_CATMOUSE_SVG = `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <rect x="0.75" y="0.75" width="22.5" height="22.5" rx="4.8" fill="#13293f" stroke="#ff9d3b" stroke-width="1.4"/>
+    <path d="M5.2 9.4L6.8 5.0L10.3 7.6H13.7L17.2 5.0L18.8 9.4C19.6 10.6 20 12.1 20 13.7C20 17.5 16.6 20.2 12 20.2C7.4 20.2 4 17.5 4 13.7C4 12.1 4.4 10.6 5.2 9.4Z" fill="#ff9d3b"/>
+    <path d="M6.8 6.8L8.9 8.4L6.3 9.3Z" fill="#ffd2a6"/>
+    <path d="M17.2 6.8L15.1 8.4L17.7 9.3Z" fill="#ffd2a6"/>
+    <circle cx="9.2" cy="13.2" r="1.25" fill="#13293f"/>
+    <circle cx="14.8" cy="13.2" r="1.25" fill="#13293f"/>
+    <path d="M10.7 15.6L12 16.7L13.3 15.6" stroke="#13293f" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="18.3" cy="17.8" r="3.1" fill="#42e0a4" stroke="#13293f" stroke-width="1.1"/>
   </svg>`;
   const GAME_LOGO_BEIJING1_SVG = `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
     <rect x="0.75" y="0.75" width="22.5" height="22.5" rx="4.8" fill="#16528e" stroke="#6cc8f5" stroke-width="1.4"/>
@@ -2703,14 +2715,37 @@ export function createVirtualCommunityUI(opts) {
     const railBackWrap = el('div', 'vc-rail-item vc-rail-back-wrap');
     const railBackBtn = el('button', 'vc-rail-btn vc-rail-back', '‹');
     railBackBtn.type = 'button';
-    const railBackTip = activeSpace === 'club' ? (activeRoomId > 0 ? '返回社团大厅' : '返回虚拟广场') : '返回校园';
+    const railBackTip = activeSpace === 'study'
+      ? '返回我的小屋'
+      : (activeSpace === 'club' ? (activeRoomId > 0 ? '返回社团大厅' : '返回我的小屋') : '返回校园');
     railBackBtn.title = railBackTip;
     railBackBtn.setAttribute('aria-label', railBackTip);
     railBackBtn.onclick = () => stepBackFromStage();
     railBackWrap.appendChild(railBackBtn);
     domRail.appendChild(railBackWrap);
 
-    // 顶：虚拟广场（广场公屏聊天已整合在 3D 广场底部，点「广场」直接回到清爽 3D 广场并收起右侧大面板）
+    // 顶：虚拟自习室（点「自习」默认直达 3D 自习室：番茄时钟 + 防切屏专注 + 找学习搭子 + 2~4人搭子小室）
+    addRailBtn({
+      text: '自习',
+      title: '虚拟自习室（番茄时钟 · 防切屏专注 · 找学习搭子）',
+      active: activeSpace === 'study' && !isVhMode && !isHubMode,
+      accent: '#f08252',
+      badgeDot: Boolean(studyCtrl?.isFocusing?.()),
+      cls: 'vc-rail-txt vc-rail-study',
+      onClick: () => enterStudyRoom(''),
+    });
+
+    // 我的小屋（自由装修、打卡成长、私人番茄自习）
+    addRailBtn({
+      text: '小屋',
+      title: '我的小屋（自由装修与私人番茄自习）',
+      active: activeSpace === 'home' && !isVhMode && !isHubMode,
+      accent: '#e6b868',
+      cls: 'vc-rail-txt plaza',
+      onClick: () => enterHomeCabin({ collapse: true }),
+    });
+
+    // 公共广场
     addRailBtn({
       text: '广场',
       title: '北航虚拟社区广场（公共广场与小游戏）',
@@ -2723,12 +2758,30 @@ export function createVirtualCommunityUI(opts) {
 
     domRail.appendChild(el('div', 'vc-rail-sep'));
 
+    // 默认常驻官方小游戏快捷入口：猫鼠校园
+    addRailBtn({
+      contentEl: mkGameLogoEl(GAME_LOGO_CATMOUSE_SVG),
+      label: '猫鼠校园',
+      title: '猫鼠校园（校园猫鼠追逐 · 实景饮料机特饮大作战）',
+      active: false,
+      accent: '#ff9d3b',
+      cls: 'vc-rail-game vc-rail-game-catmouse',
+      onClick: () => {
+        setMobileDrawer(false);
+        if (openShooterGame) openShooterGame();
+        else showBanner('正在加载「猫鼠校园」游乐场…');
+      },
+    });
+
+    domRail.appendChild(el('div', 'vc-rail-sep'));
+
     // 我加入的自建社团们（展示玩家自己设计的社团徽章图片 + 简称，绝无莫名其妙的通用图标）
     for (const c of myClubs) {
+      const cDisp = clubDisp(c);
       addRailBtn({
         contentEl: createClubBadgeEl(c, 'rail'),
-        label: getClubShortLabel(c.name),
-        title: `${c.name}（${c.memberCount || 1} 人 · ${getTemplateById(c.templateId).name}）`,
+        label: getClubShortLabel(c),
+        title: `社团 ${cDisp}（${c.memberCount || 1} 人 · ${getTemplateById(c.templateId).name}）`,
         active: activeSpace === 'club' && activeClubId === c.id && !isVhMode && !isHubMode,
         accent: c.accent || '#52c8f2',
         badgeDot: !!c.cloneInClub,
@@ -2761,12 +2814,12 @@ export function createVirtualCommunityUI(opts) {
     spacer.style.flex = '1';
     domRail.appendChild(spacer);
 
-    // 底部快捷工具（清晰纯文字按钮，零猜测成本）：好友 / 主页 / 分身
+    // 底部快捷工具（清晰纯文字按钮）：好友 / 主页（已取消个人 AI 分身功能）
     const fBadge = getFriendBadgeState ? getFriendBadgeState() : { pending: 0, online: 0 };
     if (toggleFriendsPanel) {
       addRailBtn({
         text: '好友',
-        title: fBadge.online > 0 ? `好友在线列表（${fBadge.online} 位好友在线）` : '好友在线列表（实时看好友位置与个性签名）',
+        title: fBadge.online > 0 ? `好友在线列表（${fBadge.online} 位好友在线）` : '好友在线列表',
         active: false,
         accent: '#5ce69a',
         numBadge: fBadge.pending > 0 ? (fBadge.pending > 9 ? '9+' : String(fBadge.pending)) : '',
@@ -2782,7 +2835,7 @@ export function createVirtualCommunityUI(opts) {
     if (openMyProfile) {
       addRailBtn({
         text: '主页',
-        title: '个人主页与学生卡（真实姓名/学院/届别/简介/社团/好友）',
+        title: '个人主页（形象证件照 / 性别 / 学院 / 社团）',
         active: false,
         accent: '#e6c268',
         cls: 'vc-rail-txt vc-rail-profile',
@@ -2792,16 +2845,6 @@ export function createVirtualCommunityUI(opts) {
         },
       });
     }
-
-    addRailBtn({
-      text: '分身',
-      title: '我的唯一 AI 分身（人设 · 大厅托管 · 记忆）',
-      active: isVhMode,
-      accent: '#52c8f2',
-      badgeDot: !!myVh?.enabled,
-      cls: 'vc-rail-txt vh',
-      onClick: () => openVhStudio('persona'),
-    });
   }
 
   // =========================================================================
@@ -2824,7 +2867,34 @@ export function createVirtualCommunityUI(opts) {
       return b;
     };
 
-    if (activeSpace === 'plaza') {
+    if (activeSpace === 'study') {
+      const info = studyCtrl?.getRoomInfo?.() || { title: '虚拟自习室', subtitle: '番茄专注 · 找学习搭子' };
+      const head = el('div', 'vc-sb-head');
+      head.appendChild(el('div', 'vc-sb-title', info.title || '虚拟自习室'));
+      domSidebar.appendChild(head);
+
+      const navSec = el('div', 'vc-sb-sec');
+      navSec.append(
+        mkItem('🍅', '番茄专注与目标', rightMode === 'study_room' && panelMode === 'full', '', () => {
+          rightMode = 'study_room';
+          ensurePanelVisible();
+          renderAllRight();
+        }),
+        mkItem('🪑', '一键找空位入座', false, '', () => {
+          const seat = stage?.sitOnStudySeat?.('');
+          if (seat?.seatId) {
+            studyCtrl?.onSeatChanged?.(seat.seatId);
+            showBanner(`已落座 ${seat.label}`);
+          }
+          setMobileDrawer(false);
+        }),
+        mkItem('‹', '返回我的小屋', false, '', () => enterHomeCabin({ collapse: true })),
+      );
+      domSidebar.appendChild(navSec);
+      return;
+    }
+
+    if (activeSpace === 'home' || activeSpace === 'plaza') {
       if (isMobilePortraitVc() && plazaSidebarSub === 'more_games') {
         const head = el('div', 'vc-sb-head vc-sb-subhead');
         const btnBack = el('button', 'vc-sb-back-btn', '‹ 返回');
@@ -2870,12 +2940,64 @@ export function createVirtualCommunityUI(opts) {
         return;
       }
 
+      const roomMeta = activeRoomData?.room || myHomeCabin;
+      const isPlazaSpace = activeSpace === 'plaza';
       const head = el('div', 'vc-sb-head');
-      head.appendChild(el('div', 'vc-sb-title', '开源虚拟广场'));
+      head.appendChild(el('div', 'vc-sb-title', isPlazaSpace
+        ? '北航虚拟广场'
+        : (roomMeta && !roomMeta.isGuestPreview ? `我的小屋 · Lv.${roomMeta.level || 1}` : '我的小屋')));
       domSidebar.appendChild(head);
 
       const navSec = el('div', 'vc-sb-sec');
+      if (isPlazaSpace) {
+        navSec.append(
+          mkItem('🏠', '回我的小屋', false, '', () => {
+            setMobileDrawer(false);
+            enterHomeCabin({ collapse: true });
+          }),
+          mkItem('🍅', '全校自习室', false, '番茄', () => {
+            setMobileDrawer(false);
+            enterStudyRoom('');
+          }),
+        );
+      } else {
+        navSec.append(
+          mkItem('🍅', '目标与番茄钟', panelMode === 'full' && rightMode === 'study_room', studyCtrl?.isFocusing?.() ? '专注' : '', () => {
+            setMobileDrawer(false);
+            rightMode = 'study_room';
+            ensurePanelVisible();
+            renderAllRight();
+          }),
+          mkItem('🛋️', '小屋装修', panelMode === 'full' && rightMode === 'deco_studio', roomMeta?.sizeTier || 'XS', () => {
+            setMobileDrawer(false);
+            openDecoStudio();
+          }),
+          mkItem('✨', '小屋打卡与设置', panelMode === 'full' && rightMode === 'cabin_settings', '', () => {
+            if (!canEditCurrentRoom()) {
+              requireAuth?.('登录后即可打卡升级并设置自己的专属小屋');
+              return;
+            }
+            setMobileDrawer(false);
+            rightMode = 'cabin_settings';
+            ensurePanelVisible();
+            renderAllRight();
+          }),
+          mkItem('🏛️', '虚拟广场', false, '', () => {
+            setMobileDrawer(false);
+            enterPlaza('club_hub', { collapse: true });
+          }),
+          mkItem('🍅', '全校自习室', false, '番茄', () => {
+            setMobileDrawer(false);
+            enterStudyRoom('');
+          }),
+        );
+      }
       navSec.append(
+        mkItem(mkGameLogoEl(GAME_LOGO_CATMOUSE_SVG), '猫鼠校园', false, '新', () => {
+          setMobileDrawer(false);
+          if (openShooterGame) openShooterGame();
+          else showBanner('正在加载「猫鼠校园」游乐场…');
+        }),
         mkItem('', '更多小游戏', !isMobilePortraitVc() && panelMode === 'full' && rightMode === 'plaza_more_games', '', () => {
           if (isMobilePortraitVc()) {
             plazaSidebarSub = 'more_games';
@@ -2896,7 +3018,7 @@ export function createVirtualCommunityUI(opts) {
         for (const c of myClubs) {
           const cb = el('button', 'vc-ch-item');
           cb.type = 'button';
-          cb.append(createClubBadgeEl(c, 'sm'), el('span', 'vc-ch-name', c.name));
+          cb.append(createClubBadgeEl(c, 'sm'), el('span', 'vc-ch-name vc-club-no-code', clubDisp(c)));
           cb.onclick = () => enterClub(c.id);
           mySec.appendChild(cb);
         }
@@ -2912,93 +3034,53 @@ export function createVirtualCommunityUI(opts) {
       return;
     }
 
-    // 紧凑社团头部：自定义徽章 + 名称 + 复制搜索码/设置
+    // 紧凑社团头部：徽章 + 唯一数字编号 + 一键复制编号
     const head = el('div', 'vc-sb-head');
     const titleRow = el('div', 'vc-sb-title-row');
+    const cNo = clubNoOf(club);
     const clubTitleEl = el('div', 'vc-sb-title vc-club-name');
-    clubTitleEl.append(createClubBadgeEl(club, 'sm'), el('span', 'vc-club-name-txt', club.name));
+    clubTitleEl.append(createClubBadgeEl(club, 'sm'), el('span', 'vc-club-name-txt vc-club-no-code', clubDisp(club)));
     titleRow.appendChild(clubTitleEl);
     const headActs = el('div', 'vc-sb-owner-acts');
-    const makeCopyIconSvg = (checked = false) => {
-      const ns = 'http://www.w3.org/2000/svg';
-      const svg = document.createElementNS(ns, 'svg');
-      svg.setAttribute('viewBox', '0 0 16 16');
-      svg.setAttribute('width', '14');
-      svg.setAttribute('height', '14');
-      svg.setAttribute('fill', 'none');
-      svg.setAttribute('stroke', 'currentColor');
-      svg.setAttribute('stroke-width', '1.6');
-      svg.setAttribute('stroke-linecap', 'round');
-      svg.setAttribute('stroke-linejoin', 'round');
-      svg.setAttribute('aria-hidden', 'true');
-      if (checked) {
-        const p = document.createElementNS(ns, 'path');
-        p.setAttribute('d', 'M3.2 8.4L6.4 11.6L12.8 4.8');
-        svg.appendChild(p);
-      } else {
-        const r1 = document.createElementNS(ns, 'rect');
-        r1.setAttribute('x', '5.5');
-        r1.setAttribute('y', '5.5');
-        r1.setAttribute('width', '8');
-        r1.setAttribute('height', '8');
-        r1.setAttribute('rx', '1.5');
-        const p2 = document.createElementNS(ns, 'path');
-        p2.setAttribute('d', 'M10.5 5.5V3.7A1.2 1.2 0 0 0 9.3 2.5H3.7A1.2 1.2 0 0 0 2.5 3.7V9.3A1.2 1.2 0 0 0 3.7 10.5H5.5');
-        svg.append(r1, p2);
-      }
-      return svg;
-    };
+    if (cNo) {
+      headActs.appendChild(createClubCopyBtn(cNo, {
+        compact: true,
+        onCopied: (no) => showBanner(`已复制社团编号：${no}`),
+      }));
+    }
     if (isVisitor) {
-      const btnBackPl = el('button', 'vc-copy-btn', '回广场');
+      const btnBackPl = el('button', 'vc-copy-btn', '回小屋');
       btnBackPl.type = 'button';
-      btnBackPl.onclick = () => enterPlaza('channel');
+      btnBackPl.onclick = () => enterHomeCabin({ collapse: true });
       headActs.appendChild(btnBackPl);
-    } else if (club.inviteCode) {
-      const btnCp = el('button', 'vc-sb-icon-btn vc-sb-copy-btn');
-      btnCp.type = 'button';
-      btnCp.title = `复制搜索码：${club.inviteCode}`;
-      btnCp.setAttribute('aria-label', `复制搜索码：${club.inviteCode}`);
-      btnCp.appendChild(makeCopyIconSvg(false));
-      btnCp.onclick = () => {
-        navigator.clipboard?.writeText(club.inviteCode).catch(() => {});
-        btnCp.textContent = '';
-        btnCp.appendChild(makeCopyIconSvg(true));
-        btnCp.classList.add('copied');
-        setTimeout(() => {
-          btnCp.textContent = '';
-          btnCp.appendChild(makeCopyIconSvg(false));
-          btnCp.classList.remove('copied');
-        }, 1200);
-        showBanner(`已复制搜索码：${club.inviteCode}`);
-      };
-      headActs.appendChild(btnCp);
     }
     if (headActs.childNodes.length) titleRow.appendChild(headActs);
     head.appendChild(titleRow);
     domSidebar.appendChild(head);
 
-    // 1) 空间层：物理 3D 空间（大厅 / 社员小屋；管理员选择大厅默认展开大厅装修，不再单独列一行「大厅装修」）
+    // 1) 空间层：小组公共大厅正式升级为「小组公共自习室」（保留自由装修与萌宠），社员小屋保持私人房间不变
     const rooms = Array.isArray(activeClubDetail.rooms) ? activeClubDetail.rooms : [];
-    const butler = activeClubDetail.butler || null;
-    const docCount = Number(activeClubDetail.docCount ?? club.docCount ?? 0);
-    const clubPet = activeClubDetail.petState?.pet || null;
-    const petNeedCare = clubPet && (clubPet.health < 50 || clubPet.hunger < 35 || clubPet.thirst < 35 || clubPet.mood < 35);
     const canManageClub = Boolean(!isVisitor && (club.myRole === 'owner' || club.myRole === 'admin' || activeClubDetail.canManageAi));
 
     const spaceSec = el('div', 'vc-sb-sec vc-sb-spaces');
     spaceSec.appendChild(el('div', 'vc-sb-label', '空间'));
 
     const hallActive = activeRoomId === 0 && (
-      rightMode === 'deco_studio'
-      || rightMode === 'ai_architect'
-      || (!canManageClub && rightMode === 'channel')
+      rightMode === 'study_room'
+      || rightMode === 'channel'
     );
-    spaceSec.appendChild(mkItem('', '大厅', hallActive, club.roomLayout?.sizeTier || 'M', () => {
-      enterPublicHall({ openDeco: canManageClub });
+    spaceSec.appendChild(mkItem('🍅', '小组公共自习室', hallActive, club.roomLayout?.sizeTier || 'M', () => {
+      enterPublicHall({ openStudyPanel: true });
     }));
 
+    if (canManageClub) {
+      spaceSec.appendChild(mkItem('🛋️', '装修自习室', activeRoomId === 0 && (rightMode === 'deco_studio' || rightMode === 'ai_architect'), '', () => {
+        enterPublicHall({ openDeco: true });
+      }));
+    }
+
     spaceSec.appendChild(mkItem(
-      '',
+      '🏠',
       '社员小屋',
       rightMode === 'room_corridor' || activeRoomId > 0,
       rooms.length ? String(rooms.length) : (canAct && !isVisitor ? '＋' : ''),
@@ -3006,11 +3088,10 @@ export function createVirtualCommunityUI(opts) {
     ));
     domSidebar.appendChild(spaceSec);
 
-    // 2) 社团管理层：社团设置（首位）/ 知识库 / 社团虚拟人 / 社团纳新
-    const mgmtSec = el('div', 'vc-sb-sec vc-sb-mgmt');
-    mgmtSec.appendChild(el('div', 'vc-sb-label', '社团管理'));
-
+    // 2) 社团管理层：仅保留社团设置（编号复制/公开开关/解散）
     if (canManageClub) {
+      const mgmtSec = el('div', 'vc-sb-sec vc-sb-mgmt');
+      mgmtSec.appendChild(el('div', 'vc-sb-label', '社团管理'));
       mgmtSec.appendChild(mkItem(
         '',
         '社团设置',
@@ -3018,136 +3099,77 @@ export function createVirtualCommunityUI(opts) {
         '',
         () => openClubSettings()
       ));
+      domSidebar.appendChild(mgmtSec);
     }
 
-    mgmtSec.appendChild(mkItem('', '知识库', rightMode === 'knowledge_base', docCount || '', () => openKnowledgeBase()));
-
-    const botsList = activeClubDetail.bots || (butler ? [butler] : []);
-    const activeBotCount = botsList.filter((b) => b.enabled).length;
-    if (activeBotCount > 0 || canManageClub) {
-      mgmtSec.appendChild(mkItem(
-        '',
-        '社团虚拟人',
-        rightMode === 'butler_chat' || rightMode === 'butler_settings',
-        botsList.length > 0 ? String(botsList.length) : '',
-        () => openButlerChat()
-      ));
-    }
-
-    mgmtSec.appendChild(mkItem(
-      '',
-      '社团纳新',
-      rightMode === 'club_recruit',
-      club.recruitEnabled ? '招新中' : '',
-      () => openClubRecruitPanel(),
-      club.recruitEnabled ? 'gold' : ''
-    ));
-    domSidebar.appendChild(mgmtSec);
-
-    // 3) 文字频道
-    const chSec = el('div', 'vc-sb-sec');
-    const chLabRow = el('div', 'vc-sb-label-row');
-    chLabRow.appendChild(el('span', 'vc-sb-label', '频道'));
-    if (!isVisitor && club.myRole === 'owner') {
-      const btnAddCh = el('button', 'vc-sb-plus', '＋');
-      btnAddCh.type = 'button';
-      btnAddCh.title = '新建频道';
-      btnAddCh.onclick = async () => {
-        const name = prompt('新频道名称：');
-        if (!name || !name.trim()) return;
-        try {
-          const r = await api(`/api/vc/clubs/${club.id}/channels`, { name: name.trim() });
-          if (r?.channel) {
-            activeClubDetail.club.channels.push(r.channel);
-            openChannelBoard(r.channel.id);
-          }
-        } catch (e) { showBanner(e.message || '创建失败'); }
-      };
-      chLabRow.appendChild(btnAddCh);
-    }
-    chSec.appendChild(chLabRow);
-
-    for (const ch of (club.channels || [])) {
-      const isChatCh = isClubStageChatChannel(ch, club);
-      const isAct = isChatCh
-        ? (stageChatOpen && activeSpace === 'club')
-        : (panelMode === 'full' && rightMode === 'channel_board' && Number(boardChannelId) === Number(ch.id));
-      chSec.appendChild(mkItem('', ch.name, isAct, '', () => {
-        if (isChatCh) openStageChatRoom(ch.id);
-        else openChannelBoard(ch.id);
-      }));
-    }
-    domSidebar.appendChild(chSec);
-
-    // 4) 成员列表（含社团宠物成员，与人同在成员区；大厅托管统一在「分身」界面管理）
+    // 3) 成员列表（仅在线 / 不在线两态 + 像素方块小人证件照头像 + 社团小猫咪/宠物成员）
+    const clubPet = activeClubDetail.petState?.pet || null;
+    const petNeedCare = Boolean(clubPet && (clubPet.health < 55 || clubPet.hunger < 40 || clubPet.thirst < 40 || clubPet.mood < 45));
     const memSec = el('div', 'vc-sb-sec vc-sb-members');
     const memList = activeClubDetail.members || [];
     const memHead = el('div', 'vc-sb-label vc-mem-hdr');
     memHead.appendChild(el('span', null, `成员 (${memList.length + (clubPet ? 1 : 0)})`));
     const memLegend = el('span', 'vc-mem-legend');
-    memLegend.title = '绿灯：本人在线 · 蓝灯：AI 托管中 · 灰灯：离线（虚拟与真实互斥，只能有一个在线）';
+    memLegend.title = '绿灯：在线 · 灰灯：不在线';
     memLegend.append(
-      el('span', 'vc-status-dot st-online'), el('span', null, '本人'),
-      el('span', 'vc-status-dot st-ai'), el('span', null, 'AI'),
-      el('span', 'vc-status-dot st-offline'), el('span', null, '离线'),
+      el('span', 'vc-status-dot st-online'), el('span', null, '在线'),
+      el('span', 'vc-status-dot st-offline'), el('span', null, '不在线'),
     );
     memHead.appendChild(memLegend);
     memSec.appendChild(memHead);
 
     const myUidNow = Number(getMe?.()?.id || 0);
     for (const m of memList) {
-      const st = m.presenceStatus
-        || (m.online ? 'online' : (m.isAiHosted ? 'ai' : 'offline'));
+      const st = (m.presenceStatus === 'online' || m.online) ? 'online' : 'offline';
+      const isSelfMem = Number(m.userId) === myUidNow;
+      const memRemark = isSelfMem ? '' : resolveRemark(m.userId, m.name);
       const row = el('div', `vc-mem-row vc-mem-row-flex st-${st}`);
       row.dataset.presence = st;
       row.dataset.uid = String(m.userId);
       const leftBtn = el('button', 'vc-mem-main-btn');
       leftBtn.type = 'button';
-      const stTip = st === 'online' ? '本人在线（绿灯）' : (st === 'ai' ? 'AI 托管中（蓝灯）' : '彻底不在线（灰灯）');
-      leftBtn.title = `${Number(m.userId) === myUidNow ? '我的主页' : `查看 ${m.name} 主页`} · ${stTip}`;
+      const stTip = st === 'online' ? '在线' : '不在线';
+      leftBtn.title = `${isSelfMem ? '我的主页' : `查看${memRemark || '社员'}主页`} · ${stTip}`;
+      if (renderPixelAvatarEl) {
+        const avEl = renderPixelAvatarEl({
+          id: m.userId,
+          avatar: m.avatar || null,
+          skin: m.skin || null,
+          presence: { status: st, online: st === 'online' },
+        }, 26, { width: 26, height: 32, showDot: true });
+        avEl.style.marginRight = '7px';
+        leftBtn.appendChild(avEl);
+      }
       const left = el('div', 'vc-mem-info');
       const nameRow = el('div', 'vc-mem-name-row');
-      const dot = el('span', `vc-status-dot st-${st}`);
-      dot.title = stTip;
-      nameRow.append(dot, el('span', 'vc-mem-name', m.name));
+      if (!renderPixelAvatarEl) {
+        const dot = el('span', `vc-status-dot st-${st}`);
+        dot.title = stTip;
+        nameRow.appendChild(dot);
+      }
+      const memNameWrap = el('span', 'vc-mem-name');
+      memNameWrap.appendChild(createIdentityEl({
+        userId: m.userId,
+        pixelId: isSelfMem ? (getMe?.()?.pixelId || m.pixelId || m.pixelCodeSeed || '') : (m.pixelId || m.pixelCodeSeed || ''),
+        seed: isSelfMem ? (getMe?.()?.pixelCodeSeed || m.pixelCodeSeed || String(m.userId || '')) : (m.pixelCodeSeed || String(m.userId || '')),
+        remark: memRemark,
+        isSelf: isSelfMem,
+        size: 'sm',
+      }));
+      nameRow.appendChild(memNameWrap);
       left.appendChild(nameRow);
 
       const tags = [];
       if (m.role === 'owner') tags.push('社长');
       else if (m.role === 'admin') tags.push('管理');
-      if (st === 'online') {
-        tags.push(m.inThisClub ? '在本社大厅' : '本人在线');
-      } else if (st === 'ai') {
-        tags.push(m.aiHostedInThisClub ? 'AI 大厅托管' : 'AI 托管中');
-      } else {
-        tags.push('离线');
-      }
+      tags.push(st === 'online' ? (m.inThisClub ? '在本社大厅' : '在线') : '不在线');
       left.appendChild(el('span', `vc-mem-tags st-${st}`, tags.join(' · ')));
       leftBtn.appendChild(left);
       leftBtn.onclick = () => {
-        if (Number(m.userId) === myUidNow && openMyProfile) openMyProfile('info');
+        if (isSelfMem && openMyProfile) openMyProfile('info');
         else if (openUserProfile) openUserProfile(m.userId);
       };
       row.appendChild(leftBtn);
-
-      if (st === 'ai' && m.vhEnabled) {
-        const aiBtn = el('button', 'vc-mem-ai-btn', '聊AI');
-        aiBtn.type = 'button';
-        aiBtn.title = `当前为 AI 托管中，点击与 ${m.vhName} 聊天`;
-        aiBtn.onclick = (e) => {
-          e.stopPropagation();
-          openVhChat({
-            ownerId: m.userId,
-            ownerName: m.name,
-            displayName: m.vhName,
-            title: m.vhTitle,
-            clubId: club.id,
-            clubName: club.name,
-            kind: 'club',
-          });
-        };
-        row.appendChild(aiBtn);
-      }
       memSec.appendChild(row);
     }
 
@@ -3219,21 +3241,14 @@ export function createVirtualCommunityUI(opts) {
     else if (rightMode === 'club_settings') renderClubSettingsView();
     else if (rightMode === 'create_cabin') renderCreateCabinView();
     else if (rightMode === 'cabin_settings') renderCabinSettingsView();
-    else if (rightMode === 'knowledge_base') renderKnowledgeBaseView();
-    else if (rightMode === 'channel_board') renderChannelBoardView();
-    else if (rightMode === 'butler_chat') renderButlerChatView();
-    else if (rightMode === 'butler_settings') renderButlerSettingsView();
-    else if (rightMode === 'guestbook') renderGuestbookView();
     else if (rightMode === 'room_corridor') renderRoomCorridorView();
     else if (rightMode === 'club_pet') renderClubPetView();
-    else if (rightMode === 'club_recruit') renderClubRecruitView();
-    else if (rightMode === 'recruit_booth' && plazaRecruitBooth) renderClubRecruitBoothView();
-    else if (rightMode === 'plaza_recruits') renderPlazaRecruitsView();
     else if (rightMode === 'plaza_more_games') renderPlazaMoreGamesView();
-    else if (rightMode === 'vh_chat' && activeVhChat) renderVhChatView();
-    else if (rightMode === 'vh_studio') renderVhStudioView();
+    else if (rightMode === 'study_room' && (activeSpace === 'home' || activeSpace === 'study' || (activeSpace === 'club' && activeRoomId === 0)) && studyCtrl) {
+      studyCtrl.renderPanel(domMain);
+    }
     else {
-      // 不再提供独立聊天窗口：广场与社团各频道统一走底部聊天坞，宽屏 PC 退回常开侧栏、手机退回 3D 场景
+      // 社团已取消发言、公告、知识库、虚拟人与留言板，默认收起右侧浮窗直享 3D 屋子与小屋
       if (panelMode === 'full') setPanelMode(defaultIdlePanelMode());
       return;
     }
@@ -3314,7 +3329,7 @@ export function createVirtualCommunityUI(opts) {
 
     const isAnn = ch.kind === 'announcement' || ch.name === '公告栏';
     const isAct = ch.name === '社团活动';
-    const icon = isAnn ? '📢 ' : (isAct ? '🎉 ' : '# ');
+    const icon = isAnn ? '' : (isAct ? '' : '# ');
     const defaultTopic = isAnn
       ? '社团重要通知、规章与招新公告'
       : (isAct ? '活动策划、约伴报名与成果分享' : '社团专题板块');
@@ -3351,11 +3366,30 @@ export function createVirtualCommunityUI(opts) {
       const myUid = getMe()?.id;
       const isVisitorClub = Boolean(activeClubDetail?.isVisitor || club.isVisitor);
       for (const msg of boardMessages) {
+        const isMeMsg = myUid > 0 && Number(msg.userId) === Number(myUid);
+        const msgRemark = isMeMsg ? '' : resolveRemark(msg.userId, msg.userName);
         const row = el('div', `vc-msg-row${msg.isAi ? ' is-ai' : ''}`);
-        const av = el('div', 'vc-msg-av', (msg.isAi ? '🤖' : (msg.userName || '?').slice(0, 1)));
+        const av = el('div', 'vc-msg-av', (msg.isAi ? '' : (msgRemark ? msgRemark.slice(0, 1) : '')));
         const body = el('div', 'vc-msg-body');
         const metaRow = el('div', 'vc-msg-meta');
-        metaRow.appendChild(el('span', 'vc-msg-author', msg.isAi && msg.aiLabel ? msg.aiLabel : msg.userName));
+        const authEl = el('span', 'vc-msg-author');
+        if (msg.isAi && msg.aiLabel) {
+          authEl.textContent = msg.aiLabel;
+        } else {
+          authEl.appendChild(createIdentityEl({
+            userId: msg.userId,
+            seed: msg.pixelCodeSeed || String(msg.userId || ''),
+            remark: msgRemark,
+            isSelf: isMeMsg,
+            selfLabel: '我',
+            size: 'sm',
+          }));
+          if (!isMeMsg && Number(msg.userId) > 0 && openUserProfile) {
+            authEl.style.cursor = 'pointer';
+            authEl.onclick = () => openUserProfile(msg.userId);
+          }
+        }
+        metaRow.appendChild(authEl);
         if (msg.isAi) metaRow.appendChild(el('span', 'vc-badge ai', 'AI分身'));
         else if (msg.vstatus === 'student') metaRow.appendChild(el('span', 'vc-badge stu', '北航在校生'));
         else if (msg.vstatus === 'alumni') metaRow.appendChild(el('span', 'vc-badge alu', '校友'));
@@ -3384,7 +3418,21 @@ export function createVirtualCommunityUI(opts) {
         body.appendChild(metaRow);
 
         if (msg.replyTo) {
-          body.appendChild(el('div', 'vc-msg-quote', `↩ ${msg.replyTo.userName}：${msg.replyTo.content}`));
+          const qEl = el('div', 'vc-msg-quote');
+          qEl.appendChild(document.createTextNode(''));
+          const repRm = msg.replyTo.userId ? resolveRemark(msg.replyTo.userId, msg.replyTo.userName) : String(msg.replyTo.userName || '');
+          if (repRm) {
+            qEl.appendChild(document.createTextNode(`${repRm}：${msg.replyTo.content}`));
+          } else {
+            qEl.appendChild(createIdentityEl({
+              userId: msg.replyTo.userId || 0,
+              seed: msg.replyTo.pixelCodeSeed || String(msg.replyTo.userId || ''),
+              remark: '',
+              size: 'xs',
+            }));
+            qEl.appendChild(document.createTextNode(`：${msg.replyTo.content}`));
+          }
+          body.appendChild(qEl);
         }
         body.appendChild(el('div', 'vc-msg-text', msg.content));
         row.append(av, body);
@@ -3398,15 +3446,15 @@ export function createVirtualCommunityUI(opts) {
     const isVisitorClub = Boolean(activeClubDetail?.isVisitor || club.isVisitor);
     const foot = el('div', 'vc-composer-wrap');
     if (!canAct) {
-      foot.appendChild(makeReadOnlyBar(isVisitorClub ? '👀 当前为凭搜索码参观模式（仅查看），完成北航身份认证并加入后可发布' : '', true));
+      foot.appendChild(makeReadOnlyBar(isVisitorClub ? '当前为凭搜索码参观模式（仅查看），完成北航身份认证并加入后可发布' : '', true));
       domMain.appendChild(foot);
       return;
     }
     if (isVisitorClub) {
       const vBar = el('div', 'vc-readonly-bar compact');
-      vBar.appendChild(el('span', 'vc-ro-txt', '👀 当前为参观模式，加入该社团后即可在此发布'));
+      vBar.appendChild(el('span', 'vc-ro-txt', '当前为参观模式，加入该社团后即可在此发布'));
       if (visitingCode) {
-        const bJoin = el('button', 'vc-btn primary sm', '✨ 加入该社团');
+        const bJoin = el('button', 'vc-btn primary sm', '加入该社团');
         bJoin.type = 'button';
         bJoin.onclick = () => joinClubByPayload({ inviteCode: visitingCode });
         vBar.appendChild(bJoin);
@@ -3554,7 +3602,6 @@ export function createVirtualCommunityUI(opts) {
 
     const scroll = el('div', 'vc-scroll-pane');
     const clubRecruits = plazaClones.filter((x) => x.kind === 'recruit');
-    const roamClones = plazaClones.filter((x) => x.kind !== 'recruit');
 
     const recSec = el('div', 'vc-recruit-sec');
     recSec.appendChild(el('div', 'vc-sec-h', `正在纳新的社团 (${clubRecruits.length})`));
@@ -3563,12 +3610,14 @@ export function createVirtualCommunityUI(opts) {
     } else {
       const grid = el('div', 'vc-card-grid');
       for (const cl of clubRecruits) {
+        const cNo = clubNoOf(cl);
         const card = el('div', 'vc-clone-card vc-recruit-card');
         const top = el('div', 'vc-cc-top');
-        const titleWrap = el('div', 'vc-recruit-card-title');
+        const titleWrap = el('div', 'vc-recruit-card-title vc-club-no-wrap');
         titleWrap.append(
-          createClubBadgeEl({ name: cl.clubName, icon: cl.clubIcon, badgeImg: cl.clubBadgeImg, accent: cl.clubAccent }, 'sm'),
-          el('span', 'vc-cc-name', cl.clubName),
+          createClubBadgeEl({ clubNo: cNo, icon: cl.clubIcon, badgeImg: cl.clubBadgeImg, accent: cl.clubAccent }, 'sm'),
+          el('span', 'vc-cc-name vc-club-no-code', `#${cNo}`),
+          createClubCopyBtn(cNo, { compact: true, onCopied: (no) => showBanner(`已复制社团编号：${no}`) }),
         );
         top.append(titleWrap, el('span', 'vc-badge gold', '纳新中'));
         card.appendChild(top);
@@ -3576,10 +3625,6 @@ export function createVirtualCommunityUI(opts) {
         if (cl.memberCount) subBits.push(`${cl.memberCount} 名成员`);
         if (cl.displayName) subBits.push(`值守：${cl.displayName}`);
         card.appendChild(el('div', 'vc-cc-sub', subBits.join(' · ') || '社团官方纳新摊位'));
-        card.appendChild(el('div', 'vc-cc-slogan', `「${cl.slogan}」`));
-        if (cl.recruitDesc) {
-          card.appendChild(el('div', 'vc-recruit-desc-snip', cl.recruitDesc));
-        }
         const acts = el('div', 'vc-cc-acts');
         const bAsk = el('button', 'vc-btn primary sm', canAct ? '了解与咨询' : '查看纳新');
         bAsk.type = 'button';
@@ -3609,30 +3654,6 @@ export function createVirtualCommunityUI(opts) {
       recSec.appendChild(grid);
     }
     scroll.appendChild(recSec);
-
-    if (roamClones.length) {
-      const roamSec = el('div', 'vc-recruit-sec');
-      roamSec.appendChild(el('div', 'vc-sec-h', `广场漫步的个人分身 (${roamClones.length})`));
-      const grid = el('div', 'vc-card-grid');
-      for (const cl of roamClones) {
-        const card = el('div', 'vc-clone-card');
-        const top = el('div', 'vc-cc-top');
-        top.appendChild(el('span', 'vc-cc-name', cl.displayName));
-        top.appendChild(el('span', 'vc-badge ai', '广场漫游'));
-        card.appendChild(top);
-        card.appendChild(el('div', 'vc-cc-sub', `主人：${cl.ownerName}${cl.title ? ` · ${cl.title}` : ''}`));
-        card.appendChild(el('div', 'vc-cc-slogan', `「${cl.slogan}」`));
-        const acts = el('div', 'vc-cc-acts');
-        const bChat = el('button', 'vc-btn primary sm', canAct ? '和它聊聊' : '查看名片');
-        bChat.type = 'button';
-        bChat.onclick = () => { stage?.focusClone(cl.cloneKey); openVhChat(cl); };
-        acts.appendChild(bChat);
-        card.appendChild(acts);
-        grid.appendChild(card);
-      }
-      roamSec.appendChild(grid);
-      scroll.appendChild(roamSec);
-    }
     domMain.appendChild(scroll);
   }
 
@@ -3675,17 +3696,19 @@ export function createVirtualCommunityUI(opts) {
   function renderClubRecruitView() {
     const club = activeClubDetail?.club;
     if (!club) return;
+    const cNo = clubNoOf(club);
     const d = (clubRecruitState.clubId === club.id && clubRecruitState.data) ? clubRecruitState.data : {
       clubId: club.id,
-      clubName: club.name,
+      clubNo: cNo,
+      clubName: cNo,
       clubIcon: club.icon,
       clubBadgeImg: club.badgeImg,
       clubAccent: club.accent,
       memberCount: club.memberCount || (activeClubDetail?.members?.length || 1),
-      inviteCode: club.inviteCode || '',
+      inviteCode: cNo,
       recruitEnabled: !!club.recruitEnabled,
-      recruitSlogan: club.recruitSlogan || '',
-      recruitDesc: club.recruitDesc || '',
+      recruitSlogan: '',
+      recruitDesc: '',
       recruitBotId: Number(club.recruitBotId || 0),
       bot: activeClubDetail?.recruitBot || activeClubDetail?.butler || null,
       bots: activeClubDetail?.bots || [],
@@ -3699,7 +3722,7 @@ export function createVirtualCommunityUI(opts) {
     back.onclick = () => returnFromMainPanel();
     const meta = el('div', 'vc-vh-meta');
     meta.append(
-      el('div', 'vc-main-title', `社团纳新 · ${club.name}`),
+      el('div', 'vc-main-title', `社团纳新 · #${cNo}`),
       el('div', 'vc-main-topic', d.recruitEnabled ? '全社官方纳新已开启，正在虚拟广场展示招新摊位' : '当前未开启广场纳新'),
     );
     hl.append(back, meta);
@@ -3722,7 +3745,7 @@ export function createVirtualCommunityUI(opts) {
     }
 
     if (d.canManage) {
-      // 有管理权限（社长 / 社团管理员）：可完整开关和配置全社纳新
+      // 有管理权限（社长 / 社团管理员）：开关全社纳新与选择值守 AI（社团不设自定义纳新文案）
       const formCard = el('div', 'vc-panel-card vc-recruit-manage-card');
       const cardHdr = el('div', 'vc-sec-row');
       cardHdr.append(
@@ -3736,26 +3759,7 @@ export function createVirtualCommunityUI(opts) {
       chkEn.type = 'checkbox';
       chkEn.id = 'vc-club-recruit-enabled';
       chkEn.checked = !!d.recruitEnabled;
-      enRow.append(chkEn, el('span', null, '开启社团广场纳新（在虚拟广场展示本社团官方纳新摊位，支持同学 AI 咨询与直接加入）'));
-
-      const inpSlogan = el('input', 'vc-input');
-      inpSlogan.id = 'vc-club-recruit-slogan';
-      inpSlogan.maxLength = 60;
-      inpSlogan.value = d.recruitSlogan || '';
-      inpSlogan.placeholder = `纳新标语（默认：欢迎加入「${club.name}」！点击了解社团纳新）`;
-      stopInputKeyLeak(inpSlogan);
-      const fSlogan = el('div', 'vc-field');
-      fSlogan.append(el('label', null, '广场纳新标语（显示在广场招新摊位与列表）'), inpSlogan);
-
-      const taDesc = el('textarea', 'vc-textarea');
-      taDesc.id = 'vc-club-recruit-desc';
-      taDesc.rows = 4;
-      taDesc.maxLength = 400;
-      taDesc.value = d.recruitDesc || '';
-      taDesc.placeholder = '填写社团招新简介、日常活动时间、招新要求或迎新福利，同学点击摊位与咨询 AI 纳新大使时都会看到…';
-      stopInputKeyLeak(taDesc);
-      const fDesc = el('div', 'vc-field');
-      fDesc.append(el('label', null, '社团纳新公告与要求（选填，最多 400 字）'), taDesc);
+      enRow.append(chkEn, el('span', null, '开启社团广场纳新（在虚拟广场展示本社团官方纳新摊位，支持同学直接加入）'));
 
       const selBot = el('select', 'vc-input');
       selBot.id = 'vc-club-recruit-bot';
@@ -3782,8 +3786,6 @@ export function createVirtualCommunityUI(opts) {
         try {
           const r = await api(`/api/vc/clubs/${club.id}/recruit`, {
             recruitEnabled: chkEn.checked,
-            recruitSlogan: inpSlogan.value.trim(),
-            recruitDesc: taDesc.value.trim(),
             recruitBotId: Number(selBot.value) || 0,
           }, 'PUT');
           if (r?.recruit) clubRecruitState.data = r.recruit;
@@ -3792,7 +3794,7 @@ export function createVirtualCommunityUI(opts) {
             myClubs = myClubs.map((x) => (x.id === r.club.id ? { ...x, ...r.club } : x));
           }
           if (Array.isArray(r?.plazaClones)) plazaClones = r.plazaClones;
-          showBanner(chkEn.checked ? `已开启「${club.name}」广场官方纳新！` : '已关闭社团广场纳新');
+          showBanner(chkEn.checked ? `已开启社团 #${cNo} 广场官方纳新！` : '已关闭社团广场纳新');
           renderAllRight();
         } catch (e) {
           showBanner(e.message || '保存社团纳新设置失败');
@@ -3807,10 +3809,9 @@ export function createVirtualCommunityUI(opts) {
       btnBotMgr.onclick = () => openButlerChat();
 
       actRow.append(btnSave, btnBotMgr);
-      formCard.append(enRow, fSlogan, fDesc, fBot, actRow);
+      formCard.append(enRow, fBot, actRow);
       scroll.appendChild(formCard);
     } else {
-      // 无管理权限（普通社员 / 访客）：只读展示全社纳新状态与公告
       const viewCard = el('div', 'vc-panel-card vc-recruit-readonly-card');
       const vTop = el('div', 'vc-sec-row');
       vTop.append(
@@ -3819,10 +3820,6 @@ export function createVirtualCommunityUI(opts) {
       );
       viewCard.appendChild(vTop);
       if (d.recruitEnabled) {
-        viewCard.appendChild(el('div', 'vc-cc-slogan', `「${d.recruitSlogan || `欢迎加入「${club.name}」！`}」`));
-        if (d.recruitDesc) {
-          viewCard.appendChild(el('div', 'vc-recruit-desc-full', d.recruitDesc));
-        }
         if (d.bot?.displayName) {
           viewCard.appendChild(el('div', 'vc-muted-tip', `广场值守纳新大使：${d.bot.displayName}`));
         }
@@ -3833,20 +3830,14 @@ export function createVirtualCommunityUI(opts) {
       scroll.appendChild(viewCard);
     }
 
-    if (d.inviteCode) {
+    if (cNo) {
       const invCard = el('div', 'vc-panel-card');
       const invRow = el('div', 'vc-sec-row');
       invRow.append(
-        el('div', 'vc-sec-h', `社团搜索 / 邀请码：${d.inviteCode}`),
+        el('div', 'vc-sec-h vc-club-no-code', `社团编号：#${cNo}`),
+        createClubCopyBtn(cNo, { onCopied: (no) => showBanner(`已复制社团编号：${no}`) }),
       );
-      const bCopy = el('button', 'vc-mini-btn primary', '复制邀请码');
-      bCopy.type = 'button';
-      bCopy.onclick = () => {
-        navigator.clipboard?.writeText(d.inviteCode).catch(() => {});
-        showBanner(`已复制社团邀请码：${d.inviteCode}`);
-      };
-      invRow.appendChild(bCopy);
-      invCard.append(invRow, el('div', 'vc-muted-tip', '同学可在社团中心凭此 8 位邀请码直接搜索、参观或加入本社团。'));
+      invCard.append(invRow, el('div', 'vc-muted-tip', '同学可在社团中心凭此数字编号直接搜索、参观或加入本社团。'));
       scroll.appendChild(invCard);
     }
 
@@ -3891,10 +3882,8 @@ export function createVirtualCommunityUI(opts) {
     const d = st.data;
     const cl = st.cloneData || {};
     const clubId = st.clubId;
-    const clubName = d?.clubName || cl.clubName || '社团';
-    const botName = d?.bot?.displayName || cl.displayName || `${clubName}纳新官`;
-    const slogan = d?.recruitSlogan || cl.slogan || `欢迎加入「${clubName}」！`;
-    const desc = d?.recruitDesc || cl.recruitDesc || d?.clubDescription || d?.clubTagline || '';
+    const cNo = clubNoOf(d || cl);
+    const botName = d?.bot?.displayName || cl.displayName || `社团 #${cNo} 纳新官`;
     const joined = Boolean(d?.joined || myClubs.some((c) => c.id === clubId));
 
     const head = el('div', 'vc-main-head vc-vh-head');
@@ -3903,8 +3892,13 @@ export function createVirtualCommunityUI(opts) {
     back.type = 'button';
     back.onclick = () => { rightMode = 'plaza_recruits'; renderAllRight(); };
     const meta = el('div', 'vc-vh-meta');
+    const tit = el('div', 'vc-main-title vc-club-no-wrap');
+    tit.append(
+      el('span', 'vc-club-no-code', `社团 #${cNo}`),
+      createClubCopyBtn(cNo, { compact: true, onCopied: (no) => showBanner(`已复制社团编号：${no}`) }),
+    );
     meta.append(
-      el('div', 'vc-main-title', `${clubName} · 官方纳新`),
+      tit,
       el('div', 'vc-main-topic', `${d?.memberCount || cl.memberCount || 1} 名成员 · 纳新值守：${botName}`),
     );
     hl.append(back, meta);
@@ -3929,11 +3923,6 @@ export function createVirtualCommunityUI(opts) {
     }
     head.append(hl, hr);
     domMain.appendChild(head);
-
-    const infoCard = el('div', 'vc-recruit-booth-info');
-    infoCard.appendChild(el('div', 'vc-recruit-booth-slogan', `「${slogan}」`));
-    if (desc) infoCard.appendChild(el('div', 'vc-recruit-booth-desc', desc));
-    domMain.appendChild(infoCard);
 
     const list = el('div', 'vc-vh-chat-list');
     if (st.loading) {
@@ -3993,21 +3982,11 @@ export function createVirtualCommunityUI(opts) {
           history: histCopy,
         });
         if (r?.needClientAi) {
-          const localCfg = getLocalAiCfg ? getLocalAiCfg() : null;
-          if (localCfg && localCfg.apiKey && Array.isArray(r.messages)) {
-            let replyText = await callLocalAiCompletion(r.messages, 0.72, 320);
-            try {
-              const g = await api('/api/moderation/llm', { stage: 'response', text: replyText });
-              if (g && g.blocked) replyText = g.advice || '抱歉，这个问题暂时不太方便回答，欢迎了解社团日常活动和招新信息～';
-            } catch {}
-            st.history.push({ role: 'assistant', content: replyText, ts: Date.now() });
-          } else {
-            st.history.push({
-              role: 'assistant',
-              content: `该社团暂未配置社团共用 AI Key，不过你可以直接查看上方纳新公告，或点击右上角「参观大厅」/「加入社团」来社团大厅认识大家！`,
-              ts: Date.now(),
-            });
-          }
+          st.history.push({
+            role: 'assistant',
+            content: r.reason || '当前免费 AI 额度暂不可用，可直接点击「参观大厅」或「加入社团」来社团大厅认识大家！',
+            ts: Date.now(),
+          });
         } else if (r?.reply) {
           st.history.push({ role: 'assistant', content: r.reply, ts: Date.now() });
         }
@@ -4028,8 +4007,8 @@ export function createVirtualCommunityUI(opts) {
     const head = el('div', 'vc-main-head');
     head.appendChild(el('div', 'vc-main-title', '社团中心'));
     head.appendChild(el('div', 'vc-main-topic', clubHubTab === 'create'
-      ? '自建专属 3D 社团空间，设计社团徽章，或用 DeepSeek 一句话生成'
-      : (canAct ? '输入 8 位社团搜索码 / 邀请码即可参观或加入社团' : '输入 8 位社团搜索码即可参观他人 3D 教室')));
+      ? '自建专属 3D 社团空间，由系统自动分配唯一数字编号'
+      : (canAct ? '输入社团数字编号即可搜索、参观或加入社团' : '输入社团数字编号即可参观他人 3D 教室')));
     domMain.appendChild(head);
 
     const tabs = el('div', 'vc-subtabs vc-hub-tabs');
@@ -4053,72 +4032,126 @@ export function createVirtualCommunityUI(opts) {
     else renderSearchJoinView({ embedded: true });
   }
 
-  // ---- C. 凭搜索码参观或加入社团 ----
+  // ---- C. 凭社团数字编号搜索、参观或加入社团 ----
   function renderSearchJoinView({ embedded = false } = {}) {
     if (!embedded) {
       const head = el('div', 'vc-main-head');
-      head.appendChild(el('div', 'vc-main-title', canAct ? '加入社团 · 搜索码直达' : '凭搜索码参观社团'));
+      head.appendChild(el('div', 'vc-main-title', canAct ? '加入社团 · 编号直达' : '凭社团编号参观'));
       head.appendChild(el('div', 'vc-main-topic', canAct
-        ? '输入 8 位社团搜索码 / 邀请码即可参观或加入社团'
-        : '游客与未认证用户可凭 8 位搜索码参观他人社团教室（仅查看）'));
+        ? '输入后台分配的社团数字编号即可搜索、参观或加入社团'
+        : '游客与未认证用户可凭社团数字编号参观他人社团教室（仅查看）'));
       domMain.appendChild(head);
     }
 
     const scroll = el('div', 'vc-scroll-pane');
 
-    // 搜索码直达（游客/未认证可凭搜索码参观教室；已认证用户可直接加入或先参观）
     const invBox = el('div', 'vc-panel-card');
-    invBox.appendChild(el('div', 'vc-sec-h', canAct ? '输入社团搜索码 / 邀请码' : '凭搜索码参观社团教室'));
+    invBox.appendChild(el('div', 'vc-sec-h', canAct ? '输入社团数字编号' : '凭社团数字编号参观教室'));
     const invRow = el('div', 'vc-inline-form');
     const inpCode = el('input', 'vc-input');
-    inpCode.maxLength = 12;
-    inpCode.placeholder = '输入 8 位社团搜索码（如 BUAA7K3M）';
+    inpCode.maxLength = 16;
+    inpCode.inputMode = 'numeric';
+    inpCode.placeholder = '输入社团数字编号（如 384921）';
     stopInputKeyLeak(inpCode);
+    const btnSearch = el('button', 'vc-btn', '搜索');
+    btnSearch.type = 'button';
     const btnVisit = el('button', canAct ? 'vc-btn' : 'vc-btn primary', '参观教室');
     btnVisit.type = 'button';
     btnVisit.onclick = () => {
       const code = inpCode.value.trim();
-      if (!code) return showBanner('请先输入 8 位社团搜索码');
+      if (!code) return showBanner('请先输入社团数字编号');
       visitClubByCode(code);
     };
-    invRow.append(inpCode);
+    invRow.append(inpCode, btnSearch);
     if (canAct) {
       const btnInv = el('button', 'vc-btn primary', '立即加入');
       btnInv.type = 'button';
       btnInv.onclick = () => {
         const code = inpCode.value.trim();
-        if (!code) return showBanner('请先输入搜索码/邀请码');
-        joinClubByPayload({ inviteCode: code });
+        if (!code) return showBanner('请先输入社团数字编号');
+        joinClubByPayload({ clubNo: code, inviteCode: code });
       };
       invRow.append(btnInv, btnVisit);
     } else {
       invRow.append(btnVisit);
     }
+    const resList = el('div', 'vc-card-grid');
+    resList.style.marginTop = '10px';
+    const doNumericSearch = async () => {
+      const q = inpCode.value.trim();
+      if (!q) { resList.textContent = ''; return; }
+      resList.textContent = '';
+      resList.appendChild(el('div', 'vc-muted-tip', '正在按社团编号检索…'));
+      try {
+        const r = await api(`/api/vc/clubs/search?q=${encodeURIComponent(q)}`);
+        const clubs = Array.isArray(r?.clubs) ? r.clubs : [];
+        resList.textContent = '';
+        if (!clubs.length) {
+          resList.appendChild(el('div', 'vc-muted-tip', `未找到编号包含「${q}」的社团`));
+          return;
+        }
+        for (const c of clubs) {
+          const cNo = clubNoOf(c);
+          const card = el('div', 'vc-clone-card');
+          const top = el('div', 'vc-cc-top');
+          const tw = el('div', 'vc-club-no-wrap');
+          tw.append(
+            createClubBadgeEl(c, 'sm'),
+            el('span', 'vc-cc-name vc-club-no-code', `#${cNo}`),
+            createClubCopyBtn(cNo, { compact: true, onCopied: (no) => showBanner(`已复制社团编号：${no}`) }),
+          );
+          top.append(tw, el('span', 'vc-badge', `${c.memberCount || 1} 人`));
+          card.appendChild(top);
+          const acts = el('div', 'vc-cc-acts');
+          if (c.joined) {
+            const bEnter = el('button', 'vc-btn primary sm', '进入社团');
+            bEnter.type = 'button';
+            bEnter.onclick = () => enterClub(c.id);
+            acts.appendChild(bEnter);
+          } else {
+            if (canAct) {
+              const bJ = el('button', 'vc-btn primary sm', '加入社团');
+              bJ.type = 'button';
+              bJ.onclick = () => joinClubByPayload({ clubNo: cNo, inviteCode: cNo, clubId: c.id });
+              acts.appendChild(bJ);
+            }
+            const bV = el('button', 'vc-btn sm', '参观大厅');
+            bV.type = 'button';
+            bV.onclick = () => visitClubByCode(cNo);
+            acts.appendChild(bV);
+          }
+          card.appendChild(acts);
+          resList.appendChild(card);
+        }
+      } catch (e) {
+        resList.textContent = '';
+        resList.appendChild(el('div', 'vc-muted-tip', e.message || '搜索失败'));
+      }
+    };
+    btnSearch.onclick = () => doNumericSearch();
     inpCode.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
-        const code = inpCode.value.trim();
-        if (!code) return;
-        if (canAct) joinClubByPayload({ inviteCode: code });
-        else visitClubByCode(code);
+        e.preventDefault();
+        doNumericSearch();
       }
     });
-    invBox.appendChild(invRow);
+    invBox.append(invRow, resList);
     scroll.appendChild(invBox);
 
     domMain.appendChild(scroll);
   }
 
-  // ---- D. 新建社团社区 & 玩家自定义社团徽章（图） & 预设模板 ----
+  // ---- D. 新建社团社区 & 玩家自定义社团徽章（图） & 预设模板（社团无自定义名称，由后台自动分配唯一数字编号） ----
   function renderCreateClubView({ embedded = false } = {}) {
     if (!embedded) {
       const head = el('div', 'vc-main-head');
       head.appendChild(el('div', 'vc-main-title', '新建玩家社区 & 分配虚拟社团教室'));
-      head.appendChild(el('div', 'vc-main-topic', '创建后即刻拥有专属 3D 校园风社团教室、Discord 频道与唯一搜索码'));
+      head.appendChild(el('div', 'vc-main-topic', '创建后由系统自动分配唯一数字编号（永久不重名）并即刻拥有专属 3D 社团空间'));
       domMain.appendChild(head);
     }
 
     if (!canAct) {
-      return renderVerifyGateCard('仅限已通过北航身份认证的用户创建社团', '完成学生/校友身份认证后，即可自建专属社团与 3D 社团教室、生成搜索码邀请同学参观或加入。');
+      return renderVerifyGateCard('仅限已通过北航身份认证的用户创建社团', '完成学生/校友身份认证后，即可自建专属社团与 3D 社团教室，并获得系统分配的唯一社团编号。');
     }
 
     const scroll = el('div', 'vc-scroll-pane');
@@ -4129,12 +4162,12 @@ export function createVirtualCommunityUI(opts) {
     const qqHead = el('div', 'vc-sec-row');
     qqHead.appendChild(el('span', 'vc-sec-h', '欢迎加入官方反馈 QQ 群，一起打磨社团功能！'));
     const qqNumWrap = el('div', 'vc-qq-pill-row');
-    qqNumWrap.appendChild(el('span', 'vc-qq-num', 'QQ 群：YOUR_COMMUNITY_GROUP'));
+    qqNumWrap.appendChild(el('span', 'vc-qq-num', 'QQ 群：0000000000'));
     const btnCopyQq = el('button', 'vc-mini-btn primary', '复制群号');
     btnCopyQq.type = 'button';
     btnCopyQq.onclick = () => {
-      navigator.clipboard?.writeText('YOUR_COMMUNITY_GROUP').catch(() => {});
-      showBanner('已复制官方交流反馈 QQ 群号：YOUR_COMMUNITY_GROUP，欢迎随时来提建议！');
+      copyTextToClipboard('0000000000');
+      showBanner('已复制官方交流反馈 QQ 群号：0000000000，欢迎随时来提建议！');
     };
     qqNumWrap.appendChild(btnCopyQq);
     qqHead.appendChild(qqNumWrap);
@@ -4149,7 +4182,7 @@ export function createVirtualCommunityUI(opts) {
     let pickedTpl = CLASSROOM_TEMPLATES[0].id;
     let pickedTier = 'M';
 
-    // DeepSeek 自然语言一键建社（1 句话同步生成社团资料 + 3 层 3D 空间 + 社团宠物）
+    // DeepSeek 自然语言一键建社（生成 3 层 3D 社团屋子；社团编号由后台自动分配）
     const aiCard = el('div', 'vc-panel-card vc-ai-create-card');
     const aiHead = el('div', 'vc-sec-row');
     aiHead.append(
@@ -4160,21 +4193,21 @@ export function createVirtualCommunityUI(opts) {
     aiTa.className = 'vc-input vc-ai-create-ta';
     aiTa.rows = 2;
     aiTa.maxLength = 600;
-    aiTa.placeholder = '描述想建的社团与空间（支持不要房子纯街道、大长桌、钢琴、猫爬架、遮阳伞、花瓶花盆、猫狗宠物）…';
+    aiTa.placeholder = '描述想建的 3D 空间布置风格（支持纯街道、大长桌、钢琴、猫爬架、遮阳伞、花瓶花盆等）…';
     stopInputKeyLeak(aiTa);
 
     const aiPresets = [
       {
-        label: '林荫咖啡街社',
-        text: '建一个学院路林荫咖啡滑板街社，不要房子只要纯室外柏油街道，摆手冲咖啡吧、复古饮品小推车、外摆遮阳伞桌、复古路灯、校园长椅、向日葵花瓶和绿园海棠花盆，养一只叫拿铁的大橘猫。',
+        label: '林荫咖啡街',
+        text: '建一个纯室外柏油街道空间，摆手冲咖啡吧、复古饮品小推车、外摆遮阳伞桌、复古路灯、校园长椅、向日葵花瓶和绿园海棠花盆。',
       },
       {
-        label: '航宇长桌工坊',
-        text: '建一个航宇创客与桌游工坊社（L档室内），放一张多人长桌套装、落地投影幕布、玻璃隔断、抬高木地台、后墙大格窗、航模工作台和书架知识库，养一只叫航宝的赤柴犬。',
+        label: '长桌创客室',
+        text: '建一个室内创客与桌游工坊空间，放一张多人长桌套装、落地投影幕布、玻璃隔断、抬高木地台、后墙大格窗、航模工作台和书架。',
       },
       {
-        label: '绿园撸猫诗社',
-        text: '建一个绿园露天草坪撸猫茶话诗社，不要房子只要纯室外草坪公园，放立式木质钢琴、多层实木猫爬架、室内景观树盆、橘猫窝、豆袋沙发、熏衣草花瓶和玫瑰花盆，养一只叫糯米的布偶猫。',
+        label: '露天草坪角',
+        text: '建一个纯室外草坪公园空间，放立式木质钢琴、多层实木猫爬架、室内景观树盆、豆袋沙发、熏衣草花瓶和玫瑰花盆。',
       },
     ];
     const aiChipRow = el('div', 'vc-chip-row');
@@ -4207,24 +4240,11 @@ export function createVirtualCommunityUI(opts) {
           autoCreate: true,
         });
         if (res?.needClientAi) {
-          const localCfg = getLocalAiCfg ? getLocalAiCfg() : null;
-          if (!localCfg || !localCfg.apiKey) {
-            throw new Error(res.reason || '未配置 DeepSeek API Key，请先在右上角设置中填写');
-          }
-          const rawText = await callLocalAiCompletion([
-            { role: 'system', content: res.systemPrompt },
-            { role: 'user', content: res.userPrompt },
-          ], localCfg, res.maxTokens || 3600);
-          res = await api('/api/vc/clubs/ai-generate-parse', {
-            rawText,
-            searchable: chkSearch.checked,
-            badgeImg: pickedBadgeImg,
-            autoCreate: true,
-          });
+          throw new Error(res.reason || '平台免费 AI 额度暂不可用，请稍后再试');
         }
         if (res?.club) {
           myClubs.push(res.club);
-          showBanner(`已建成「${res.club.name}」：${res.summary || '3D 空间已就绪'}`);
+          showBanner(`社团 #${clubNoOf(res.club)} 已建成：${res.summary || '3D 空间已就绪'}`);
           await enterClub(res.club.id);
         }
       } catch (e) {
@@ -4238,34 +4258,23 @@ export function createVirtualCommunityUI(opts) {
     aiFoot.append(aiStatus, btnAiGen);
     aiCard.append(aiHead, aiTa, aiChipRow, aiFoot);
 
-    // 名称 + 简介
-    const fName = el('div', 'vc-field');
-    fName.appendChild(el('label', null, '社团 / 社区名称（2～24 字）'));
-    const inpName = el('input', 'vc-input');
-    inpName.maxLength = 24;
-    inpName.placeholder = '例如：动漫社 / 飞行社 / 摄影社 / 吉他社';
-    stopInputKeyLeak(inpName);
-    fName.appendChild(inpName);
+    // 社团数字编号规则提示（零自定义社团名称/标语输入）
+    const numNotice = el(
+      'div',
+      'vc-club-no-notice',
+      '社团统一使用后台自动分配的唯一数字编号（不可自定义社团名称与标语，永久避免重名，创建后可一键复制编号分享给同学）。',
+    );
 
-    const fTag = el('div', 'vc-field');
-    fTag.appendChild(el('label', null, '一句话口号 / 教室黑板标语'));
-    const inpTag = el('input', 'vc-input');
-    inpTag.maxLength = 90;
-    inpTag.placeholder = '例如：每周五晚一起看番画画，欢迎新同学！';
-    stopInputKeyLeak(inpTag);
-    fTag.appendChild(inpTag);
-
-    // 玩家自己设计的社团徽章（图）与主题色
+    // 社团/小组预设图标与配色
     const fStyle = el('div', 'vc-field');
-    fStyle.appendChild(el('label', null, '社团徽章（图）与主题色（将直接展示在左侧社团导航栏）'));
+    fStyle.appendChild(el('label', null, '小组/社团图标（预设图案与配色 · 将展示在导航栏）'));
     const badgeDesigner = createBadgeDesignerWidget({
       initialImg: pickedBadgeImg,
       initialAccent: pickedAccent,
-      getClubName: () => inpName.value.trim() || '社团',
+      getClubName: () => '',
       onImgChange: (img) => { pickedBadgeImg = img; },
       onAccentChange: (ac) => { pickedAccent = ac; },
     });
-    inpName.addEventListener('input', () => badgeDesigner.refreshName());
     fStyle.appendChild(badgeDesigner.el);
 
     // 5 套预设模板选择器（含纯室外林荫街区；模板仅作快捷预设，地块格子有上限）
@@ -4305,22 +4314,18 @@ export function createVirtualCommunityUI(opts) {
     const chkSearch = document.createElement('input');
     chkSearch.type = 'checkbox';
     chkSearch.checked = true;
-    chkRow.append(chkSearch, el('span', null, '允许其他同学通过关键词搜索到此社团（取消勾选则仅限邀请码加入）'));
+    chkRow.append(chkSearch, el('span', null, '允许其他同学通过社团数字编号模糊搜索到此社团（取消勾选则需输入完整编号）'));
 
     const errEl = el('div', 'vc-err');
     const btnRow = el('div', 'vc-btn-row');
-    const btnCreate = el('button', 'vc-btn primary', '创建社团并进入 3D 教室');
+    const btnCreate = el('button', 'vc-btn primary', '创建社团（自动分配编号）');
     btnCreate.type = 'button';
     btnCreate.onclick = async () => {
-      const name = inpName.value.trim();
-      if (name.length < 2) { errEl.textContent = '社团名称至少 2 个字'; return; }
       btnCreate.disabled = true;
       errEl.textContent = '';
       try {
         const tpl = getTemplateById(pickedTpl);
         const r = await api('/api/vc/clubs', {
-          name,
-          tagline: inpTag.value.trim(),
           icon: pickedIcon,
           badgeImg: badgeDesigner.getBadgeImg(),
           accent: badgeDesigner.getAccent(),
@@ -4330,7 +4335,8 @@ export function createVirtualCommunityUI(opts) {
         });
         if (r?.club) {
           myClubs.push(r.club);
-          showBanner(`社团「${r.club.name}」创建成功！邀请码：${r.club.inviteCode}`);
+          const newNo = clubNoOf(r.club);
+          showBanner(`社团 #${newNo} 创建成功！已分配永久唯一数字编号`);
           await enterClub(r.club.id);
         }
       } catch (e) {
@@ -4347,12 +4353,12 @@ export function createVirtualCommunityUI(opts) {
     };
     btnRow.append(btnCreate, btnCancel);
 
-    form.append(aiCard, qqCard, fName, fTag, fStyle, fTpl, fTier, chkRow, errEl, btnRow);
+    form.append(aiCard, qqCard, numNotice, fStyle, fTpl, fTier, chkRow, errEl, btnRow);
     scroll.appendChild(form);
     domMain.appendChild(scroll);
   }
 
-  // ---- E1. 社团设置（独立于「大厅装修」，归属侧栏「社团管理」层，与知识库/社团虚拟人/社团纳新并列） ----
+  // ---- E1. 社团设置（社团编号永久只读可复制，零自定义文字输入） ----
   function renderClubSettingsView() {
     const club = activeClubDetail?.club;
     const canManage = Boolean(club && !activeClubDetail?.isVisitor && (club.myRole === 'owner' || club.myRole === 'admin' || activeClubDetail?.canManageAi));
@@ -4361,6 +4367,7 @@ export function createVirtualCommunityUI(opts) {
       return;
     }
     const isOwner = club.myRole === 'owner';
+    const cNo = clubNoOf(club);
 
     const head = el('div', 'vc-main-head vc-vh-head');
     const hl = el('div', 'vc-vh-head-l');
@@ -4369,8 +4376,8 @@ export function createVirtualCommunityUI(opts) {
     back.onclick = () => returnFromMainPanel();
     const meta = el('div', 'vc-vh-meta');
     meta.append(
-      el('div', 'vc-main-title', `社团设置 · ${club.name}`),
-      el('div', 'vc-main-topic', '社团基础档案、扁平徽章与成员管理权限'),
+      el('div', 'vc-main-title', `社团设置 · #${cNo}`),
+      el('div', 'vc-main-topic', '社团唯一数字编号、徽章与成员管理权限'),
     );
     hl.append(back, meta);
     head.appendChild(hl);
@@ -4379,30 +4386,36 @@ export function createVirtualCommunityUI(opts) {
     const scroll = el('div', 'vc-scroll-pane');
     const form = el('div', 'vc-form-stack');
     const infoCard = el('div', 'vc-panel-card');
-    infoCard.appendChild(el('div', 'vc-sec-h', '社团资料与徽章'));
+    infoCard.appendChild(el('div', 'vc-sec-h', '社团编号与徽章'));
 
-    const inpName = el('input', 'vc-input'); inpName.value = club.name || ''; inpName.maxLength = 24; stopInputKeyLeak(inpName);
-    const inpTag = el('input', 'vc-input'); inpTag.value = club.tagline || ''; inpTag.maxLength = 90; stopInputKeyLeak(inpTag);
-    const f1 = el('div', 'vc-field'); f1.append(el('label', null, '社团名称'), inpName);
-    const f2 = el('div', 'vc-field'); f2.append(el('label', null, '社团简介'), inpTag);
+    const noRow = el('div', 'vc-sec-row');
+    const noLeft = el('div', 'vc-club-no-wrap');
+    noLeft.append(
+      el('span', null, '社团数字编号：'),
+      el('span', 'vc-club-no-code', `#${cNo}`),
+    );
+    noRow.append(
+      noLeft,
+      createClubCopyBtn(cNo, { onCopied: (no) => showBanner(`已复制社团编号：${no}`) }),
+    );
+    const noSub = el('div', 'vc-muted-tip', '社团数字编号由后台唯一分配并永久锁定，防止重名，不支持自定义名称与简介。');
 
     const fBadge = el('div', 'vc-field');
-    fBadge.appendChild(el('label', null, '社团徽章（纯扁平字标 / 自定义徽章图）与主题色'));
+    fBadge.appendChild(el('label', null, '小组/社团图标（预设图案与配色）'));
     const badgeDesigner = createBadgeDesignerWidget({
       initialImg: club.badgeImg || '',
       initialAccent: club.accent || CLUB_ACCENTS[0],
-      getClubName: () => inpName.value.trim() || club.name,
+      getClubName: () => cNo,
     });
-    inpName.addEventListener('input', () => badgeDesigner.refreshName());
     fBadge.appendChild(badgeDesigner.el);
 
     const chkRow = el('label', 'vc-chk-row');
     const chkSearch = document.createElement('input');
     chkSearch.type = 'checkbox';
     chkSearch.checked = !!club.searchable;
-    chkRow.append(chkSearch, el('span', null, '允许通过关键词搜索发现本社团'));
+    chkRow.append(chkSearch, el('span', null, '允许通过数字编号模糊搜索发现本社团'));
 
-    infoCard.append(f1, f2, fBadge, chkRow);
+    infoCard.append(noRow, noSub, fBadge, chkRow);
     form.appendChild(infoCard);
 
     // 社团公共地面积与人数解锁升级卡（人数达标后可自选升级，也可保持当前大小）
@@ -4418,8 +4431,6 @@ export function createVirtualCommunityUI(opts) {
       btnSaveClub.disabled = true;
       try {
         const r = await api(`/api/vc/clubs/${club.id}`, {
-          name: inpName.value.trim() || club.name,
-          tagline: inpTag.value.trim(),
           badgeImg: badgeDesigner.getBadgeImg(),
           accent: badgeDesigner.getAccent(),
           searchable: chkSearch.checked,
@@ -4438,31 +4449,18 @@ export function createVirtualCommunityUI(opts) {
     btnRow.appendChild(btnSaveClub);
 
     if (isOwner) {
-      const btnResetInv = el('button', 'vc-btn', '重置邀请码');
-      btnResetInv.type = 'button';
-      btnResetInv.onclick = async () => {
-        try {
-          const r = await api(`/api/vc/clubs/${club.id}/invite-reset`, {});
-          if (r?.inviteCode) {
-            club.inviteCode = r.inviteCode;
-            showBanner(`新邀请码已生成：${r.inviteCode}`);
-            renderSidebar();
-          }
-        } catch (e) { showBanner(e.message || '重置失败'); }
-      };
-
       const btnDel = el('button', 'vc-btn danger', '解散社团');
       btnDel.type = 'button';
       btnDel.onclick = async () => {
-        if (!confirm(`确定永久解散社团「${club.name}」吗？所有频道记录将被清除。`)) return;
+        if (!confirm(`确定永久解散社团 #${cNo} 吗？所有频道记录将被清除。`)) return;
         try {
           await api(`/api/vc/clubs/${club.id}`, undefined, 'DELETE');
           myClubs = myClubs.filter((x) => x.id !== club.id);
           showBanner('社团已解散');
-          await enterPlaza('channel');
+          await enterHomeCabin({ collapse: true });
         } catch (e) { showBanner(e.message || '解散失败'); }
       };
-      btnRow.append(btnResetInv, btnDel);
+      btnRow.append(btnDel);
     }
 
     form.appendChild(btnRow);
@@ -4475,12 +4473,12 @@ export function createVirtualCommunityUI(opts) {
   // - 软装：命令 AI 生成家具 → 确认存入库房 → 从库房拖到地面调整方向 → 库房已存家具支持 AI 微调（换色等）
   function renderDecoStudioView() {
     const club = activeClubDetail?.club;
-    if (!club || !canEditCurrentRoom()) {
+    const isCabin = isInAnyCabin();
+    if ((!club && !isCabin) || !canEditCurrentRoom()) {
       returnFromMainPanel();
       return;
     }
 
-    const isCabin = activeRoomId > 0 && Boolean(activeRoomData?.room);
     resetAiArchForScope(currentArchScopeKey());
     if (!roomTplLib.loaded && !roomTplLib.loading) ensureRoomTemplatesLoaded();
     if (!propLib.loaded && !propLib.loading) ensurePropLibraryLoaded();
@@ -4744,17 +4742,6 @@ export function createVirtualCommunityUI(opts) {
           cfgRow.appendChild(mb);
         }
         const footRow = el('div', 'vc-inline-form');
-        const inpSlogan = el('input', 'vc-input');
-        inpSlogan.maxLength = 44;
-        inpSlogan.value = curDraft.slogan || club.tagline || '';
-        inpSlogan.placeholder = isCabin ? '小屋欢迎标语' : '大厅黑板 / 灯牌标语';
-        stopInputKeyLeak(inpSlogan);
-        inpSlogan.onchange = () => {
-          pushAiArchUndo();
-          stage?.applyClassroomBlueprint({ ...curDraft, slogan: inpSlogan.value.trim() });
-          aiArch.dirty = true;
-          renderMain();
-        };
         const btnReset = el('button', 'vc-mini-btn danger', '恢复默认');
         btnReset.type = 'button';
         btnReset.onclick = () => {
@@ -4763,7 +4750,7 @@ export function createVirtualCommunityUI(opts) {
           stage?.applyClassroomBlueprint({
             templateId: lockedTpl.id,
             sizeTier: curTier.id,
-            slogan: curDraft.slogan || (isCabin ? `${activeRoomData.room.name} · 欢迎来串门` : (club.tagline || club.name)),
+            slogan: '',
             ...(lockedTpl.defaultShell ? { shell: { ...lockedTpl.defaultShell } } : {}),
             ...(Array.isArray(lockedTpl.defaultZones) ? { zones: lockedTpl.defaultZones.map((z) => ({ ...z })) } : {}),
             items: lockedTpl.defaultItems.map((x) => ({ ...x })),
@@ -4771,7 +4758,7 @@ export function createVirtualCommunityUI(opts) {
           aiArch.dirty = true;
           renderMain();
         };
-        footRow.append(inpSlogan, btnReset);
+        footRow.append(btnReset);
         moreBox.append(isCabin ? createCabinLandCard({ compact: true }) : createHallLandCard({ compact: true }), cfgRow, footRow);
         hardBar.appendChild(moreBox);
       }
@@ -5028,7 +5015,7 @@ export function createVirtualCommunityUI(opts) {
         renderMain();
         try {
           const latestDraft = stage?.getDraftLayout ? stage.getDraftLayout() : curDraft;
-          const apiBasePath = isCabin ? `/api/vc/clubs/${club.id}/rooms/${activeRoomId}` : `/api/vc/clubs/${club.id}`;
+          const apiBasePath = isCabin ? getCabinApiBase() : `/api/vc/clubs/${club.id}`;
           const reqBody = {
             mode: effReqMode,
             hardOnly: Boolean(curRegion),
@@ -5040,22 +5027,7 @@ export function createVirtualCommunityUI(opts) {
           };
           let res = await api(`${apiBasePath}/ai-design`, reqBody);
           if (res?.needClientAi) {
-            const localCfg = getLocalAiCfg ? getLocalAiCfg() : null;
-            if (!localCfg || !localCfg.apiKey) {
-              throw new Error(`${res.reason || '未配置 AI 算力'}（可在右上角「设置」填写 DeepSeek Key，或直接点击上方墙面/地面预设）`);
-            }
-            const rawText = await callLocalAiCompletion([
-              { role: 'system', content: res.systemPrompt },
-              { role: 'user', content: res.userPrompt },
-            ], localCfg, res.maxTokens || 2400);
-            res = await api(`${apiBasePath}/ai-design-parse`, {
-              mode: effReqMode,
-              hardOnly: Boolean(curRegion),
-              sizeTier: curTier.id,
-              region: curRegion || undefined,
-              currentLayout: latestDraft,
-              rawText,
-            });
+            throw new Error(res.reason || '平台免费 AI 额度暂不可用，可先点击上方墙面/地面预设免费体验');
           }
           if (res?.layout) {
             pushAiArchUndo();
@@ -5120,7 +5092,7 @@ export function createVirtualCommunityUI(opts) {
       renderMain();
       try {
         const latestDraft = stage?.getDraftLayout ? stage.getDraftLayout() : curDraft;
-        const apiBasePath = isCabin ? `/api/vc/clubs/${club.id}/rooms/${activeRoomId}` : `/api/vc/clubs/${club.id}`;
+        const apiBasePath = isCabin ? getCabinApiBase() : `/api/vc/clubs/${club.id}`;
         let res = await api(`${apiBasePath}/ai-design`, {
           mode: 'add_prop',
           prompt: text,
@@ -5128,20 +5100,7 @@ export function createVirtualCommunityUI(opts) {
           currentLayout: latestDraft,
         });
         if (res?.needClientAi) {
-          const localCfg = getLocalAiCfg ? getLocalAiCfg() : null;
-          if (!localCfg || !localCfg.apiKey) {
-            throw new Error(`${res.reason || '未配置 AI 算力'}（请在右上角「设置」填写 DeepSeek API Key）`);
-          }
-          const rawText = await callLocalAiCompletion([
-            { role: 'system', content: res.systemPrompt },
-            { role: 'user', content: res.userPrompt },
-          ], localCfg, res.maxTokens || 1800);
-          res = await api(`${apiBasePath}/ai-design-parse`, {
-            mode: 'add_prop',
-            sizeTier: curTier.id,
-            currentLayout: latestDraft,
-            rawText,
-          });
+          throw new Error(res.reason || '平台免费 AI 额度暂不可用，请稍后再试');
         }
         if (res?.layout && res?.addedProp) {
           pushAiArchUndo();
@@ -5580,12 +5539,13 @@ export function createVirtualCommunityUI(opts) {
       lay = clampBlueprintToTier(lay, lockedHallTier);
       if (club?.templateId) lay.templateId = club.templateId;
     }
-    const roomTitle = isCabin ? (activeRoomData?.room?.name || '我的小屋') : (club?.tagline || club?.name);
-    if (roomTitle && lay.items) {
+    // 屋子不设名字与标语，清空黑板/牌匾文字
+    if (lay.items) {
       for (const it of lay.items) {
-        if ((it.type === 'club_sign' || it.type === 'blackboard') && !it.label) it.label = roomTitle;
+        if (it.type === 'club_sign' || it.type === 'blackboard') it.label = '';
       }
     }
+    lay.slogan = '';
     stage.applyClassroomBlueprint(lay);
     aiArch.dirty = true;
     aiArch.statusMsg = `已套用精选蓝图「${preset.name}」（已按当前地块规格适配，满意后点右上角「保存」）`;
@@ -5597,11 +5557,11 @@ export function createVirtualCommunityUI(opts) {
 
   function renderAiArchitectView() {
     const club = activeClubDetail?.club;
-    if (!club || !canEditCurrentRoom()) {
+    const isCabin = isInAnyCabin();
+    if ((!club && !isCabin) || !canEditCurrentRoom()) {
       returnFromMainPanel();
       return;
     }
-    const isCabin = activeRoomId > 0 && activeRoomData?.room;
     resetAiArchForScope(currentArchScopeKey());
     const draft = stage?.getDraftLayout ? stage.getDraftLayout() : (isCabin ? activeRoomData.room.roomLayout : (club.roomLayout || {}));
     const isOpenAir = (draft.shell?.spaceMode || stage?.getDebugInfo?.()?.spaceMode) === 'open_air';
@@ -5639,7 +5599,7 @@ export function createVirtualCommunityUI(opts) {
     tierSw.appendChild(el('span', 'vc-preset-chip active', `${curTier.id} ${curTier.grid}`));
     const btnArchMode = el('button', `vc-preset-chip${isOpenAir ? ' active' : ''}`, isOpenAir ? '纯室外' : '有房');
     btnArchMode.type = 'button';
-    btnArchMode.title = '切换无墙无顶纯室外地块（街道/广场）↔ 有房室内';
+    btnArchMode.title = '切换无墙无顶纯室外地块（街道/广场）有房室内';
     btnArchMode.onclick = () => {
       pushAiArchUndo();
       const nextMode = isOpenAir ? 'indoor' : 'open_air';
@@ -5774,16 +5734,16 @@ export function createVirtualCommunityUI(opts) {
       const intro = aiArch.mode === 'region_edit'
         ? (regMeta
           ? (regMeta.surface === 'back_wall' || regMeta.surface === 'left_wall'
-            ? `🧱 已锁定【${regMeta.detail}】！墙外与室内家具完全不受影响。直接告诉我这片墙想改成什么（如“开一扇经典格窗”“贴原木格栅加壁挂书架”“贴一面红砖墙和挂画”），AI 会当场在 3D 墙面上凿窗或铺装！`
-            : `🎯 已锁定【${regMeta.detail}】！选区外的所有家具都不会被动到。直接告诉我这块区域想改成什么（如“放一张能坐 6 人的原木大长会议桌”“改成铺地毯的双人阅读角”），AI 会按 1.70m 真实人体比例精准设计！`)
-          : '🎯 请先点上方「🔲 圈选地板/墙面」，在左侧 1m×1m 网格上点两个对角格子框定目标区域，AI 将只修改该面该选区！')
+            ? `已锁定【${regMeta.detail}】！墙外与室内家具完全不受影响。直接告诉我这片墙想改成什么（如“开一扇经典格窗”“贴原木格栅加壁挂书架”“贴一面红砖墙和挂画”），AI 会当场在 3D 墙面上凿窗或铺装！`
+            : `已锁定【${regMeta.detail}】！选区外的所有家具都不会被动到。直接告诉我这块区域想改成什么（如“放一张能坐 6 人的原木大长会议桌”“改成铺地毯的双人阅读角”），AI 会按 1.70m 真实人体比例精准设计！`)
+          : '请先点上方「圈选地板/墙面」，在左侧 1m×1m 网格上点两个对角格子框定目标区域，AI 将只修改该面该选区！')
         : (aiArch.mode === 'add_prop'
           ? (regMeta && regMeta.surface === 'floor'
-            ? `🧱 已瞄准你圈选的 ${regMeta.detail}！告诉我想要什么专属摆件（如“十米款式多人大长桌”“实木猫爬架”），AI 会严格匹配该尺寸并保持真实人体工学高度（桌高 0.75m）！`
-            : '🧱 告诉我你想新造什么专属摆件（如“多人长条会议桌”“多层实木猫爬架”“长征迷你火箭展台”），DeepSeek 会严格按 1.70m 人体比例与北航水彩积木规则当场拼出来！')
+            ? `已瞄准你圈选的 ${regMeta.detail}！告诉我想要什么专属摆件（如“十米款式多人大长桌”“实木猫爬架”），AI 会严格匹配该尺寸并保持真实人体工学高度（桌高 0.75m）！`
+            : '告诉我你想新造什么专属摆件（如“多人长条会议桌”“多层实木猫爬架”“长征迷你火箭展台”），DeepSeek 会严格按 1.70m 人体比例与北航水彩积木规则当场拼出来！')
           : (aiArch.mode === 'refine'
-            ? '✏️ 直接说你想改哪里（如“后墙开两扇大格窗并贴原木格栅”“把沙发换成豆袋并多放两盆绿植”），我会在当前空间基础上精准微调。'
-            : '🏠 直接用中文描述你梦想中的空间（地板、墙面开窗、地台、隔断、花瓶花盆、专属摆件），DeepSeek 会输出纯代码 3 层 3D 蓝图并在左侧实时建成！'));
+            ? '直接说你想改哪里（如“后墙开两扇大格窗并贴原木格栅”“把沙发换成豆袋并多放两盆绿植”），我会在当前空间基础上精准微调。'
+            : '直接用中文描述你梦想中的空间（地板、墙面开窗、地台、隔断、花瓶花盆、专属摆件），DeepSeek 会输出纯代码 3 层 3D 蓝图并在左侧实时建成！'));
       const gRow = el('div', 'vc-vh-turn bot');
       gRow.appendChild(el('div', 'vc-vh-bubble', intro));
       logWrap.appendChild(gRow);
@@ -5795,7 +5755,7 @@ export function createVirtualCommunityUI(opts) {
       }
       if (aiArch.busy) {
         const lt = el('div', 'vc-vh-turn bot');
-        lt.appendChild(el('div', 'vc-vh-bubble typing', '✨ DeepSeek 正在按北航 3D 蓝图协议搭建空间，请稍候…'));
+        lt.appendChild(el('div', 'vc-vh-bubble typing', 'DeepSeek 正在按北航 3D 蓝图协议搭建空间，请稍候…'));
         logWrap.appendChild(lt);
       }
     }
@@ -5868,7 +5828,7 @@ export function createVirtualCommunityUI(opts) {
 
       try {
         const latestDraft = stage?.getDraftLayout ? stage.getDraftLayout() : (isCabin ? activeRoomData.room.roomLayout : (club.roomLayout || {}));
-        const apiBasePath = isCabin ? `/api/vc/clubs/${club.id}/rooms/${activeRoomId}` : `/api/vc/clubs/${club.id}`;
+        const apiBasePath = isCabin ? getCabinApiBase() : `/api/vc/clubs/${club.id}`;
         let res = await api(`${apiBasePath}/ai-design`, {
           mode: aiArch.mode,
           prompt: text,
@@ -5878,23 +5838,8 @@ export function createVirtualCommunityUI(opts) {
           history: aiArch.history.slice(-6),
         });
 
-        // 服务端无公共额度/托管 Key 时，无缝复用大世界右上角本地 DeepSeek Key，再送回后端严格规则校验！
         if (res?.needClientAi) {
-          const localCfg = getLocalAiCfg ? getLocalAiCfg() : null;
-          if (!localCfg || !localCfg.apiKey) {
-            throw new Error(`${res.reason || '未配置 AI 算力'}（请在右上角「设置」填写 DeepSeek API Key，或先点击上方精选 3 层范例免费体验！）`);
-          }
-          const rawText = await callLocalAiCompletion([
-            { role: 'system', content: res.systemPrompt },
-            { role: 'user', content: res.userPrompt },
-          ], localCfg, res.maxTokens || 2800);
-          res = await api(`${apiBasePath}/ai-design-parse`, {
-            mode: aiArch.mode,
-            sizeTier: curTier.id,
-            region: curRegion || undefined,
-            currentLayout: latestDraft,
-            rawText,
-          });
+          throw new Error(res.reason || '平台免费 AI 额度暂不可用，可先点击上方精选范例免费体验');
         }
 
         if (res?.layout) {
@@ -5912,7 +5857,7 @@ export function createVirtualCommunityUI(opts) {
         }
       } catch (err) {
         const msg = err?.message || 'AI 建筑师暂时开小差了';
-        aiArch.history.push({ role: 'assistant', text: `⚠️ ${msg}` });
+        aiArch.history.push({ role: 'assistant', text: `${msg}` });
         aiArch.statusMsg = msg;
         aiArch.statusKind = 'err';
       } finally {
@@ -5993,7 +5938,10 @@ export function createVirtualCommunityUI(opts) {
     const st = activeVhChat;
     const prof = st.profile;
     const vhInfo = prof?.vh || st.cloneData;
-    const ownerName = prof?.owner?.name || st.cloneData.ownerName || '玩家';
+    const ownerUid = Number(prof?.owner?.id || st.cloneData.ownerId || 0);
+    const ownerSeed = prof?.owner?.pixelCodeSeed || st.cloneData.ownerPixelCodeSeed || (ownerUid > 0 ? String(ownerUid) : '');
+    const ownerRemark = resolveRemark(ownerUid, prof?.owner?.name || st.cloneData.ownerName || '');
+    const ctxClubNo = clubNoOf(st.cloneData.clubNo || st.cloneData.clubName || prof?.contextClub);
 
     const head = el('div', 'vc-main-head vc-vh-head');
     const hLeft = el('div', 'vc-vh-head-l');
@@ -6001,16 +5949,21 @@ export function createVirtualCommunityUI(opts) {
     back.type = 'button';
     back.onclick = () => returnFromMainPanel();
     const meta = el('div', 'vc-vh-meta');
-    meta.appendChild(el('div', 'vc-main-title', `🤖 ${vhInfo.displayName || `${ownerName}的分身`}`));
-    const ctxTxt = st.locationType === 'plaza_recruit' && st.cloneData.clubName
-      ? `正在广场为【${st.cloneData.clubName}】拉新 · 主人：${ownerName}`
-      : (st.cloneData.clubName ? `在【${st.cloneData.clubName}】教室值守 · 主人：${ownerName}` : `虚拟广场漫游 · 主人：${ownerName}`);
-    meta.appendChild(el('div', 'vc-main-topic', ctxTxt));
+    meta.appendChild(el('div', 'vc-main-title', `${vhInfo.displayName || 'AI 分身'}`));
+    const topicEl = el('div', 'vc-main-topic');
+    const prefix = st.locationType === 'plaza_recruit' && ctxClubNo
+      ? `正在广场为社团 #${ctxClubNo} 纳新 · 主人：`
+      : (ctxClubNo ? `在社团 #${ctxClubNo} 教室值守 · 主人：` : '虚拟广场漫游 · 主人：');
+    topicEl.append(
+      document.createTextNode(prefix),
+      createIdentityEl({ userId: ownerUid, seed: ownerSeed, remark: ownerRemark, size: 'xs' }),
+    );
+    meta.appendChild(topicEl);
     hLeft.append(back, meta);
 
     const hRight = el('div', 'vc-vh-head-r');
     if (canAct && prof?.contextClub && !prof.contextClub.joined) {
-      const btnJoin = el('button', 'vc-btn primary sm', `✨ 加入 ${prof.contextClub.icon} ${prof.contextClub.name}`);
+      const btnJoin = el('button', 'vc-btn primary sm', `加入 #${clubNoOf(prof.contextClub)}`);
       btnJoin.type = 'button';
       btnJoin.onclick = () => joinClubByPayload({ clubId: prof.contextClub.id });
       hRight.appendChild(btnJoin);
@@ -6022,7 +5975,7 @@ export function createVirtualCommunityUI(opts) {
     const tags = vhInfo.traits || [];
     const infoBar = el('div', 'vc-vh-infobar');
     for (const t of tags.slice(0, 6)) infoBar.appendChild(el('span', 'vc-badge ai', t));
-    infoBar.appendChild(el('span', 'vc-vh-mem-note', '🧠 对话记录自动保存为该虚拟人的长期记忆'));
+    infoBar.appendChild(el('span', 'vc-vh-mem-note', '对话记录自动保存为该虚拟人的长期记忆'));
     domMain.appendChild(infoBar);
 
     const list = el('div', 'vc-vh-chat-list');
@@ -6032,7 +5985,7 @@ export function createVirtualCommunityUI(opts) {
       list.appendChild(el('div', 'vc-err', st.error));
     } else {
       // 开场白气泡
-      const greet = vhInfo.greeting || `你好呀～我是 ${ownerName} 的 AI 虚拟人，找我聊天吧！`;
+      const greet = vhInfo.greeting || '你好呀～找我聊天吧！';
       const gRow = el('div', 'vc-vh-turn bot');
       gRow.appendChild(el('div', 'vc-vh-bubble', greet));
       list.appendChild(gRow);
@@ -6056,7 +6009,7 @@ export function createVirtualCommunityUI(opts) {
     // 输入框（仅已认证用户可向 AI 虚拟人发消息对话，游客/未认证仅浏览分身名片与打招呼）
     const foot = el('div', 'vc-composer-wrap');
     if (!canAct) {
-      foot.appendChild(makeReadOnlyBar('🎓 完成北航身份认证后即可与 AI 虚拟人互动对话并留下专属记忆', true));
+      foot.appendChild(makeReadOnlyBar('完成北航身份认证后即可与 AI 虚拟人互动对话并留下专属记忆', true));
       domMain.appendChild(foot);
       return;
     }
@@ -6091,7 +6044,7 @@ export function createVirtualCommunityUI(opts) {
           // 服务端公共算力未开/用完且主人未托管专属 Key：无缝走当前用户的本地 API Key（同肖肖学姐设置）！
           const localCfg = getLocalAiCfg ? getLocalAiCfg() : null;
           if (!localCfg || !localCfg.apiKey) {
-            st.history.push({ role: 'assistant', content: `⚠️ ${r.reason || '暂未配置可用 AI 算力'}（请在右上角「设置」或「我的虚拟人 → AI算力接入」填写 API Key 哦～）`, ts: Date.now() });
+            st.history.push({ role: 'assistant', content: `${r.reason || '暂未配置可用 AI 算力'}（请在右上角「设置」或「我的虚拟人 → AI算力接入」填写 API Key 哦～）`, ts: Date.now() });
           } else {
             let replyText = await callLocalAiCompletion([
               { role: 'system', content: r.systemPrompt },
@@ -6113,7 +6066,7 @@ export function createVirtualCommunityUI(opts) {
           st.history.push({ role: 'assistant', content: r.reply, ts: r.assistantMsg?.ts || Date.now() });
         }
       } catch (err) {
-        st.history.push({ role: 'assistant', content: `❌ 对话暂时失败：${err.message || err}`, ts: Date.now() });
+        st.history.push({ role: 'assistant', content: `对话暂时失败：${err.message || err}`, ts: Date.now() });
       } finally {
         st.sending = false;
         renderMain();
@@ -6272,7 +6225,7 @@ export function createVirtualCommunityUI(opts) {
 
       const memeRow = el('label', 'vc-chk-row');
       const chkMeme = document.createElement('input'); chkMeme.type = 'checkbox'; chkMeme.checked = !!cur.tokenMeme;
-      memeRow.append(chkMeme, el('span', null, '🍚 开启「大肥鱼白米饭/算力口粮」特色互动梗（提到 Token/算力时会软萌讨口粮）'));
+      memeRow.append(chkMeme, el('span', null, '开启「大肥鱼白米饭/算力口粮」特色互动梗（提到 Token/算力时会软萌讨口粮）'));
 
       // 回复长度 & 温度
       const paramRow = el('div', 'vc-param-row');
@@ -6324,12 +6277,12 @@ export function createVirtualCommunityUI(opts) {
           }
           syncTopbar();
           renderRail();
-          showBanner('✅ 虚拟人人设已保存！');
+          showBanner('虚拟人人设已保存！');
         } catch (e) { showBanner(e.message || '保存失败'); }
         finally { btnSave.disabled = false; }
       };
 
-      const aiNote = el('div', 'vc-muted-tip', '⚡ 虚拟人 AI 算力自动沿用你在大世界「系统设置」里配好的模型配置，无需重复设置。');
+      const aiNote = el('div', 'vc-muted-tip', '虚拟人 AI 算力自动沿用你在大世界「系统设置」里配好的模型配置，无需重复设置。');
 
       form.append(
         mkField('虚拟人昵称', inpDisp),
@@ -6405,7 +6358,7 @@ export function createVirtualCommunityUI(opts) {
       };
 
       addStationOpt('none', '暂不派驻（离线不托管）', '下线后不启用分身值守，成员列表中显示灰灯离线。');
-      addStationOpt('plaza', '虚拟广场自由漫步', '下线后由个人唯一分身在开源虚拟广场漫步交友（不绑定社团）。');
+      addStationOpt('plaza', '虚拟广场自由漫步', '下线后由个人唯一分身在北航虚拟广场漫步交友（不绑定社团）。');
 
       for (const d of deps) {
         const tWrap = el('span', 'vc-vh-station-club');
@@ -6463,8 +6416,8 @@ export function createVirtualCommunityUI(opts) {
       // 1) 自动长期记忆摘要
       const sumCard = el('div', 'vc-panel-card');
       const sHead = el('div', 'vc-sec-row');
-      sHead.appendChild(el('div', 'vc-sec-h', '📝 跨访客长期记忆摘要（自动作为上下文注入）'));
-      const btnRefSum = el('button', 'vc-mini-btn', '🔄 立即整理记忆');
+      sHead.appendChild(el('div', 'vc-sec-h', '跨访客长期记忆摘要（自动作为上下文注入）'));
+      const btnRefSum = el('button', 'vc-mini-btn', '立即整理记忆');
       btnRefSum.type = 'button';
       btnRefSum.onclick = async () => {
         btnRefSum.disabled = true;
@@ -6483,7 +6436,7 @@ export function createVirtualCommunityUI(opts) {
 
       // 2) 手动注入/管理记忆条
       const itemCard = el('div', 'vc-panel-card');
-      itemCard.appendChild(el('div', 'vc-sec-h', `📌 主动保存的记忆 (${(vhStudioData.memories || []).length})`));
+      itemCard.appendChild(el('div', 'vc-sec-h', `主动保存的记忆 (${(vhStudioData.memories || []).length})`));
       const addRow = el('div', 'vc-inline-form');
       const inpMem = el('input', 'vc-input'); inpMem.maxLength = 300; inpMem.placeholder = '添加一条希望虚拟人牢记的记忆（如：我们社团每周五晚在知行楼聚会）'; stopInputKeyLeak(inpMem);
       const btnAddMem = el('button', 'vc-btn primary sm', '添加');
@@ -6519,7 +6472,7 @@ export function createVirtualCommunityUI(opts) {
       // 3) 访客历史聊天记录档案（查看谁来找你的虚拟人聊过）
       const visCard = el('div', 'vc-panel-card');
       const visitors = vhStudioData.visitors || [];
-      visCard.appendChild(el('div', 'vc-sec-h', `💬 访客聊天记录档案（${visitors.length} 位玩家曾来聊过）`));
+      visCard.appendChild(el('div', 'vc-sec-h', `访客聊天记录档案（${visitors.length} 位玩家曾来聊过）`));
       if (!visitors.length) {
         visCard.appendChild(el('div', 'vc-muted-tip', '还没有其他同学和你的虚拟人聊过天，快去点击右上「试聊我的虚拟人」或开启大厅托管吧！'));
       } else {
@@ -6527,8 +6480,18 @@ export function createVirtualCommunityUI(opts) {
         for (const v of visitors) {
           const vb = el('button', `vc-visitor-btn${vhSelectedVisitorId === v.visitorId ? ' active' : ''}`);
           vb.type = 'button';
+          const vTop = el('div', 'vc-vis-top');
+          vTop.append(
+            createIdentityEl({
+              userId: v.visitorId || 0,
+              seed: v.visitorPixelCodeSeed || String(v.visitorId || ''),
+              remark: resolveRemark(v.visitorId, v.visitorName),
+              size: 'xs',
+            }),
+            document.createTextNode(` · ${v.msgCount} 条记录 · ${fmtTime(v.lastTs)}`),
+          );
           vb.append(
-            el('div', 'vc-vis-top', `${v.visitorName} · ${v.msgCount} 条记录 · ${fmtTime(v.lastTs)}`),
+            vTop,
             el('div', 'vc-vis-last', v.lastMsg)
           );
           vb.onclick = async () => {
@@ -6589,7 +6552,10 @@ export function createVirtualCommunityUI(opts) {
       }
     }
     const rot = Number(chosen?.yaw ?? target.rot) || 0;
-    const seatMode = chosen?.seatMode || (target.seatType === 'beanbag' ? 'beanbag' : (target.seatType === 'sofa_l' ? 'sofa' : 'bench'));
+    const isGroupStudyHall = activeSpace === 'club' && activeRoomId === 0;
+    const rawSeatMode = chosen?.seatMode || (target.seatType === 'beanbag' ? 'beanbag' : (target.seatType === 'sofa_l' ? 'sofa' : 'bench'));
+    // 小组公共自习室内点击任意非钢琴座椅，均自动采用「伏案自习」学习姿态
+    const seatMode = (isGroupStudyHall && rawSeatMode !== 'piano') ? 'study_desk' : rawSeatMode;
     const sx = Number(chosen?.x ?? target.x) || 0;
     const sz = Number(chosen?.z ?? target.z) || 0;
     const exitPos = (chosen && Number.isFinite(chosen.exitX) && Number.isFinite(chosen.exitZ))
@@ -6600,6 +6566,7 @@ export function createVirtualCommunityUI(opts) {
     const cur = stage.getSelfPos?.();
     if (cur && cur.action === 'sit' && Math.hypot(cur.x - sx, cur.z - sz) < 0.25) {
       stage.clearSelfAction();
+      if (activeSpace === 'study' || isGroupStudyHall) studyCtrl?.onSeatChanged?.('');
       syncStageControls();
       showBanner('已起身');
       return true;
@@ -6609,42 +6576,333 @@ export function createVirtualCommunityUI(opts) {
       snapPos: { x: sx, z: sz, yaw: rot },
       exitPos,
     });
+    if (activeSpace === 'study' || isGroupStudyHall) studyCtrl?.onSeatChanged?.(chosen?.seatId || target.seatId || target.itemId || '');
     syncStageControls();
     const lbl = chosen?.label || (seatMode === 'piano' ? '钢琴琴凳' : '座位');
     if (seatMode === 'piano') {
-      stage.showSpeechBubble?.('self', '🎹 弹起了一段轻快的钢琴曲～');
       showBanner(`已坐在「${lbl}」开始弹钢琴（移动或再点即可起身）`);
-    } else if (seatMode === 'barstool') {
-      stage.showSpeechBubble?.('self', '☕ 坐上吧台高脚椅，来杯拿铁～');
-      showBanner(`已坐在「${lbl}」（移动或再点即可起身）`);
     } else {
       showBanner(`已坐在「${lbl}」（移动或再点即可起身）`);
     }
     return true;
   }
 
+  // 个人小屋 & 室内家具丰富交互目录（点击房间任意大件/摆件弹出专属快捷动作菜单，自动找位面向家具并播放对应 3D 动作！）
+  const CABIN_PROP_ACTIONS = {
+    cozy_bed: {
+      title: '温馨落地软床',
+      actions: [
+        { id: 'bed_sleep', label: '躺下小憩', pose: 'sleep', mode: 'bed_lie', banner: '已躺上软床小憩（移动或再点即可起身）' },
+        { id: 'bed_sit',   label: '坐床边发呆', pose: 'sit', mode: 'bed_sit', banner: '已坐在床边放松发呆' },
+        { id: 'bed_cheer', label: '起床伸懒腰', pose: 'cheer', banner: '伸了个大大的懒腰，精神满格！' },
+      ],
+    },
+    starry_canopy_bed: {
+      title: '星梦幔帐软床',
+      actions: [
+        { id: 'bed_sleep', label: '躺下做美梦', pose: 'sleep', mode: 'bed_lie', banner: '钻进星梦幔帐床小憩（移动或再点即可起身）' },
+        { id: 'bed_sit',   label: '坐床边发呆', pose: 'sit', mode: 'bed_sit', banner: '坐在星梦床边发呆' },
+        { id: 'bed_wish',  label: '睡前许愿', pose: 'wish', banner: '在星光幔帐下默默许了个愿' },
+      ],
+    },
+    giant_mecha_showcase: {
+      title: '2.0m 巨型手办机甲展柜',
+      actions: [
+        { id: 'sc_admire', label: '欣赏藏品', pose: 'clap', banner: '细细欣赏心爱的机甲与盲盒藏品！' },
+        { id: 'sc_selfie', label: '展柜前打卡', pose: 'polaroid_selfie', banner: '和手办大展柜来了一张帅气合影！' },
+        { id: 'sc_light',  label: '开关展柜灯', mode: 'toggle_light', bannerOn: '已点亮手办展柜背光氛围灯', bannerOff: '已关闭手办展柜背光灯' },
+      ],
+    },
+    figure_showcase: {
+      title: '手办玻璃展示柜',
+      actions: [
+        { id: 'fg_admire', label: '擦拭藏品', pose: 'clap', banner: '把手办展柜打理得一尘不染！' },
+        { id: 'fg_selfie', label: '打卡留念', pose: 'polaroid_selfie', banner: '和手办展柜拍了张照！' },
+        { id: 'fg_light',  label: '开关灯带', mode: 'toggle_light', bannerOn: '已开启展柜灯带', bannerOff: '已关闭展柜灯带' },
+      ],
+    },
+    cool_designer_toy: {
+      title: '巨型潮玩机甲熊',
+      actions: [
+        { id: 'toy_selfie', label: '和潮玩合影', pose: 'polaroid_selfie', banner: '和落地潮玩机甲熊摆了个酷炫造型合影！' },
+        { id: 'toy_cheer',  label: '摆拍打Call', pose: 'cheer', banner: '潮流氛围直接拉满！' },
+        { id: 'toy_light',  label: '开关底座光环', mode: 'toggle_light', bannerOn: '已点亮潮玩发光底座', bannerOff: '已关闭潮玩发光底座' },
+      ],
+    },
+    road_bike_rack: {
+      title: '碳纤维公路自行车',
+      actions: [
+        { id: 'bk_tune',   label: '整备调车', pose: 'pet_cat', banner: '仔细检查了胎压和变速，随时出发刷学院路！' },
+        { id: 'bk_selfie', label: '和爱车合影', pose: 'polaroid_selfie', banner: '和心爱的公路车合拍一张！' },
+        { id: 'bk_cheer',  label: '准备夜骑', pose: 'cheer', banner: '头盔戴好，今晚拉爆 30 公里！' },
+      ],
+    },
+    skateboard_sport_rack: {
+      title: '滑板与运动装备架',
+      actions: [
+        { id: 'sk_workout', label: '举铁热身', pose: 'cheer', banner: '拿起哑铃开练，核心力量 +1！' },
+        { id: 'sk_dance',   label: '街舞热身', pose: 'dance', banner: '踩着节拍热身，准备去操场刷街！' },
+        { id: 'sk_selfie',  label: '球鞋墙打卡', pose: 'polaroid_selfie', banner: '在滑板和球鞋架前拍了张潮酷 OOTD！' },
+      ],
+    },
+    vinyl_hifi_wall: {
+      title: '黑胶唱片墙 & Hi-Fi 音箱',
+      actions: [
+        { id: 'vn_dance',   label: '放黑胶摇摆', pose: 'dance', banner: '放下唱针，跟着黑胶温暖的声场一起摇摆！' },
+        { id: 'vn_perform', label: '沉浸律动', pose: 'perform', banner: '胆机暖光微亮，开启深夜发烧听歌模式！' },
+        { id: 'vn_light',   label: '开关胆机暖灯', mode: 'toggle_light', bannerOn: '已预热开启黑胶胆机暖光', bannerOff: '已关闭胆机功放电源' },
+      ],
+    },
+    vinyl_player: {
+      title: '复古黑胶唱片机',
+      actions: [
+        { id: 'vp_dance', label: '放唱片跳舞', pose: 'dance', banner: '换上一张最爱的黑胶唱片，跟着节拍摇摆！' },
+        { id: 'vp_clap',  label: '打节拍听歌', pose: 'clap', banner: '跟着黑胶鼓点轻轻打拍子～' },
+      ],
+    },
+    tech_gadget_wall: {
+      title: '数码极客硬件收藏墙',
+      actions: [
+        { id: 'tg_key',    label: '试敲客制键盘', pose: 'clap', banner: '试敲了一把客制化机械键盘，麻将音手感太爽！' },
+        { id: 'tg_vr',     label: '戴 VR 畅玩', pose: 'dance', banner: '戴上 VR 头显进入赛博空间！' },
+        { id: 'tg_selfie', label: '桌搭大片打卡', pose: 'polaroid_selfie', banner: '在数码装备墙前拍了一张极客大片！' },
+        { id: 'tg_light',  label: '开关洞洞板灯', mode: 'toggle_light', bannerOn: '已开启数码墙背光灯', bannerOff: '已关闭数码墙背光灯' },
+      ],
+    },
+    cat_bed: {
+      title: '小屋猫窝垫',
+      actions: [
+        { id: 'cb_pet',   label: '蹲下撸猫', pose: 'pet_cat', banner: '蹲下来轻轻挠小猫下巴，呼噜呼噜～' },
+        { id: 'cb_heart', label: '给毛孩子比心', pose: 'send_heart', banner: '毛孩子就是小屋里最治愈的存在！' },
+      ],
+    },
+    cat_tree: {
+      title: '多层实木猫爬架',
+      actions: [
+        { id: 'ct_pet',  label: '逗猫玩耍', pose: 'pet_cat', banner: '挥动逗猫棒和小猫玩得不亦乐乎！' },
+        { id: 'ct_wave', label: '呼唤猫咪', pose: 'wave', banner: '招手把高处的猫咪叫下来～' },
+      ],
+    },
+    plushie_basket: {
+      title: '毛绒玩偶收纳篮',
+      actions: [
+        { id: 'pl_heart', label: '抱抱玩偶', pose: 'send_heart', banner: '抱了抱软乎乎的毛绒玩偶，压力瞬间清零！' },
+        { id: 'pl_laugh', label: '开心大笑', pose: 'laugh', banner: '看着满篮子玩偶心情大好！' },
+      ],
+    },
+    coffee_table: {
+      title: '原木矮茶几',
+      actions: [
+        { id: 'cf_tea',   label: '泡茶品茗', pose: 'clap', banner: '斟上一杯热茶，享受安静的小屋慢时光～' },
+        { id: 'cf_heart', label: '拍照发动态', pose: 'polaroid_selfie', banner: '给茶几上的下午茶和画册拍了张质感特写！' },
+      ],
+    },
+    study_lamp: {
+      title: '暖光落地灯',
+      actions: [
+        { id: 'lp_toggle', label: '开关落地灯', mode: 'toggle_light', bannerOn: '已打开暖光落地灯', bannerOff: '已关闭暖光落地灯' },
+        { id: 'lp_wish',   label: '灯下发呆', pose: 'wish', banner: '站在暖黄灯光下放松放空片刻～' },
+      ],
+    },
+    lantern_floor_cluster: {
+      title: '暖光纸灯抱枕角',
+      actions: [
+        { id: 'ln_toggle', label: '开关纸灯', mode: 'toggle_light', bannerOn: '已点亮暖光和纸灯角', bannerOff: '已关闭暖光纸灯' },
+        { id: 'ln_sleep',  label: '靠垫躺平', pose: 'sleep', banner: '在暖光抱枕角舒舒服服躺平放空～' },
+      ],
+    },
+    hearth_fireplace: {
+      title: '壁炉书香壁龛',
+      actions: [
+        { id: 'hp_warm',   label: '蹲下烤火', pose: 'pet_cat', banner: '伸手在温暖的壁炉火光边烤烤手～' },
+        { id: 'hp_toggle', label: '开关炉火光', mode: 'toggle_light', bannerOn: '已添柴点旺壁炉暖火', bannerOff: '已将炉火调至微暗余烬' },
+      ],
+    },
+    easel: {
+      title: '迎光水彩画架',
+      actions: [
+        { id: 'ea_paint', label: '提笔写生', pose: 'perform', banner: '在画布上添上几笔水彩，灵感涌现！' },
+        { id: 'ea_clap',  label: '欣赏画作', pose: 'clap', banner: '退后一步端详自己的新作，很满意！' },
+      ],
+    },
+    telescope: {
+      title: '天文望远镜',
+      actions: [
+        { id: 'ts_wish', label: '仰望星空许愿', pose: 'wish', banner: '透过望远镜看到了璀璨的猎户座！' },
+        { id: 'ts_wave', label: '向宇宙招手', pose: 'wave', banner: '向遥远星海打了个招呼～' },
+      ],
+    },
+    mini_kitchen_bar: {
+      title: '迷你烘焙茶饮角',
+      actions: [
+        { id: 'mk_brew',  label: '手冲一杯拿铁', pose: 'clap', banner: '刚冲好的手冲拿铁配上烤曲奇，满屋香气！' },
+        { id: 'mk_heart', label: '享受下午茶', pose: 'send_heart', banner: '自己动手做的饮品最好喝！' },
+      ],
+    },
+    water_bar: {
+      title: '自习静音水吧',
+      actions: [
+        { id: 'wb_drink', label: '接杯热茶提神', pose: 'clap', banner: '倒了一杯温热清茶，继续高效专注！' },
+        { id: 'wb_cheer', label: '满血复活', pose: 'cheer', banner: '补充能量完毕，学习效率翻倍！' },
+      ],
+    },
+    bookshelf: {
+      title: '实木书柜',
+      actions: [
+        { id: 'bs_read', label: '抽本书翻阅', pose: 'wish', banner: '挑了一本心仪的书细细翻阅～' },
+        { id: 'bs_clap', label: '整理书架', pose: 'clap', banner: '把书柜按颜色重新码得整整齐齐！' },
+      ],
+    },
+    wood_arch_shelf: {
+      title: '圆弧拱门展示柜',
+      actions: [
+        { id: 'wa_admire', label: '欣赏摆件', pose: 'clap', banner: '拱门柜里的小摆件每一件都是回忆～' },
+        { id: 'wa_selfie', label: '打卡合影', pose: 'polaroid_selfie', banner: '在拱门展示柜前拍了张治愈写真！' },
+      ],
+    },
+    potion_apothecary: {
+      title: '魔法魔药藏书柜',
+      actions: [
+        { id: 'pa_brew', label: '调配星光魔药', pose: 'wish', banner: '滴入星尘与薄荷叶，魔药闪烁起微光！' },
+        { id: 'pa_spark', label: '释放魔法火花', pose: 'sparkler', banner: '魔药实验成功，迸发出金色星火！' },
+      ],
+    },
+    otaku_wall_shelf: {
+      title: '漫画海报书架',
+      actions: [
+        { id: 'ot_read',   label: '翻看珍藏漫画', pose: 'laugh', banner: '重温最爱的那一话，还是会心一笑！' },
+        { id: 'ot_selfie', label: '漫画墙打卡', pose: 'polaroid_selfie', banner: '在满墙漫画与手办前打卡留念！' },
+      ],
+    },
+    server_rack: {
+      title: '极客算力机柜',
+      actions: [
+        { id: 'sr_check',  label: '巡检GPU算力', pose: 'clap', banner: '模型训练 Loss 稳步下降，算力全绿！' },
+        { id: 'sr_toggle', label: '开关指示灯', mode: 'toggle_light', bannerOn: '机柜算力指示灯全亮运行', bannerOff: '机柜已切入静音待机模式' },
+      ],
+    },
+  };
+
+  function runCabinPropAction(target, act) {
+    if (!stage || !target || !act) return;
+    if (act.mode === 'toggle_light') {
+      const res = stage.togglePropVisual?.(target.itemId || target.id);
+      closeStageQuickBar();
+      showBanner(res?.ok ? (res.on ? (act.bannerOn || '已开启灯光') : (act.bannerOff || '已关闭灯光')) : '已切换氛围状态');
+      return;
+    }
+    const tx = Number(target.x) || 0;
+    const tz = Number(target.z) || 0;
+    const trot = Number(target.rot) || 0;
+    if (act.mode === 'bed_lie') {
+      const c = Math.cos(trot), s = Math.sin(trot);
+      const lx = 0.0, lz = 0.16;
+      const wx = +(tx + lx * c + lz * s).toFixed(3);
+      const wz = +(tz - lx * s + lz * c).toFixed(3);
+      const ex = +(tx + 1.12 * c + 0.35 * s).toFixed(3);
+      const ez = +(tz - 1.12 * s + 0.35 * c).toFixed(3);
+      stage.setSelfAction('sleep', {
+        snapPos: { x: wx, z: wz, yaw: trot, yOffset: 0.48 },
+        exitPos: { x: ex, z: ez },
+      });
+      closeStageQuickBar();
+      syncStageControls();
+      showBanner(act.banner || '已躺上软床小憩');
+      return;
+    }
+    if (act.mode === 'bed_sit') {
+      closeStageQuickBar();
+      if (Array.isArray(target.seats) && target.seats.length) {
+        sitOnFurnitureSeat(target);
+      } else {
+        const c = Math.cos(trot), s = Math.sin(trot);
+        stage.setSelfAction('sit', {
+          seatMode: 'sofa',
+          snapPos: { x: +(tx + 0.32 * c + 0.35 * s).toFixed(3), z: +(tz - 0.32 * s + 0.35 * c).toFixed(3), yaw: trot + Math.PI * 0.5 },
+          exitPos: { x: +(tx + 1.15 * c + 0.35 * s).toFixed(3), z: +(tz - 1.15 * s + 0.35 * c).toFixed(3) },
+        });
+        syncStageControls();
+        showBanner(act.banner || '已坐在床边');
+      }
+      return;
+    }
+    const stand = stage.findSafeStandSpot?.(tx, tz, trot, 0.94) || { x: tx, z: tz + 0.9, yaw: Math.PI };
+    // 自拍打卡时背靠展示柜/潮玩/爱车面向镜头摆拍，其余动作面朝家具互动！
+    const finalSnap = act.pose === 'polaroid_selfie'
+      ? { x: stand.x, z: stand.z, yaw: stand.yaw + Math.PI }
+      : stand;
+    stage.setSelfAction(act.pose || 'clap', { snapPos: finalSnap });
+    closeStageQuickBar();
+    syncStageControls();
+    if (act.banner) showBanner(act.banner);
+  }
+
   function handleStageInteractTarget(target) {
     if (!target) return;
     const kind = target.kind || '';
-    // 广场石座与社团所有座椅（沙发/吧椅/长椅/课桌/长桌/咖啡伞/桌游/钢琴/豆袋）均支持点击就坐！
+    // 广场石座与所有座椅（沙发/吧椅/长椅/书桌/长桌/飘窗/坐墩/钢琴）均支持一键就坐！
     if (kind === 'seat_spot') {
+      const wasDesk = ['personal_desk', 'wide_study_desk', 'gaming_esports_desk', 'walnut_executive_desk', 'l_corner_workstation', 'geek_rig', 'magic_study_desk', 'code_station'].includes(target.seatType);
       closeStageQuickBar();
-      sitOnFurnitureSeat(target);
+      const sat = sitOnFurnitureSeat(target);
+      if (sat && wasDesk && stage?.getSelfAction?.() === 'sit') {
+        openStageQuickBar({
+          kind: 'desk_spot',
+          itemId: target.itemId || target.id || '',
+          seatType: target.seatType,
+          x: Number(target.x) || 0,
+          z: Number(target.z) || 0,
+          rot: Number(target.rot) || 0,
+          title: target.seatType === 'gaming_esports_desk' ? '双屏电竞桌 · 桌面互动' : '书桌座位 · 快捷状态',
+        });
+      }
+      return;
+    }
+    // 个人小屋 & 社团房间通用家具交互（不再受限于 activeSpace === 'club'，小屋内全部家具均可点击互动！）
+    if (kind === 'prop_fun') {
+      const cfg = CABIN_PROP_ACTIONS[target.propType];
+      if (cfg && cfg.actions?.length) {
+        openStageQuickBar({
+          kind: 'prop_fun',
+          itemId: target.itemId || target.id || '',
+          propType: target.propType,
+          x: Number(target.x) || 0,
+          z: Number(target.z) || 0,
+          rot: Number(target.rot) || 0,
+          seats: target.seats || [],
+          title: cfg.title,
+          actions: cfg.actions,
+        });
+        return;
+      }
+      closeStageQuickBar();
+      const stand = stage?.findSafeStandSpot?.(Number(target.x) || 0, Number(target.z) || 0, Number(target.rot) || 0, 0.90);
+      stage?.setSelfAction('clap', stand ? { snapPos: stand } : { toggle: true });
+      syncStageControls();
+      return;
+    }
+    if (kind === 'stage_spot') {
+      openStageQuickBar({
+        kind: 'stage_spot',
+        x: Number(target.x) || 0,
+        z: Number(target.z) || 0,
+        rot: Number(target.rot) || 0,
+        stageType: target.stageType || 'stage_deck',
+      });
+      return;
+    }
+    if (kind === 'flower_vase' && (activeSpace === 'club' || activeSpace === 'cabin' || activeSpace === 'study')) {
+      openStageQuickBar({
+        kind: 'flower_vase',
+        itemId: target.itemId || target.id || '',
+        flowerId: target.flowerId || 'sunflower',
+        vessel: target.vessel === 'pot' ? 'pot' : 'vase',
+      });
       return;
     }
     if (activeSpace !== 'club' || !activeClubDetail?.club) return;
-    if (kind === 'knowledge_base') {
-      closeStageQuickBar();
-      openKnowledgeBase();
-    } else if (kind === 'announcements') {
-      closeStageQuickBar();
-      const chs = activeClubDetail.club.channels || [];
-      const ann = chs.find((c) => c.kind === 'announcement' || c.name === '公告栏') || chs[0];
-      if (ann) {
-        openChannelBoard(ann.id);
-      }
-    } else if (kind === 'guestbook') {
-      // 咖啡吧：直接点到任意高脚吧椅立刻就坐；点吧台主体则弹出「坐左吧椅 / 坐右吧椅 / 留言簿」快捷条！
+    if (kind === 'guestbook') {
+      // 咖啡吧仅保留就坐互动，已取消留言簿
       if (target.decoType === 'coffee_bar' && Array.isArray(target.seats) && target.seats.length) {
         if (Number.isInteger(target.subSeatIndex)) {
           closeStageQuickBar();
@@ -6655,35 +6913,10 @@ export function createVirtualCommunityUI(opts) {
           kind: 'coffee_bar',
           itemId: target.itemId || target.id || '',
           seats: target.seats,
-          title: '☕ 原木咖啡吧',
+          title: '原木咖啡吧',
         });
-        return;
       }
-      closeStageQuickBar();
-      openGuestbook();
-    } else if (kind === 'prop_fun') {
-      closeStageQuickBar();
-      const lines = {
-        vinyl_player: '🎵 放了一张学院路爵士黑胶唱片～',
-        easel: '🎨 在画架上添了两笔北航老主楼水彩～',
-        telescope: '🔭 透过望远镜望向北京的星空！',
-        cat_bed: '🐱 轻轻揉了揉软乎乎的猫窝垫～',
-        cat_tree: '🐾 晃了晃猫爬架上的小毛线球～',
-        blackboard: '📝 在黑板上写下了今天的社团活动安排！',
-        podium: '🎤 站上讲台清了清嗓子，准备分享！',
-        aero_workbench: '✈️ 调试了一下航模机翼与重心配平～',
-        model_plane: '✈️ 欣赏着精致的北航航模作品！',
-        display_case: '🏆 仔细端详社团荣誉展柜里的藏品～',
-        coffee_table: '🍵 给自己倒了杯热茶，翻翻桌上的画册～',
-        study_lamp: '💡 暖黄落地灯光照亮了社团角落～',
-        street_lamp: '🏮 复古校园路灯亮起温暖光晕～',
-      };
-      const bub = lines[target.propType] || '✨ 仔细打量了一下这件社团家具～';
-      stage?.showSpeechBubble?.('self', bub);
-      if (target.propType === 'vinyl_player') {
-        stage?.setSelfAction('dance', { toggle: true });
-        syncStageControls();
-      }
+      return;
     } else if (kind === 'room_portal') {
       closeStageQuickBar();
       openRoomCorridor();
@@ -6697,25 +6930,10 @@ export function createVirtualCommunityUI(opts) {
         closeStageQuickBar();
         openClubPet();
       }
-    } else if (kind === 'flower_vase') {
-      openStageQuickBar({
-        kind: 'flower_vase',
-        itemId: target.itemId || target.id || '',
-        flowerId: target.flowerId || 'sunflower',
-        vessel: target.vessel === 'pot' ? 'pot' : 'vase',
-      });
-    } else if (kind === 'stage_spot') {
-      openStageQuickBar({
-        kind: 'stage_spot',
-        x: Number(target.x) || 0,
-        z: Number(target.z) || 0,
-        rot: Number(target.rot) || 0,
-        stageType: target.stageType || 'stage_deck',
-      });
     }
   }
 
-  function enterPublicHall({ preserveRightMode = false, openDeco = false } = {}) {
+  function enterPublicHall({ preserveRightMode = false, openDeco = false, openStudyPanel = false } = {}) {
     if (activeSpace !== 'club' || !activeClubDetail?.club) return;
     const wasInHall = activeRoomId === 0;
     closeStageQuickBar();
@@ -6726,21 +6944,26 @@ export function createVirtualCommunityUI(opts) {
     }
     const club = activeClubDetail.club;
     const roomCount = (activeClubDetail.rooms || []).length;
-    // 如果本来就在大厅且只是点「大厅」展开大厅装修，避免无谓重建 3D 场景丢失草稿
-    if (!wasInHall || !openDeco) {
+    // 如果本来就在小组公共自习室且只是切换面板，避免无谓重建 3D 场景丢失草稿
+    if (!wasInHall || (!openDeco && !openStudyPanel)) {
       stage?.loadClubRoom(club, null, club.roomLayout, activeClubDetail.clubClones || [], {
         roomCount,
         petData: activeClubDetail.petState?.pet || null,
       });
     }
     setMobileDrawer(false);
+    studyCtrl?.attachToClubHall?.({ id: club.id, clubNo: clubNoOf(club), label: clubDisp(club) });
     if (openDeco && canEditCurrentRoom()) {
       openDecoStudio();
       return;
     }
+    if (openStudyPanel) {
+      rightMode = 'study_room';
+      ensurePanelVisible();
+    }
     renderDecoToolbar();
     renderAllRight();
-    showBanner(`已进入「${club.name}」公共大厅与室外庭院`);
+    if (!wasInHall) showBanner(`已进入「${formatClubLabel(club)}」小组公共自习室`);
   }
 
   async function enterMemberCabin(roomId, { preserveRightMode = false, forceFetch = false } = {}) {
@@ -6756,9 +6979,11 @@ export function createVirtualCommunityUI(opts) {
         if (fullData?.room) cacheSetCabin(club.id, rid, fullData);
       }
       if (!fullData?.room) return false;
+      // 进入他人或社员私人小屋：顺手番茄/休息自动转顶部悬浮保活，严格模式按规则中断
+      if (studyCtrl?.isActive?.()) studyCtrl.leave({ allowPersist: true });
       activeRoomId = rid;
       activeRoomData = fullData;
-      if (!preserveRightMode && ['club_settings', 'butler_settings', 'create_cabin', 'ai_architect'].includes(rightMode)) {
+      if (!preserveRightMode && ['club_settings', 'butler_settings', 'create_cabin', 'ai_architect', 'study_room'].includes(rightMode)) {
         rightMode = 'channel';
       }
       // 社员独立小屋严格传入 []：0 位 AI 虚拟人，纯享私人装修与真实好友串门！
@@ -6766,7 +6991,8 @@ export function createVirtualCommunityUI(opts) {
       setMobileDrawer(false);
       renderDecoToolbar();
       renderAllRight();
-      showBanner(`${fullData.room.icon || '🛏️'} 已进入「${fullData.room.name}」（屋主：${fullData.room.ownerName}）`);
+      const cParams = cabinTitleParams(fullData.room);
+      showBanner(cParams.remark ? `已进入${cParams.remark}的小屋` : '已进入小屋');
       return true;
     } catch (e) {
       showBanner(e.message || '无法进入该社员小屋');
@@ -6792,13 +7018,13 @@ export function createVirtualCommunityUI(opts) {
 
     const head = el('div', 'vc-main-head vc-vh-head');
     const hl = el('div', 'vc-vh-head-l');
-    const back = el('button', 'vc-mini-btn vc-desktop-back', '← 返回大厅');
+    const back = el('button', 'vc-mini-btn vc-desktop-back', '← 返回社团屋子');
     back.type = 'button';
     back.onclick = () => returnFromMainPanel();
     const meta = el('div', 'vc-vh-meta');
     meta.append(
-      el('div', 'vc-main-title', `社员小屋走廊 (${rooms.length} 间)`),
-      el('div', 'vc-main-topic', '点击任意空间秒切进入 · AI 虚拟人与管家仅在公共大厅，私人小屋安静温馨'),
+      el('div', 'vc-main-title', `社团屋子与小屋 (${rooms.length} 间小屋)`),
+      el('div', 'vc-main-topic', '点击任意空间进入参观或装修'),
     );
     hl.append(back, meta);
     head.appendChild(hl);
@@ -6806,25 +7032,25 @@ export function createVirtualCommunityUI(opts) {
 
     const scroll = el('div', 'vc-scroll-pane');
 
-    // 公共大厅卡片
+    // 社团屋子卡片
     const hallCard = el('div', `vc-panel-card vc-corridor-card${activeRoomId === 0 ? ' active' : ''}`);
     const hTop = el('div', 'vc-cc-top');
     hTop.append(
-      el('span', 'vc-cc-name', `${club.name} · 公共活动大厅`),
-      el('span', 'vc-badge gold', `${club.roomLayout?.sizeTier || 'S'} 档 · ${(activeClubDetail.clubClones || []).length} 位AI`),
+      el('span', 'vc-cc-name vc-club-no-code', `社团 #${clubNoOf(club)} · 社团屋子`),
+      el('span', 'vc-badge gold', `${club.roomLayout?.sizeTier || 'S'} 档`),
     );
     hallCard.append(
       hTop,
-      el('div', 'vc-cc-sub', '全社团共享空间：常驻公共 AI 管家、社员 AI 分身与书架公共知识库'),
+      el('div', 'vc-cc-sub', '全社团共享 3D 空间与室外庭院'),
     );
     const hActs = el('div', 'vc-cc-acts');
-    const bHall = el('button', `vc-btn sm${activeRoomId === 0 ? '' : ' primary'}`, activeRoomId === 0 ? '当前在大厅' : '回到大厅');
+    const bHall = el('button', `vc-btn sm${activeRoomId === 0 ? '' : ' primary'}`, activeRoomId === 0 ? '当前在社团屋子' : '回到社团屋子');
     bHall.type = 'button';
     bHall.disabled = activeRoomId === 0;
     bHall.onclick = () => enterPublicHall();
     hActs.appendChild(bHall);
     if (!isVisitor && !myCabin) {
-      const bNew = el('button', 'vc-btn primary sm', '＋ 开通我的个人小屋');
+      const bNew = el('button', 'vc-btn primary sm', '＋ 开通我的小屋');
       bNew.type = 'button';
       bNew.onclick = () => { rightMode = 'create_cabin'; renderAllRight(); };
       hActs.appendChild(bNew);
@@ -6833,22 +7059,23 @@ export function createVirtualCommunityUI(opts) {
     scroll.appendChild(hallCard);
 
     if (!rooms.length) {
-      scroll.appendChild(el('div', 'vc-empty', '还没有社员开通个人小屋。每位认证社员都可免费开通 1 间专属温馨单间（初始 XS，升级后可自愿扩建至 S/M），自由装修并邀请同好串门。'));
+      scroll.appendChild(el('div', 'vc-empty', '还没有社员开通小屋。每位玩家全站拥有 1 间专属 3D 小屋，加入的所有社团大厅都会自动连接到你的小屋。'));
     } else {
       const grid = el('div', 'vc-card-grid');
-      for (const r of rooms) {
+      rooms.forEach((r) => {
         const isMine = myUid > 0 && Number(r.ownerUserId) === myUid;
         const isCur = activeRoomId === r.id;
         const card = el('div', `vc-clone-card vc-corridor-card${isCur ? ' active' : ''}`);
         const top = el('div', 'vc-cc-top');
+        const cTitle = el('span', 'vc-cc-name');
+        cTitle.appendChild(createCabinTitleEl({ ...cabinTitleParams(r), size: 'sm' }));
         top.append(
-          el('span', 'vc-cc-name', r.name),
+          cTitle,
           el('span', `vc-badge ${isMine ? 'stu' : 'ai'}`, `Lv.${r.level || 1} · ${r.sizeTier || 'XS'}${isMine ? ' · 我的小屋' : ''}`),
         );
-        card.append(
-          top,
-          el('div', 'vc-cc-sub', `屋主：${r.ownerName} · ${getTemplateById(r.templateId).name}${r.allowVisitor ? '' : ' · 仅社员可见'}`),
-        );
+        const rSub = el('div', 'vc-cc-sub');
+        rSub.textContent = `${getTemplateById(r.templateId).name}${r.allowVisitor ? '' : ' · 仅社员可见'}`;
+        card.append(top, rSub);
         const acts = el('div', 'vc-cc-acts');
         const bGo = el('button', `vc-btn sm${isCur ? '' : ' primary'}`, isCur ? '正在此处' : '进入小屋');
         bGo.type = 'button';
@@ -6873,7 +7100,7 @@ export function createVirtualCommunityUI(opts) {
         }
         card.appendChild(acts);
         grid.appendChild(card);
-      }
+      });
       scroll.appendChild(grid);
     }
 
@@ -6891,8 +7118,8 @@ export function createVirtualCommunityUI(opts) {
     back.onclick = () => { rightMode = 'room_corridor'; renderAllRight(); };
     const meta = el('div', 'vc-vh-meta');
     meta.append(
-      el('div', 'vc-main-title', '开通我的个人小屋'),
-      el('div', 'vc-main-topic', `每人可在「${club.name}」拥有 1 间私人 3D 温馨小屋，打造专属小窝并欢迎同好串门`),
+      el('div', 'vc-main-title', '开通我的唯一小屋'),
+      el('div', 'vc-main-topic', '每位玩家全站拥有 1 间专属 3D 小屋，你加入的所有社团大厅都会自动连接到这间小屋'),
     );
     hl.append(back, meta);
     head.appendChild(hl);
@@ -6904,20 +7131,11 @@ export function createVirtualCommunityUI(opts) {
 
     const scroll = el('div', 'vc-scroll-pane');
     const form = el('div', 'vc-form-stack');
-    const myName = serverMe?.name || getMe()?.name || '我';
     let pickedIcon = CABIN_ICONS[0];
     let pickedTpl = CABIN_TEMPLATES[0].id; // 默认：原木风温馨小家
 
-    const fName = el('div', 'vc-field');
-    fName.appendChild(el('label', null, '小屋名称（1～20 字）'));
-    const inpName = el('input', 'vc-input');
-    inpName.maxLength = 20;
-    inpName.value = `${myName.slice(0, 10)}的小屋`;
-    stopInputKeyLeak(inpName);
-    fName.appendChild(inpName);
-
     const fTpl = el('div', 'vc-field');
-    fTpl.appendChild(el('label', null, '选择温馨初始模板（创建后可随时用 AI 装修或手动拖拽家具）'));
+    fTpl.appendChild(el('label', null, '选择初始模板（创建后可随时用 AI 装修或手动拖拽家具；小屋名称随你的像素 ID / 好友备注自动显示）'));
     const tplGrid = el('div', 'vc-tpl-grid');
     const tplCards = [];
     for (const tpl of CABIN_TEMPLATES) {
@@ -6936,13 +7154,13 @@ export function createVirtualCommunityUI(opts) {
     }
     fTpl.appendChild(tplGrid);
 
-    // 个人小屋开局统一为 XS 温馨单间（不支持创建时手选大小），后续通过整理打卡/装修/留言升级自愿扩建
+    // 个人小屋开局统一为 XS 温馨单间，后续通过整理打卡/装修升级自愿扩建
     const fTierRule = el('div', 'vc-field');
     fTierRule.appendChild(el('label', null, '初始户型与升级扩建规则'));
     const ruleStrip = el('div', 'vc-land-rule-strip');
     ruleStrip.append(
       el('div', 'vc-land-rule-head', '初始统一户型：XS 温馨单间（8×7m · 56格）'),
-      el('div', 'vc-land-rule-sub', '所有个人小屋均从温馨紧凑的 XS 单间起步；通过每日整理打卡、装修布置与好友串门留言提升小屋等级：Lv.2 解锁 S 宽敞一居（120格），Lv.3 封顶 M 复式大居（154格）。升级达标后可自由选择扩建或保持原户型不变。'),
+      el('div', 'vc-land-rule-sub', '所有小屋均从 XS 单间起步；通过每日整理打卡与装修布置提升等级：Lv.2 解锁 S 宽敞一居（120格），Lv.3 封顶 M 复式大居（154格）。'),
     );
     fTierRule.appendChild(ruleStrip);
 
@@ -6950,27 +7168,24 @@ export function createVirtualCommunityUI(opts) {
     const chkVis = document.createElement('input');
     chkVis.type = 'checkbox';
     chkVis.checked = true;
-    chkRow.append(chkVis, el('span', null, '允许凭搜索码来参观社团的访客进入我的小屋串门（只读）'));
+    chkRow.append(chkVis, el('span', null, '允许凭社团编号来参观的访客进入我的小屋（只读）'));
 
     const errEl = el('div', 'vc-err');
     const btnRow = el('div', 'vc-btn-row');
     const btnGo = el('button', 'vc-btn primary', '立即开通并进入我的小屋');
     btnGo.type = 'button';
     btnGo.onclick = async () => {
-      const name = inpName.value.trim();
-      if (!name) { errEl.textContent = '请填写小屋名称'; return; }
       btnGo.disabled = true;
       errEl.textContent = '';
       try {
         const tpl = getTemplateById(pickedTpl);
         const r = await api(`/api/vc/clubs/${club.id}/rooms`, {
-          name,
           icon: pickedIcon,
           templateId: pickedTpl,
           allowVisitor: chkVis.checked,
           roomLayout: {
             templateId: tpl.id,
-            slogan: `${name} · 欢迎来串门`,
+            slogan: '',
             ...(tpl.defaultShell ? { shell: { ...tpl.defaultShell } } : {}),
             ...(Array.isArray(tpl.defaultZones) ? { zones: tpl.defaultZones.map((z) => ({ ...z })) } : {}),
             items: (tpl.defaultItems || []).map((x) => ({ ...x })),
@@ -6982,7 +7197,11 @@ export function createVirtualCommunityUI(opts) {
             clubId: r.room.clubId,
             ownerUserId: r.room.ownerUserId,
             ownerName: r.room.ownerName,
-            name: r.room.name,
+            ownerRemark: r.room.ownerRemark || '',
+            ownerPixelId: r.room.ownerPixelId || '',
+            ownerPixelCodeSeed: r.room.ownerPixelCodeSeed || '',
+            displayTitle: r.room.displayTitle || '',
+            name: '',
             icon: r.room.icon,
             templateId: r.room.templateId,
             sizeTier: r.room.sizeTier,
@@ -7007,12 +7226,12 @@ export function createVirtualCommunityUI(opts) {
     btnCancel.type = 'button';
     btnCancel.onclick = () => {
       if (hubModalOpen) { closeHubModal(); return; }
-      rightMode = 'channel';
+      rightMode = 'room_corridor';
       renderAllRight();
     };
     btnRow.append(btnGo, btnCancel);
 
-    form.append(fName, fTpl, fTierRule, chkRow, errEl, btnRow);
+    form.append(fTpl, fTierRule, chkRow, errEl, btnRow);
     scroll.appendChild(form);
     domMain.appendChild(scroll);
   }
@@ -7020,7 +7239,8 @@ export function createVirtualCommunityUI(opts) {
   function renderCabinSettingsView() {
     const club = activeClubDetail?.club;
     const room = activeRoomData?.room;
-    if (!club || !room) {
+    const isHome = activeSpace === 'home';
+    if ((!club && !isHome) || !room) {
       returnFromMainPanel();
       return;
     }
@@ -7030,50 +7250,52 @@ export function createVirtualCommunityUI(opts) {
     back.type = 'button';
     back.onclick = () => returnFromMainPanel();
     const meta = el('div', 'vc-vh-meta');
-    meta.append(
-      el('div', 'vc-main-title', `小屋设置 · ${room.name}`),
-      el('div', 'vc-main-topic', `屋主：${room.ownerName} · Lv.${room.level || 1} · 当前 ${room.sizeTier || 'XS'} 户型`),
-    );
+    const cTitle = el('div', 'vc-main-title');
+    cTitle.append(createCabinTitleEl({ ...cabinTitleParams(room), size: 'md' }), document.createTextNode(' · 设置'));
+    const cTopic = el('div', 'vc-main-topic', `Lv.${room.level || 1} · 当前 ${room.sizeTier || 'XS'} 户型 · 全站唯一小屋，已加入的社团大厅自动连通`);
+    meta.append(cTitle, cTopic);
     hl.append(back, meta);
     head.appendChild(hl);
     domMain.appendChild(head);
 
     const scroll = el('div', 'vc-scroll-pane');
     const form = el('div', 'vc-form-stack');
-    let pickedIcon = room.icon || '🛏️';
+    let pickedIcon = room.icon || '';
 
-    // 小屋等级成长与自愿扩建户型卡片（每日整理打卡 + 升级后可选扩建或保持原样）
+    // 小屋等级成长与自愿扩建户型卡片（屋子不设名称）
     if (activeRoomData.canEdit) {
       form.appendChild(createCabinLandCard({ compact: false }));
     }
-
-    const inpName = el('input', 'vc-input'); inpName.maxLength = 20; inpName.value = room.name; stopInputKeyLeak(inpName);
-    const fName = el('div', 'vc-field'); fName.append(el('label', null, '小屋名称'), inpName);
 
     const chkRow = el('label', 'vc-chk-row');
     const chkVis = document.createElement('input');
     chkVis.type = 'checkbox';
     chkVis.checked = !!room.allowVisitor;
-    chkRow.append(chkVis, el('span', null, '允许凭搜索码参观社团的访客串门'));
+    chkRow.append(chkVis, el('span', null, '允许凭社团编号参观的访客进入小屋'));
 
     const btnRow = el('div', 'vc-btn-row');
     if (activeRoomData.canEdit) {
-      const btnSave = el('button', 'vc-btn primary', '保存小屋信息');
+      const btnSave = el('button', 'vc-btn primary', '保存小屋设置');
       btnSave.type = 'button';
       btnSave.onclick = async () => {
         btnSave.disabled = true;
         try {
-          const r = await api(`/api/vc/clubs/${club.id}/rooms/${room.id}`, {
-            name: inpName.value.trim(),
+          const r = await api(getCabinApiBase(), {
             icon: pickedIcon,
             allowVisitor: chkVis.checked,
           }, 'PUT');
           if (r?.room) {
             activeRoomData.room = r.room;
-            cacheSetCabin(club.id, room.id, activeRoomData);
-            activeClubDetail.rooms = (activeClubDetail.rooms || []).map((x) => (x.id === r.room.id ? { ...x, name: r.room.name, icon: r.room.icon, allowVisitor: r.room.allowVisitor } : x));
+            if (isHome || Number(r.room.ownerUserId) === Number(serverMe?.id || getMe?.()?.id || 0)) {
+              myHomeCabin = r.room;
+            }
+            cacheSetCabin(club?.id || 0, room.id, activeRoomData);
+            if (activeClubDetail) {
+              activeClubDetail.rooms = (activeClubDetail.rooms || []).map((x) => (x.id === r.room.id ? { ...x, name: '', icon: r.room.icon, allowVisitor: r.room.allowVisitor } : x));
+            }
             showBanner('小屋设置已保存！');
-            rightMode = 'channel';
+            rightMode = isHome ? 'channel' : 'room_corridor';
+            if (isHome && panelMode === 'full') setPanelMode(defaultIdlePanelMode());
             renderAllRight();
           }
         } catch (e) { showBanner(e.message || '保存失败'); }
@@ -7088,19 +7310,19 @@ export function createVirtualCommunityUI(opts) {
       const btnDel = el('button', 'vc-btn danger', '关闭并删除小屋');
       btnDel.type = 'button';
       btnDel.onclick = async () => {
-        if (!confirm(`确定关闭小屋「${room.name}」吗？装修数据将被删除。`)) return;
+        if (!confirm('确定关闭你的唯一小屋吗？关闭后所有已加入社团的小屋入口都会同步移除，装修数据将被删除。')) return;
         try {
           await api(`/api/vc/clubs/${club.id}/rooms/${room.id}`, undefined, 'DELETE');
           cacheDropCabin(club.id, room.id);
           activeClubDetail.rooms = (activeClubDetail.rooms || []).filter((x) => x.id !== room.id);
-          showBanner('小屋已关闭，已回到公共大厅');
+          showBanner('小屋已关闭，已回到社团屋子');
           enterPublicHall();
         } catch (e) { showBanner(e.message || '关闭失败'); }
       };
       btnRow.appendChild(btnDel);
     }
 
-    form.append(fName, chkRow, btnRow);
+    form.append(chkRow, btnRow);
     scroll.appendChild(form);
     domMain.appendChild(scroll);
   }
@@ -7152,7 +7374,7 @@ export function createVirtualCommunityUI(opts) {
     back.onclick = () => returnFromMainPanel();
     const meta = el('div', 'vc-vh-meta');
     meta.append(
-      el('div', 'vc-main-title', `📚 社团公共知识库 (${kbState.docs.length})`),
+      el('div', 'vc-main-title', `社团公共知识库 (${kbState.docs.length})`),
       el('div', 'vc-main-topic', '点击大厅书架随时查阅 · 已实时同步给公共大厅 AI 管家问答'),
     );
     hl.append(back, meta);
@@ -7197,7 +7419,7 @@ export function createVirtualCommunityUI(opts) {
     if (kbState.showForm && kbState.canCreate) {
       const ed = kbState.editingDoc;
       const card = el('div', 'vc-panel-card');
-      card.appendChild(el('div', 'vc-sec-h', ed ? `✏️ 编辑资料：${ed.title}` : '📝 向社团书架录入新资料（全员与大厅 AI 管家即刻可读）'));
+      card.appendChild(el('div', 'vc-sec-h', ed ? `编辑资料：${ed.title}` : '向社团书架录入新资料（全员与大厅 AI 管家即刻可读）'));
       const inpT = el('input', 'vc-input'); inpT.maxLength = 48; inpT.placeholder = '标题（2～48字，如：飞行社新手入门器材清单）'; inpT.value = ed?.title || ''; stopInputKeyLeak(inpT);
       const selC = el('select', 'vc-select');
       for (const c of DOC_CATEGORIES.filter((x) => x !== '全部')) {
@@ -7209,13 +7431,13 @@ export function createVirtualCommunityUI(opts) {
       if (kbState.isClubOwner) {
         const pRow = el('label', 'vc-chk-row');
         chkPin = document.createElement('input'); chkPin.type = 'checkbox'; chkPin.checked = !!ed?.pinned;
-        pRow.append(chkPin, el('span', null, '⭐ 置顶为社团必读资料（管家优先引用）'));
+        pRow.append(chkPin, el('span', null, '置顶为社团必读资料（管家优先引用）'));
         card.append(inpT, selC, taBody, pRow);
       } else {
         card.append(inpT, selC, taBody);
       }
       const bRow = el('div', 'vc-btn-row');
-      const btnSave = el('button', 'vc-btn primary sm', ed ? '💾 保存修改' : '📚 发布到知识库');
+      const btnSave = el('button', 'vc-btn primary sm', ed ? '保存修改' : '发布到知识库');
       btnSave.type = 'button';
       btnSave.onclick = async () => {
         btnSave.disabled = true;
@@ -7236,7 +7458,7 @@ export function createVirtualCommunityUI(opts) {
             kbState.showForm = false;
             kbState.editingDoc = null;
             activeClubDetail.docCount = kbState.docs.length;
-            showBanner(ed ? '知识库词条已更新！' : '📚 新资料已上架书架并同步至大厅 AI 管家！');
+            showBanner(ed ? '知识库词条已更新！' : '新资料已上架书架并同步至大厅 AI 管家！');
             renderAllRight();
           }
         } catch (e) { showBanner(e.message || '保存失败'); }
@@ -7272,13 +7494,26 @@ export function createVirtualCommunityUI(opts) {
         const card = el('div', `vc-panel-card vc-kb-card${kbState.focusDocId === d.id ? ' highlight' : ''}`);
         const top = el('div', 'vc-cc-top');
         top.append(
-          el('span', 'vc-cc-name', `${d.pinned ? '⭐ ' : '📄 '}${d.title}`),
+          el('span', 'vc-cc-name', `${d.pinned ? '' : ''}${d.title}`),
           el('span', `vc-badge ${d.pinned ? 'gold' : 'ai'}`, d.category),
         );
         card.appendChild(top);
         card.appendChild(el('div', 'vc-kb-body', d.content));
         const foot = el('div', 'vc-kb-foot');
-        foot.appendChild(el('span', 'vc-cc-sub', `贡献者：${d.authorName} · 更新于 ${fmtTime(d.updated)}`));
+        const subEl = el('span', 'vc-cc-sub');
+        subEl.append(
+          document.createTextNode('贡献者：'),
+          createIdentityEl({
+            userId: d.authorId || 0,
+            seed: d.authorPixelCodeSeed || String(d.authorId || ''),
+            remark: d.authorId === myUid ? '' : resolveRemark(d.authorId, d.authorName),
+            isSelf: d.authorId === myUid,
+            selfLabel: '我',
+            size: 'xs',
+          }),
+          document.createTextNode(` · 更新于 ${fmtTime(d.updated)}`),
+        );
+        foot.appendChild(subEl);
         const canEditDoc = kbState.canCreate && (d.authorId === myUid || kbState.isClubOwner);
         if (canEditDoc) {
           const acts = el('div', 'vc-kb-acts');
@@ -7617,9 +7852,9 @@ export function createVirtualCommunityUI(opts) {
     hl.append(back, meta);
     const hr = el('div', 'vc-vh-head-r');
     if (butlerState.canEdit) {
-      const btnApi = el('button', 'vc-mini-btn', 'API 与用量');
+      const btnApi = el('button', 'vc-mini-btn', '额度与用量');
       btnApi.type = 'button';
-      btnApi.title = '全社团虚拟人共用的 API 密钥、每日限额与成员消耗统计';
+      btnApi.title = '查看社团免费 AI 额度、每日限额与成员消耗统计';
       btnApi.onclick = () => openBotAdmin('api');
       hr.appendChild(btnApi);
     }
@@ -7740,7 +7975,7 @@ export function createVirtualCommunityUI(opts) {
         }
         if (!butlerState.history.length) {
           const gRow = el('div', 'vc-vh-turn bot');
-          gRow.appendChild(el('div', 'vc-vh-bubble', b.greeting || `你好呀～我是「${club.name}」的「${b.displayName}」，有什么想聊的吗？`));
+          gRow.appendChild(el('div', 'vc-vh-bubble', b.greeting || `你好呀～我是「${formatClubLabel(club)}」的「${b.displayName}」，有什么想聊的吗？`));
           list.appendChild(gRow);
         }
         for (const h of butlerState.history) {
@@ -7934,7 +8169,19 @@ export function createVirtualCommunityUI(opts) {
           top.append(tl, el('span', 'vc-badge ai', d.category || '资料'));
           const body = el('div', 'vc-kb-body', d.content);
           const foot = el('div', 'vc-kb-foot');
-          foot.appendChild(el('span', 'vc-vh-ts', `${d.authorName} · ${fmtTime(d.updated)}`));
+          const tsEl = el('span', 'vc-vh-ts');
+          tsEl.append(
+            createIdentityEl({
+              userId: d.authorId || 0,
+              seed: d.authorPixelCodeSeed || String(d.authorId || ''),
+              remark: d.authorId === myId ? '' : resolveRemark(d.authorId, d.authorName),
+              isSelf: d.authorId === myId,
+              selfLabel: '我',
+              size: 'xs',
+            }),
+            document.createTextNode(` · ${fmtTime(d.updated)}`),
+          );
+          foot.appendChild(tsEl);
           if (butlerState.kbIsOwner || butlerState.canEdit || d.authorId === myId) {
             const acts = el('div', 'vc-kb-acts');
             const bEdit = el('button', 'vc-msg-act', '编辑');
@@ -8015,8 +8262,8 @@ export function createVirtualCommunityUI(opts) {
     back.onclick = () => openButlerChat(butlerState.botId || 0);
     const meta = el('div', 'vc-vh-meta');
     meta.append(
-      el('div', 'vc-main-title', '社团共用 API 与用量'),
-      el('div', 'vc-main-topic', '全社团所有虚拟人共享此 API 通道、默认每日限额与成员消耗统计'),
+      el('div', 'vc-main-title', '社团 AI 额度与用量'),
+      el('div', 'vc-main-topic', '全站 AI 功能统一由平台提供免费额度，无需填写 API Key，仅需按需管理社团每日限额'),
     );
     hl.append(back, meta);
     const hr = el('div', 'vc-vh-head-r');
@@ -8033,7 +8280,7 @@ export function createVirtualCommunityUI(opts) {
 
     const tabs = el('div', 'vc-subtabs vc-hub-tabs');
     for (const [tid, tlbl] of [
-      ['api', '社团 API 与限额'],
+      ['api', '免费额度与限额'],
       ['usage', '每日消耗与成员统计'],
     ]) {
       const tb = el('button', `vc-subtab${activeTab === tid ? ' active' : ''}`, tlbl);
@@ -8048,7 +8295,7 @@ export function createVirtualCommunityUI(opts) {
 
     const scroll = el('div', 'vc-scroll-pane');
     if (botAdminState.loading && !data) {
-      scroll.appendChild(el('div', 'vc-empty', '正在加载社团 API 与用量数据…'));
+      scroll.appendChild(el('div', 'vc-empty', '正在加载社团 AI 额度与用量数据…'));
       domMain.appendChild(scroll);
       return;
     }
@@ -8060,60 +8307,14 @@ export function createVirtualCommunityUI(opts) {
 
     const mkF = (lbl, node) => { const f = el('div', 'vc-field'); f.append(el('label', null, lbl), node); return f; };
 
-    // ==================== Tab 2: 社团独立共用 API 与默认每日限额 ====================
+    // ==================== Tab 2: 平台免费 AI 通道与默认每日限额 ====================
     if (botAdminState.tab === 'api') {
       const cfg = data.config || {};
       const wrap = el('div', 'vc-form-stack');
       const card = el('div', 'vc-panel-card');
       card.append(
-        el('div', 'vc-sec-h', '社团独立共用 API 设置（与玩家个人 API 完全分离）'),
-        el('div', 'vc-muted-tip', '仅社长与社团管理员可修改；社团内所有 AI 机器人都共享此处配置的 API 通道与额度。密钥采用 AES-256-GCM 加密落库，保存后绝不回显明文。'),
-      );
-
-      let pickedMode = cfg.aiMode === 'club_key' ? 'club_key' : 'public';
-      const modeRow = el('div', 'vc-mode-row');
-      const modeBtns = [];
-      for (const [mid, mtitle, mdesc] of [
-        ['club_key', '社团独立共用 API Key', '社团管理员统一填写 DeepSeek / OpenAI 兼容密钥，全社团成员共用并按限额计量'],
-        ['public', '校园公共 AI 通道', data.publicAiAvailable ? '使用校园共享 AI 免费额度（受校园公共限额约束）' : '校园公共通道当前未开启，建议配置社团独立 API Key'],
-      ]) {
-        const mb = el('button', `vc-mode-card${pickedMode === mid ? ' active' : ''}`);
-        mb.type = 'button';
-        mb.dataset.m = mid;
-        mb.append(el('div', 'vc-mode-t', mtitle), el('div', 'vc-mode-d', mdesc));
-        mb.onclick = () => {
-          pickedMode = mid;
-          modeBtns.forEach((x) => x.classList.toggle('active', x.dataset.m === mid));
-          keyFields.hidden = pickedMode !== 'club_key';
-        };
-        modeBtns.push(mb);
-        modeRow.appendChild(mb);
-      }
-
-      const keyFields = el('div', 'vc-form-stack');
-      keyFields.hidden = pickedMode !== 'club_key';
-      const inpBase = el('input', 'vc-input'); inpBase.value = cfg.aiBaseUrl || 'https://api.deepseek.com/v1'; inpBase.placeholder = 'https://api.deepseek.com/v1'; stopInputKeyLeak(inpBase);
-      const inpModel = el('input', 'vc-input'); inpModel.value = cfg.aiModel || 'deepseek-chat'; inpModel.placeholder = 'deepseek-chat'; stopInputKeyLeak(inpModel);
-      const inpKey = el('input', 'vc-input'); inpKey.type = 'password'; inpKey.autocomplete = 'off';
-      inpKey.placeholder = cfg.hasClubKey ? `已加密绑定：${cfg.aiKeyHint}（留空保持不变，填新值覆盖）` : '填入社团共用 API Key（如 sk-...）';
-      stopInputKeyLeak(inpKey);
-
-      const keyActRow = el('div', 'vc-inline-form');
-      keyActRow.appendChild(inpKey);
-      let clearFlag = false;
-      if (cfg.hasClubKey) {
-        const bClrKey = el('button', 'vc-btn danger sm', '清除已绑密钥');
-        bClrKey.type = 'button';
-        bClrKey.onclick = () => {
-          clearFlag = !clearFlag;
-          bClrKey.textContent = clearFlag ? '已标记清除（点保存生效）' : '清除已绑密钥';
-        };
-        keyActRow.appendChild(bClrKey);
-      }
-      keyFields.append(
-        mkF('API 接口地址（HTTPS OpenAI 兼容）', inpBase),
-        mkF('模型名称', inpModel),
-        mkF('社团共用 API Key（AES-256-GCM 加密保管）', keyActRow),
+        el('div', 'vc-sec-h', '平台统一免费 AI 通道（免填 API Key）'),
+        el('div', 'vc-muted-tip', '所有 AI 对话与空间生成均由平台直接提供免费额度，社长和社员无需申请或填写任何 API Key。'),
       );
 
       // 全社团默认每日限额设置
@@ -8130,29 +8331,24 @@ export function createVirtualCommunityUI(opts) {
       );
       limCard.appendChild(limGrid);
 
-      const btnSaveCfg = el('button', 'vc-btn primary', '保存社团 API 与限额设置');
+      const btnSaveCfg = el('button', 'vc-btn primary', '保存社团每日限额');
       btnSaveCfg.type = 'button';
       btnSaveCfg.onclick = async () => {
         btnSaveCfg.disabled = true;
         try {
           const r = await api(`/api/vc/clubs/${club.id}/ai-config`, {
-            aiMode: pickedMode,
-            aiBaseUrl: inpBase.value.trim(),
-            aiModel: inpModel.value.trim(),
-            aiApiKey: inpKey.value.trim() || undefined,
-            clearApiKey: clearFlag,
+            aiMode: 'public',
             dailyClubLimit: Number(inpClubLim.value) || 0,
             dailyMemberLimit: Number(inpMemLim.value) || 0,
             dailyMemberTokenLimit: Number(inpTokLim.value) || 0,
           }, 'PUT');
           if (r?.admin) botAdminState.data = r.admin;
-          showBanner('社团共用 API 与每日限额已保存！');
+          showBanner('社团每日限额已保存！');
           renderMain();
         } catch (e) { showBanner(e.message || '保存失败'); }
         finally { btnSaveCfg.disabled = false; }
       };
 
-      card.append(modeRow, keyFields);
       wrap.append(card, limCard, btnSaveCfg);
       scroll.appendChild(wrap);
       domMain.appendChild(scroll);
@@ -8232,8 +8428,17 @@ export function createVirtualCommunityUI(opts) {
       const top = el('div', 'vc-ai-mem-top');
       const left = el('div', 'vc-ai-mem-l');
       const roleLbl = ms.role === 'owner' ? '社长' : (ms.role === 'admin' ? '管理员' : '社员');
+      const msRemark = resolveRemark(ms.userId, ms.name);
+      const msLbl = msRemark || '该成员';
+      const msStrong = el('strong', null);
+      msStrong.appendChild(createIdentityEl({
+        userId: ms.userId,
+        seed: ms.pixelCodeSeed || String(ms.userId || ''),
+        remark: msRemark,
+        size: 'sm',
+      }));
       left.append(
-        el('strong', null, ms.name),
+        msStrong,
         el('span', `vc-badge${ms.role === 'owner' ? ' gold' : (ms.role === 'admin' ? ' ai' : '')}`, roleLbl),
       );
       if (data.isOwner && ms.role !== 'owner') {
@@ -8244,7 +8449,7 @@ export function createVirtualCommunityUI(opts) {
           try {
             const nr = ms.role === 'admin' ? 'member' : 'admin';
             await api(`/api/vc/clubs/${club.id}/members/${ms.userId}/role`, { role: nr }, 'PUT');
-            showBanner(nr === 'admin' ? `已将「${ms.name}」设为社团管理员` : `已取消「${ms.name}」的管理员身份`);
+            showBanner(nr === 'admin' ? `已将「${msLbl}」设为社团管理员` : `已取消「${msLbl}」的管理员身份`);
             await openBotAdmin('usage');
           } catch (e) { showBanner(e.message || '修改权限失败'); }
         };
@@ -8281,7 +8486,7 @@ export function createVirtualCommunityUI(opts) {
             disabled: chkDis.checked,
           }, 'PUT');
           if (r?.admin) botAdminState.data = r.admin;
-          showBanner(`已更新「${ms.name}」的 AI 使用限额`);
+          showBanner(`已更新「${msLbl}」的 AI 使用限额`);
           renderMain();
         } catch (e) { showBanner(e.message || '保存限额失败'); }
         finally { bSaveLim.disabled = false; }
@@ -8325,7 +8530,7 @@ export function createVirtualCommunityUI(opts) {
     const club = activeClubDetail?.club;
     if (!club) return;
     const isCabin = guestbookState.roomId > 0 && activeRoomData?.room;
-    const title = isCabin ? `☕ ${activeRoomData.room.name} · 访客留言簿` : `☕ ${club.name} · 大厅打卡留言簿`;
+    const title = isCabin ? `${activeRoomData.room.name} · 访客留言簿` : `社团 #${clubNoOf(club)} · 大厅打卡留言簿`;
 
     const head = el('div', 'vc-main-head vc-vh-head');
     const hl = el('div', 'vc-vh-head-l');
@@ -8349,10 +8554,24 @@ export function createVirtualCommunityUI(opts) {
     } else {
       const myUid = Number(serverMe?.id || getMe()?.id || 0);
       for (const g of guestbookState.entries) {
+        const isMeGb = myUid > 0 && Number(g.userId) === myUid;
         const card = el('div', 'vc-panel-card vc-gb-item');
         const top = el('div', 'vc-cc-top');
+        const authEl = el('span', 'vc-msg-author');
+        authEl.appendChild(createIdentityEl({
+          userId: g.userId,
+          seed: g.pixelCodeSeed || String(g.userId || ''),
+          remark: isMeGb ? '' : resolveRemark(g.userId, g.userName),
+          isSelf: isMeGb,
+          selfLabel: '我',
+          size: 'sm',
+        }));
+        if (!isMeGb && Number(g.userId) > 0 && openUserProfile) {
+          authEl.style.cursor = 'pointer';
+          authEl.onclick = () => openUserProfile(g.userId);
+        }
         top.append(
-          el('span', 'vc-msg-author', `${g.userName}`),
+          authEl,
           el('span', 'vc-msg-time', fmtTime(g.created)),
         );
         card.append(top, el('div', 'vc-msg-text', g.content));
@@ -8374,7 +8593,7 @@ export function createVirtualCommunityUI(opts) {
 
     const foot = el('div', 'vc-composer-wrap');
     if (!guestbookState.canPost) {
-      foot.appendChild(makeReadOnlyBar('🔒 仅本社团认证成员可签到留言', true));
+      foot.appendChild(makeReadOnlyBar('仅本社团认证成员可签到留言', true));
       domMain.appendChild(foot);
       return;
     }
@@ -8475,9 +8694,12 @@ export function createVirtualCommunityUI(opts) {
     if (!domQuickBar) return;
     const isActionBar = quickBarState?.kind === 'actions';
     const isStageSpot = quickBarState?.kind === 'stage_spot';
+    const isPropFun = quickBarState?.kind === 'prop_fun';
+    const isDeskSpot = quickBarState?.kind === 'desk_spot';
     const isVaseBar = quickBarState?.kind === 'flower_vase';
     const isBarSpot = quickBarState?.kind === 'coffee_bar';
-    if (!quickBarState || stage?.isEditMode?.() || (!isActionBar && (activeSpace !== 'club' || !activeClubDetail?.club || (activeRoomId !== 0 && !isVaseBar && !isStageSpot && !isBarSpot)))) {
+    const isUniversalBar = isActionBar || isStageSpot || isPropFun || isDeskSpot || (isVaseBar && (activeSpace === 'cabin' || activeSpace === 'study'));
+    if (!quickBarState || stage?.isEditMode?.() || (!isUniversalBar && (activeSpace !== 'club' || !activeClubDetail?.club || (activeRoomId !== 0 && !isVaseBar && !isBarSpot)))) {
       domQuickBar.hidden = true;
       domQuickBar.textContent = '';
       return;
@@ -8485,12 +8707,53 @@ export function createVirtualCommunityUI(opts) {
     domQuickBar.hidden = false;
     domQuickBar.textContent = '';
 
+    if (isPropFun) {
+      domQuickBar.appendChild(el('span', 'vc-qb-title', quickBarState.title || '小屋互动'));
+      const acts = el('div', 'vc-qb-acts');
+      for (const act of (quickBarState.actions || [])) {
+        const b = el('button', 'vc-qb-btn primary', act.label);
+        b.type = 'button';
+        b.onclick = () => runCabinPropAction(quickBarState, act);
+        acts.appendChild(b);
+      }
+      const bCls = el('button', 'vc-qb-close', '×');
+      bCls.type = 'button';
+      bCls.onclick = closeStageQuickBar;
+      acts.append(bCls);
+      domQuickBar.appendChild(acts);
+      return;
+    }
+
+    if (isDeskSpot) {
+      domQuickBar.appendChild(el('span', 'vc-qb-title', quickBarState.title || '书桌互动'));
+      const acts = el('div', 'vc-qb-acts');
+      const isEsports = quickBarState.seatType === 'gaming_esports_desk';
+      const deskChoices = [
+        { txt: isEsports ? '开黑打游戏' : '专注学习记笔记', fn: () => { showBanner(isEsports ? '已进入双屏开黑电竞模式！' : '已进入沉浸自习状态！'); closeStageQuickBar(); } },
+        { txt: '写代码/做科研', fn: () => { showBanner('全神贯注码代码做科研中…'); closeStageQuickBar(); } },
+        { txt: '起身伸懒腰', fn: () => { stage?.clearSelfAction(); stage?.setSelfAction('cheer'); syncStageControls(); closeStageQuickBar(); showBanner('学完一阵起身伸了个大懒腰！'); } },
+        { txt: '起身离开', fn: () => { stage?.clearSelfAction(); syncStageControls(); closeStageQuickBar(); showBanner('已离开书桌'); } },
+      ];
+      for (const ch of deskChoices) {
+        const b = el('button', 'vc-qb-btn primary', ch.txt);
+        b.type = 'button';
+        b.onclick = ch.fn;
+        acts.appendChild(b);
+      }
+      const bCls = el('button', 'vc-qb-close', '×');
+      bCls.type = 'button';
+      bCls.onclick = closeStageQuickBar;
+      acts.append(bCls);
+      domQuickBar.appendChild(acts);
+      return;
+    }
+
     if (isBarSpot) {
       const seats = Array.isArray(quickBarState.seats) ? quickBarState.seats : [];
-      domQuickBar.appendChild(el('span', 'vc-qb-title', quickBarState.title || '☕ 原木咖啡吧'));
+      domQuickBar.appendChild(el('span', 'vc-qb-title', quickBarState.title || '原木咖啡吧'));
       const acts = el('div', 'vc-qb-acts');
       seats.forEach((st, idx) => {
-        const bSeat = el('button', 'vc-qb-btn primary', `🪑 坐${idx === 0 ? '左' : '右'}吧椅`);
+        const bSeat = el('button', 'vc-qb-btn primary', `坐${idx === 0 ? '左' : '右'}吧椅`);
         bSeat.type = 'button';
         bSeat.onclick = () => {
           closeStageQuickBar();
@@ -8498,16 +8761,10 @@ export function createVirtualCommunityUI(opts) {
         };
         acts.appendChild(bSeat);
       });
-      const bGb = el('button', 'vc-qb-btn', '☕ 打卡留言簿');
-      bGb.type = 'button';
-      bGb.onclick = () => {
-        closeStageQuickBar();
-        openGuestbook();
-      };
       const bCls = el('button', 'vc-qb-close', '×');
       bCls.type = 'button';
       bCls.onclick = closeStageQuickBar;
-      acts.append(bGb, bCls);
+      acts.append(bCls);
       domQuickBar.appendChild(acts);
       return;
     }
@@ -8520,10 +8777,21 @@ export function createVirtualCommunityUI(opts) {
         ? `正在${curMeta.label}（移动或再点取消）`
         : (touchUI ? '角色动作' : '角色动作（快捷键 1-8）')));
       const acts = el('div', 'vc-qb-acts vc-qb-actions');
-      for (const a of CHARACTER_ACTIONS) {
+      const cabinExtras = [
+        { id: 'pet_cat', label: '蹲下撸猫', key: '' },
+        { id: 'polaroid_selfie', label: '自拍打卡', key: '' },
+        { id: 'pound', label: '捶地撒娇', key: '' },
+      ];
+      const baseList = CHARACTER_ACTIONS.filter((a) => !a.duoOnly || a.id === 'polaroid_selfie')
+        .map((a) => (a.id === 'polaroid_selfie' ? { ...a, label: '自拍打卡' } : a));
+      const actionList = [
+        ...baseList,
+        ...cabinExtras.filter((ex) => !baseList.some((b) => b.id === ex.id)),
+      ];
+      for (const a of actionList) {
         const b = el('button', `vc-qb-act-chip${curAct === a.id ? ' active' : ''}`, a.label);
         b.type = 'button';
-        b.title = touchUI ? a.label : `${a.label} (${a.key})`;
+        b.title = (!touchUI && a.key) ? `${a.label} (${a.key})` : a.label;
         b.onclick = () => {
           stage?.setSelfAction(a.id, { toggle: true });
           renderStageQuickBar();
@@ -8569,21 +8837,20 @@ export function createVirtualCommunityUI(opts) {
     if (quickBarState.kind === 'flower_vase') {
       const curFl = FLOWER_CATALOG.find((x) => x.id === quickBarState.flowerId) || FLOWER_CATALOG[0];
       const curVessel = quickBarState.vessel === 'pot' ? 'pot' : 'vase';
-      const vIco = curVessel === 'pot' ? '🌼' : '🏺';
       const vName = curVessel === 'pot' ? '花盆' : '花瓶';
-      const canSwapVase = Boolean(canAct && !activeClubDetail.isVisitor && (activeRoomId === 0 || activeRoomData?.canEdit));
-      domQuickBar.appendChild(el('span', 'vc-qb-title', `${vIco} ${curFl.icon} ${curFl.name}${vName}${canSwapVase ? ' · 换花/换器皿' : ''}`));
+      const canSwapVase = Boolean(canAct && (activeSpace === 'cabin' || activeSpace === 'study' || (activeClubDetail && !activeClubDetail.isVisitor && (activeRoomId === 0 || activeRoomData?.canEdit))));
+      domQuickBar.appendChild(el('span', 'vc-qb-title', `${curFl.name}${vName}${canSwapVase ? ' · 换花/换器皿' : ''}`));
       const acts = el('div', 'vc-qb-acts');
       if (canSwapVase) {
         for (const fl of FLOWER_CATALOG) {
-          const b = el('button', `vc-qb-seed${fl.id === curFl.id ? ' active' : ''}`, fl.icon);
+          const b = el('button', `vc-qb-seed${fl.id === curFl.id ? ' active' : ''}`, fl.name);
           b.type = 'button';
           b.title = `换为 ${fl.name}`;
           b.onclick = () => execVaseAction({ itemId: quickBarState.itemId, flowerId: fl.id, vessel: curVessel });
           acts.appendChild(b);
         }
         const nextVessel = curVessel === 'pot' ? 'vase' : 'pot';
-        const bToggle = el('button', 'vc-qb-btn primary', nextVessel === 'pot' ? '🌼 换花盆' : '🏺 换花瓶');
+        const bToggle = el('button', 'vc-qb-btn primary', nextVessel === 'pot' ? '换花盆' : '换花瓶');
         bToggle.type = 'button';
         bToggle.title = nextVessel === 'pot' ? '切换为红陶花盆盆栽形态' : '切换为青瓷高脚花瓶形态';
         bToggle.onclick = () => execVaseAction({ itemId: quickBarState.itemId, flowerId: curFl.id, vessel: nextVessel });
@@ -8603,13 +8870,13 @@ export function createVirtualCommunityUI(opts) {
       const ps = activeClubDetail.petState || {};
       const pet = ps.pet;
       if (!pet) { closeStageQuickBar(); return; }
-      domQuickBar.appendChild(el('span', 'vc-qb-title', `${pet.speciesIcon} ${pet.name}  ❤️${pet.health} 💛${pet.mood} 🍖${pet.hunger} 💧${pet.thirst}`));
+      domQuickBar.appendChild(el('span', 'vc-qb-title', `${pet.name}  健康${pet.health} 心情${pet.mood} 饱食${pet.hunger} 水分${pet.thirst}`));
       const acts = el('div', 'vc-qb-acts');
       const items = [
-        { id: 'feed',  txt: '🍖 喂粮', ok: ps.canCareFull },
-        { id: 'water', txt: '💧 喂水', ok: ps.canCareFull || ps.canCareVisitor },
-        { id: 'pet',   txt: '🤚 摸摸', ok: ps.canCareFull || ps.canCareVisitor },
-        { id: 'play',  txt: '🎾 陪玩', ok: ps.canCareFull },
+        { id: 'feed',  txt: '喂粮', ok: ps.canCareFull },
+        { id: 'water', txt: '喂水', ok: ps.canCareFull || ps.canCareVisitor },
+        { id: 'pet',   txt: '摸摸', ok: ps.canCareFull || ps.canCareVisitor },
+        { id: 'play',  txt: '陪玩', ok: ps.canCareFull },
       ];
       for (const it of items) {
         if (!it.ok) continue;
@@ -8677,7 +8944,7 @@ export function createVirtualCommunityUI(opts) {
     back.type = 'button';
     back.title = '返回社团大厅';
     back.onclick = () => returnFromMainPanel();
-    hl.append(back, el('div', 'vc-main-title', pet ? `${pet.speciesIcon} ${pet.name}` : '🐾 领养社团宠物'));
+    hl.append(back, el('div', 'vc-main-title', pet ? pet.name : '领养社团宠物'));
     const hr = el('div', 'vc-vh-head-r');
     if (ps.canEdit && pet) {
       const bEd = el('button', 'vc-mini-btn', petEditOpen ? '完成' : '改名 / 换装');
@@ -8710,17 +8977,17 @@ export function createVirtualCommunityUI(opts) {
         return;
       }
       const adoptCard = el('div', 'vc-panel-card vc-pet-adopt-card');
-      adoptCard.appendChild(el('div', 'vc-sec-h', pet ? `⚙️ 修改社团宠物「${pet.name}」` : '🐾 为社团领养一只专属小伙伴'));
+      adoptCard.appendChild(el('div', 'vc-sec-h', pet ? `修改社团宠物「${pet.name}」` : '为社团领养一只专属小伙伴'));
 
       const spRow = el('div', 'vc-pet-species-row');
       for (const sp of [
-        { id: 'cat', icon: '🐱', title: '领养社团猫咪', desc: '爱撒娇蹭腿、在阳光草坪晒太阳打呼噜' },
-        { id: 'dog', icon: '🐶', title: '领养社团小狗', desc: '元气摇尾巴，最喜欢在草坪和社团大厅陪大家玩耍！' },
+        { id: 'cat', icon: '', title: '领养社团猫咪', desc: '爱撒娇蹭腿、在阳光草坪晒太阳打呼噜' },
+        { id: 'dog', icon: '', title: '领养社团小狗', desc: '元气摇尾巴，最喜欢在草坪和社团大厅陪大家玩耍！' },
       ]) {
         const sb = el('button', `vc-pet-sp-btn${petAdoptSpecies === sp.id ? ' active' : ''}`);
         sb.type = 'button';
         sb.append(
-          el('div', 'vc-psp-t', `${sp.icon} ${sp.title}`),
+          el('div', 'vc-psp-t', sp.title),
           el('div', 'vc-psp-d', sp.desc),
         );
         sb.onclick = () => {
@@ -8756,7 +9023,7 @@ export function createVirtualCommunityUI(opts) {
       nameField.appendChild(inpName);
       adoptCard.appendChild(nameField);
 
-      const btnSub = el('button', 'vc-btn primary', pet ? '💾 保存宠物资料' : '🎉 正式领养入住大厅与庭院');
+      const btnSub = el('button', 'vc-btn primary', pet ? '保存宠物资料' : '正式领养入住大厅与庭院');
       btnSub.type = 'button';
       btnSub.onclick = async () => {
         const nm = inpName.value.trim();
@@ -8790,7 +9057,7 @@ export function createVirtualCommunityUI(opts) {
     const heroCard = el('div', 'vc-panel-card vc-pet-hero');
     const hTop = el('div', 'vc-pet-hero-top');
     const hLeft = el('div', 'vc-pet-hero-l');
-    const av = el('div', 'vc-pet-avatar', pet.speciesIcon);
+    const av = el('div', 'vc-pet-avatar', (pet.name || '宠').slice(0, 1));
     av.style.borderColor = pet.coatBody || '#e6c268';
     const hInfo = el('div', 'vc-pet-hinfo');
     const nameRow = el('div', 'vc-pet-nrow');
@@ -8811,7 +9078,7 @@ export function createVirtualCommunityUI(opts) {
       nameRow.appendChild(bRenPet);
     }
     if (pet.guarding) {
-      nameRow.appendChild(el('span', 'vc-badge', '🐾 庭院巡逻中'));
+      nameRow.appendChild(el('span', 'vc-badge', '庭院巡逻中'));
     }
     hInfo.append(nameRow, el('div', 'vc-pet-moodline', `“${pet.moodLine}”`));
     hLeft.append(av, hInfo);
@@ -8863,10 +9130,10 @@ export function createVirtualCommunityUI(opts) {
     // 4 项核心生命体征进度条（健康 / 心情 / 饱食度 / 水分）
     const statsGrid = el('div', 'vc-pet-stats');
     const statItems = [
-      { key: 'health', label: '❤️ 健康', val: pet.health, hi: '#52d68a', mid: '#e6c268', lo: '#e85a5a' },
-      { key: 'mood',   label: '💛 心情', val: pet.mood,   hi: '#f0c448', mid: '#e69a48', lo: '#e85a5a' },
-      { key: 'hunger', label: '🍖 饱食', val: pet.hunger, hi: '#e8964c', mid: '#e6c268', lo: '#e85a5a' },
-      { key: 'thirst', label: '💧 水分', val: pet.thirst, hi: '#52c8f2', mid: '#6eb4d8', lo: '#e85a5a' },
+      { key: 'health', label: '健康', val: pet.health, hi: '#52d68a', mid: '#e6c268', lo: '#e85a5a' },
+      { key: 'mood',   label: '心情', val: pet.mood,   hi: '#f0c448', mid: '#e69a48', lo: '#e85a5a' },
+      { key: 'hunger', label: '饱食', val: pet.hunger, hi: '#e8964c', mid: '#e6c268', lo: '#e85a5a' },
+      { key: 'thirst', label: '水分', val: pet.thirst, hi: '#52c8f2', mid: '#6eb4d8', lo: '#e85a5a' },
     ];
     for (const st of statItems) {
       const box = el('div', 'vc-pstat-row');
@@ -8885,17 +9152,17 @@ export function createVirtualCommunityUI(opts) {
     // 4 项极简一键照料按钮（干净直觉、零废话！）
     const actGrid = el('div', 'vc-pet-acts');
     const actDefs = [
-      { id: 'feed',  icon: '🍖', label: '喂粮', allowVisitor: false },
-      { id: 'water', icon: '💧', label: '喂水', allowVisitor: true },
-      { id: 'pet',   icon: '🤚', label: '摸摸', allowVisitor: true },
-      { id: 'play',  icon: '🎾', label: '陪玩', allowVisitor: false },
+      { id: 'feed',  icon: '', label: '喂粮', allowVisitor: false },
+      { id: 'water', icon: '', label: '喂水', allowVisitor: true },
+      { id: 'pet',   icon: '', label: '摸摸', allowVisitor: true },
+      { id: 'play',  icon: '', label: '陪玩', allowVisitor: false },
     ];
     for (const ad of actDefs) {
       const enabled = ps.canCareFull || (ps.canCareVisitor && ad.allowVisitor);
       const ab = el('button', `vc-pet-act-btn compact${enabled ? '' : ' disabled'}`);
       ab.type = 'button';
       ab.disabled = !enabled;
-      ab.textContent = `${ad.icon} ${ad.label}`;
+      ab.textContent = ad.label;
       if (enabled) ab.onclick = () => execPetInteract(ad.id);
       actGrid.appendChild(ab);
     }
@@ -8905,11 +9172,13 @@ export function createVirtualCommunityUI(opts) {
     // 爱心照顾榜
     if ((ps.topCaretakers || []).length) {
       const rankCard = el('div', 'vc-panel-card');
-      rankCard.appendChild(el('div', 'vc-sec-h', '🏆 社团铲屎官爱心榜'));
+      rankCard.appendChild(el('div', 'vc-sec-h', '社团铲屎官爱心榜'));
       const chips = el('div', 'vc-pet-ranks');
-      ps.topCaretakers.forEach((rk, i) => {
-        const medal = i === 0 ? '🥇' : (i === 1 ? '🥈' : (i === 2 ? '🥉' : '🐾'));
-        chips.appendChild(el('span', 'vc-pet-rank-chip', `${medal} ${rk.userName} · ${rk.careCount}次`));
+      const myUidPet = Number(getMe?.()?.id || 0);
+      ps.topCaretakers.forEach((rk) => {
+        const isSelfRk = myUidPet > 0 && Number(rk.userId) === myUidPet;
+        const rkLabel = isSelfRk ? '我' : (resolveRemark(rk.userId, rk.userName) || '社员');
+        chips.appendChild(el('span', 'vc-pet-rank-chip', `${rkLabel} · ${rk.careCount}次`));
       });
       rankCard.appendChild(chips);
       scroll.appendChild(rankCard);
@@ -8917,16 +9186,19 @@ export function createVirtualCommunityUI(opts) {
 
     // 近期照料记录
     const logCard = el('div', 'vc-panel-card');
-    logCard.appendChild(el('div', 'vc-sec-h', '📜 近期照料与互动动态'));
+    logCard.appendChild(el('div', 'vc-sec-h', '近期照料与互动动态'));
     const logs = ps.logs || [];
     if (!logs.length) {
       logCard.appendChild(el('div', 'vc-muted-tip', '快给它喂点水、添点粮或摸摸头吧！'));
     } else {
       const lWrap = el('div', 'vc-garden-logs');
+      const myUidPet = Number(getMe?.()?.id || 0);
       for (const lg of logs.slice(0, 12)) {
+        const isSelfLg = myUidPet > 0 && Number(lg.userId) === myUidPet;
+        const lgLabel = isSelfLg ? '我' : (resolveRemark(lg.userId, lg.userName) || '社员');
         const row = el('div', 'vc-glog-row');
         row.append(
-          el('div', 'vc-glog-txt', `${lg.userName} ${lg.note}`),
+          el('div', 'vc-glog-txt', `${lgLabel} ${lg.note}`),
           el('span', 'vc-glog-time', fmtTime(lg.created)),
         );
         lWrap.appendChild(row);
@@ -8945,6 +9217,8 @@ export function createVirtualCommunityUI(opts) {
     const r = await api('/api/vc/bootstrap');
     serverMe = r.me || null;
     canAct = Boolean(r.canAct);
+    myHomeCabin = r.myCabin || null;
+    myHomeCabinCanEdit = Boolean(r.myCabinCanEdit);
     myClubs = r.myClubs || [];
     myVh = r.myVh || null;
     publicAi = r.publicAi || publicAi;
@@ -8953,7 +9227,13 @@ export function createVirtualCommunityUI(opts) {
     bootstrapped = true;
   }
 
-  async function loadChannelMessages(channelId) {
+  async function loadChannelMessages() {
+    // 社区与社团聊天/公告频道已取消
+    activeMessages = [];
+    renderSidebar();
+    syncStageBottomDock();
+  }
+  async function _legacyLoadChannelMessages(channelId) {
     activeChannelId = channelId;
     renderSidebar();
     syncStageBottomDock();
@@ -8970,7 +9250,96 @@ export function createVirtualCommunityUI(opts) {
     }
   }
 
+  async function enterHomeCabin({ fromBootstrap = false, collapse = true, forceFetch = false } = {}) {
+    plazaSidebarSub = '';
+    closeHubModal();
+    closeStageQuickBar();
+    activeSpace = 'home';
+    activeClubId = 0;
+    activeClubDetail = null;
+    visitingCode = '';
+    activeChannelId = 0;
+    boardChannelId = 0;
+    boardMessages = [];
+    boardLoading = false;
+    rightMode = 'channel';
+    replyToMsg = null;
+    if (collapse) setPanelMode(defaultIdlePanelMode());
+    studyCtrl?.attachToHomeCabin?.({ title: '我的小屋 · 目标与番茄', shortTitle: '我的小屋' });
+
+    let cabin = myHomeCabin;
+    let editable = myHomeCabinCanEdit;
+    if (!fromBootstrap && (!cabin || forceFetch)) {
+      try {
+        const cr = await api('/api/vc/my-cabin');
+        if (cr?.room) {
+          cabin = cr.room;
+          myHomeCabin = cabin;
+          editable = Boolean(cr.canEdit);
+          myHomeCabinCanEdit = editable;
+        }
+      } catch {}
+    }
+    if (!cabin) {
+      cabin = {
+        id: 0,
+        templateId: 'cozy_wood_home',
+        sizeTier: 'XS',
+        level: 1,
+        exp: 0,
+        allowVisitor: true,
+        roomLayout: { templateId: 'cozy_wood_home', sizeTier: 'XS', slogan: '' },
+        isGuestPreview: true,
+      };
+      editable = false;
+    }
+    activeRoomId = Number(cabin.id || 0);
+    activeRoomData = { room: cabin, canEdit: Boolean(editable && cabin.id > 0), canDelete: false };
+
+    const wantKey = cabin.id > 0 ? `cabin:${cabin.id}` : 'cabin:preview';
+    if (stage?.getRoomKey?.() !== wantKey || !stage?.hasLoadedRoom?.() || forceFetch) {
+      stage?.loadPersonalCabin(cabin, cabin.roomLayout);
+    }
+    renderDecoToolbar();
+    renderAllRight();
+    syncStageBottomDock();
+  }
+
+  async function enterStudyRoom(targetRoomKey = '', { openPanel = true, sitNearUserId = 0 } = {}) {
+    plazaSidebarSub = '';
+    closeHubModal();
+    closeStageQuickBar();
+    activeSpace = 'study';
+    activeClubId = 0;
+    activeClubDetail = null;
+    activeRoomId = 0;
+    activeRoomData = null;
+    visitingCode = '';
+    activeChannelId = 0;
+    boardChannelId = 0;
+    boardMessages = [];
+    boardLoading = false;
+    rightMode = 'study_room';
+    replyToMsg = null;
+    setMobileDrawer(false);
+    if (openPanel && isWideDesktopVc()) {
+      setPanelMode('full');
+    } else if (isMobilePortraitVc()) {
+      setPanelMode('collapsed');
+    } else if (openPanel) {
+      ensurePanelVisible();
+    }
+    await studyCtrl?.enter(targetRoomKey);
+    if (sitNearUserId > 0 && targetRoomKey) {
+      await studyCtrl?.switchToRoom?.(targetRoomKey, { sitNearUserId });
+    }
+    renderDecoToolbar();
+    renderAllRight();
+    syncStageControls();
+  }
+
   async function enterPlaza(mode = 'club_hub', { fromBootstrap = false, collapse = true } = {}) {
+    if (studyCtrl?.isActive?.()) studyCtrl.leave({ allowPersist: true });
     plazaSidebarSub = '';
     closeHubModal();
     closeStageQuickBar();
@@ -9021,6 +9390,9 @@ export function createVirtualCommunityUI(opts) {
         roomCount: (d.rooms || []).length,
         petData: d.petState?.pet || null,
       });
+      if (d?.club) {
+        studyCtrl?.attachToClubHall?.({ id: d.club.id, clubNo: clubNoOf(d.club), label: clubDisp(d.club) });
+      }
     } else if (activeRoomId === 0) {
       stage?.setClones(d.clubClones || []);
       stage?.setClubPet(d.petState?.pet || null);
@@ -9031,6 +9403,7 @@ export function createVirtualCommunityUI(opts) {
   }
 
   async function enterClub(clubId, { collapse = true } = {}) {
+    if (activeSpace === 'study') studyCtrl?.leave({ keepTimerWarning: true });
     closeHubModal();
     closeStageQuickBar();
     activeSpace = 'club';
@@ -9055,6 +9428,7 @@ export function createVirtualCommunityUI(opts) {
   }
 
   async function visitPublicClub(clubId, { openMode = 'channel', collapse = true } = {}) {
+    if (activeSpace === 'study') studyCtrl?.leave({ keepTimerWarning: true });
     closeHubModal();
     const cid = Number(clubId);
     if (!cid) return;
@@ -9076,6 +9450,7 @@ export function createVirtualCommunityUI(opts) {
         roomCount: (d.rooms || []).length,
         petData: d.petState?.pet || null,
       });
+      studyCtrl?.attachToClubHall?.({ id: d.club.id, clubNo: clubNoOf(d.club), label: clubDisp(d.club) });
       setMobileDrawer(false);
       if (collapse && rightMode === 'channel') setPanelMode(defaultIdlePanelMode());
       else ensurePanelVisible();
@@ -9085,19 +9460,20 @@ export function createVirtualCommunityUI(opts) {
       else renderAllRight();
       if (rightMode !== 'channel') renderAllRight();
       showBanner(d.isVisitor
-        ? `🐾 已来到「${d.club.name}」参观串门，可逛逛大厅或撸撸社团宠物～`
-        : `🏛️ 已回到自己的社团「${d.club.name}」大厅`);
+        ? `已来到小组 #${clubNoOf(d.club)} 的公共自习室`
+        : `已进入小组 #${clubNoOf(d.club)} 的公共自习室`);
     } catch (e) {
-      showBanner(e.message || '该社团为私密社区，需持有搜索码方可参观');
+      showBanner(e.message || '该社团为私密社区，需持有社团编号方可参观');
     }
   }
 
   async function visitClubByCode(rawCode) {
-    const code = String(rawCode || '').trim().toUpperCase();
-    if (!code) return showBanner('请先输入社团搜索码');
+    const code = String(rawCode || '').replace(/^(?:社团\s*|no\.?\s*|#\s*)/i, '').trim().toUpperCase();
+    if (!code) return showBanner('请先输入社团编号');
     try {
       const d = await api(`/api/vc/clubs/visit?code=${encodeURIComponent(code)}`);
-      if (!d?.club) return showBanner('找不到该搜索码对应的社团');
+      if (!d?.club) return showBanner('找不到该编号对应的社团');
+      if (activeSpace === 'study') studyCtrl?.leave({ keepTimerWarning: true });
       closeHubModal();
       activeSpace = 'club';
       activeClubId = d.club.id;
@@ -9115,26 +9491,27 @@ export function createVirtualCommunityUI(opts) {
         roomCount: (d.rooms || []).length,
         petData: d.petState?.pet || null,
       });
+      studyCtrl?.attachToClubHall?.({ id: d.club.id, clubNo: clubNoOf(d.club), label: clubDisp(d.club) });
       renderDecoToolbar();
       const genCh = getClubChatChannel(d.club);
       if (genCh) await loadChannelMessages(genCh.id);
       else renderAllRight();
-      showBanner(d.isVisitor ? `👀 正在参观「${d.club.name}」公共大厅与室外庭院` : `已进入「${d.club.name}」公共大厅`);
+      showBanner(d.isVisitor ? `正在参观小组 #${clubNoOf(d.club)} 的公共自习室` : `已进入小组 #${clubNoOf(d.club)} 的公共自习室`);
     } catch (e) {
-      showBanner(e.message || '搜索码无效或无法参观该社团');
+      showBanner(e.message || '社团编号无效或无法参观该社团');
     }
   }
 
   async function joinClubByPayload(payload) {
     if (!canAct) {
-      showBanner('仅限已通过北航身份认证的用户加入社团，你可以凭搜索码先参观哦～');
+      showBanner('仅限已通过北航身份认证的用户加入社团，你可以凭社团编号先参观哦～');
       return;
     }
     try {
       const r = await api('/api/vc/clubs/join', payload);
       if (r?.club) {
         if (!myClubs.some((c) => c.id === r.club.id)) myClubs.push(r.club);
-        showBanner(r.alreadyMember ? `你已是「${r.club.name}」成员，正在进入教室…` : `🎉 成功加入社团「${r.club.name}」！`);
+        showBanner(r.alreadyMember ? `你已是社团 #${clubNoOf(r.club)} 成员，正在进入教室…` : `成功加入社团 #${clubNoOf(r.club)}！`);
         await enterClub(r.club.id);
       }
     } catch (e) {
@@ -9182,14 +9559,12 @@ export function createVirtualCommunityUI(opts) {
     stage.start();
     stage.handleResize();
     requestAnimationFrame(() => stage?.handleResize());
-    // 首屏无黑屏等待：准备进入广场时立即先挂载/展示 3D 广场，与 /api/vc/bootstrap 并行拉取数据（3 次串行瀑布 → 1 次并行）
-    const willGoClubDirectly = Boolean(
-      (target && target.clubId)
-      || (!target && canAct && activeSpace === 'club' && activeClubId && myClubs.some((c) => c.id === activeClubId))
-    );
-    if (!willGoClubDirectly) {
-      if (stage.getRoomKey?.() !== 'plaza' || !stage.hasLoadedRoom?.()) {
-        stage.loadPlaza(plazaClones);
+    // 首屏无黑屏等待：默认直达 3D 虚拟自习室（绝不闪现广场或误进小屋）
+    const wantHomePreload = Boolean(target && (target.mode === 'home' || target.mode === 'club_hub' || target.mode === 'vh_studio'));
+    if (wantHomePreload) {
+      const preKey = myHomeCabin?.id > 0 ? `cabin:${myHomeCabin.id}` : 'cabin:preview';
+      if (stage.getRoomKey?.() !== preKey || !stage.hasLoadedRoom?.()) {
+        stage.loadPersonalCabin(myHomeCabin || { id: 0, templateId: 'cozy_wood_home', sizeTier: 'XS', roomLayout: {} });
       }
       renderDecoToolbar();
       if (bootstrapped) renderAllRight();
@@ -9198,21 +9573,23 @@ export function createVirtualCommunityUI(opts) {
     try {
       await bootstrapData();
       if (target && target.mode === 'club_hub') {
-        await enterPlaza('club_hub', { fromBootstrap: true, collapse: false });
+        await enterHomeCabin({ fromBootstrap: true, collapse: false });
         rightMode = 'club_hub';
         ensurePanelVisible();
         renderAllRight();
+      } else if (target && target.mode === 'home') {
+        await enterHomeCabin({ fromBootstrap: true, collapse: true });
+      } else if (target && target.mode === 'study') {
+        await enterStudyRoom(target.roomKey || '');
       } else if (target && target.mode === 'vh_studio') {
-        await enterPlaza('club_hub', { fromBootstrap: true, collapse: false });
+        await enterHomeCabin({ fromBootstrap: true, collapse: false });
         openVhStudio('persona');
       } else if (target && target.clubId && canAct && myClubs.some((c) => Number(c.id) === Number(target.clubId))) {
         await enterClub(Number(target.clubId));
       } else if (target && target.mode === 'plaza') {
         await enterPlaza('club_hub', { fromBootstrap: true, collapse: true });
-      } else if (canAct && activeSpace === 'club' && activeClubId && myClubs.some((c) => c.id === activeClubId)) {
-        await enterClub(activeClubId);
       } else {
-        await enterPlaza('club_hub', { fromBootstrap: true, collapse: true });
+        await enterStudyRoom('');
       }
     } catch (e) {
       showBanner(e.message || '进入虚拟社区失败');
@@ -9221,7 +9598,9 @@ export function createVirtualCommunityUI(opts) {
     async function syncLivePresenceAndClones() {
       if (!open) return;
       try {
-        if (activeSpace === 'plaza') {
+        if (activeSpace === 'study') {
+          await studyCtrl?.refreshOverview?.();
+        } else if (activeSpace === 'plaza') {
           const r = await api('/api/vc/plaza');
           if (Array.isArray(r?.plazaClones)) {
             plazaClones = r.plazaClones;
@@ -9236,13 +9615,17 @@ export function createVirtualCommunityUI(opts) {
           if (activeClubDetail) {
             activeClubDetail.members = d.members || [];
             activeClubDetail.clubClones = d.clubClones || [];
+            if (d.petState !== undefined) activeClubDetail.petState = d.petState;
             if (d.club) {
               activeClubDetail.club.onlineMemberCount = d.club.onlineMemberCount;
               activeClubDetail.club.aiMemberCount = d.club.aiMemberCount;
               activeClubDetail.club.activeCloneCount = d.club.activeCloneCount;
             }
           }
-          if (activeRoomId === 0) stage?.setClones(d.clubClones || []);
+          if (activeRoomId === 0) {
+            stage?.setClones(d.clubClones || []);
+            if (d.petState !== undefined) stage?.setClubPet(d.petState?.pet || null);
+          }
           renderSidebar();
           // 若当前停留在频道聊天且未在输入框打字，仅当在场 AI 名单变化时同步刷新顶部在场 AI 胶囊条
           if (rightMode === 'channel' && prevCloneSig !== nextCloneSig) {
@@ -9258,18 +9641,28 @@ export function createVirtualCommunityUI(opts) {
     pollTimer = setInterval(syncLivePresenceAndClones, 12000);
   }
 
-  function closeCommunity() {
-    if (!open) return;
+  function closeCommunity(opts = {}) {
+    if (!open) {
+      if (opts && opts.releaseGpu) stage?.releaseGpuContext?.();
+      return;
+    }
     open = false;
     clearInterval(pollTimer);
     clearTimeout(presenceRefreshTimer);
     presenceRefreshTimer = null;
     if (resetVcJoystickFn) resetVcJoystickFn();
+    if (studyCtrl?.isActive?.()) studyCtrl.leave({ allowPersist: true });
+    if (cozyDecoCtrl?.isActive?.()) cozyDecoCtrl.close();
+    if (overlay) overlay.classList.remove('is-cozy-deco');
     if (stage?.isEditMode?.()) stage.setEditMode(false);
     if (stage?.isRegionSelectMode?.()) stage.setRegionSelectMode(false);
     setMobileDrawer(false);
     closeHubModal();
     stage?.stop();
+    // 移动端关闭社区或切入重型小游戏（如北京一号）时主动释放社区独立 WebGL 上下文，杜绝多上下文叠加触发 iOS WKWebView 闪退
+    if (opts?.releaseGpu || isMobileTouchUI()) {
+      stage?.releaseGpuContext?.();
+    }
     if (overlay) overlay.classList.remove('open');
     document.body.classList.remove('vc-open');
     if (onOpenChange) onOpenChange(false);
@@ -9281,7 +9674,9 @@ export function createVirtualCommunityUI(opts) {
       presenceRefreshTimer = null;
       if (!open) return;
       try {
-        if (activeSpace === 'plaza') {
+        if (activeSpace === 'study') {
+          await studyCtrl?.refreshOverview?.();
+        } else if (activeSpace === 'plaza') {
           const r = await api('/api/vc/plaza');
           if (Array.isArray(r?.plazaClones)) {
             plazaClones = r.plazaClones;
@@ -9308,15 +9703,23 @@ export function createVirtualCommunityUI(opts) {
   }
 
   function handleWsPacket(m) {
-    if (!open || !m) return;
+    if (!m) return;
+    if (m.t === 'vcheer') {
+      studyCtrl?.handleWsCheer?.(m);
+      return;
+    }
+    if (!open) return;
     if (m.t === 'vr' && m.r === stage?.getRoomKey()) {
       const list = Array.isArray(m.u) ? m.u : [];
       stage.setRemotePlayers(list);
       const sig = list.map((x) => Number(x?.[1] || 0)).sort((a, b) => a - b).join(',');
       if (sig !== lastRemoteUidSig) {
         lastRemoteUidSig = sig;
-        schedulePresenceRefresh();
+        if (studyCtrl?.isActive?.()) studyCtrl?.refreshOverview?.();
+        if (activeSpace !== 'study') schedulePresenceRefresh();
       }
+    } else if (m.t === 'vcheer') {
+      studyCtrl?.handleWsCheer?.(m);
     } else if (m.t === 'vp') {
       schedulePresenceRefresh();
     } else if (m.t === 'vb' && m.r === stage?.getRoomKey()) {
@@ -9340,6 +9743,10 @@ export function createVirtualCommunityUI(opts) {
   return {
     open: openCommunity,
     close: closeCommunity,
+    enterHomeCabin,
+    enterStudyRoom,
+    onStudyTagsChanged: (tags) => studyCtrl?.onExternalTagsChanged?.(tags),
+    releaseGpu: () => stage?.releaseGpuContext?.(),
     isOpen: () => open,
     getMyClubs: () => myClubs.slice(),
     handleWsPacket,
@@ -9348,9 +9755,48 @@ export function createVirtualCommunityUI(opts) {
     syncPowerSave: () => stage?.syncPowerSave?.(),
     syncClickMove: syncClickMoveState,
     syncFriendBadge: () => { if (open) renderRail(); },
+    onRemarksChanged: () => {
+      if (!open) return;
+      renderSidebar();
+      renderMain();
+      syncStageControls();
+    },
+    onPixelIdChanged: (nextPid) => {
+      const pid = String(nextPid || '').trim();
+      const myUid = Number(serverMe?.id || getMe?.()?.id || 0);
+      if (pid && myUid > 0) {
+        if (activeClubDetail?.members) {
+          for (const m of activeClubDetail.members) {
+            if (Number(m.userId) === myUid) {
+              m.pixelId = pid;
+              m.pixelCodeSeed = pid;
+            }
+          }
+        }
+        if (activeClubDetail?.rooms) {
+          for (const r of activeClubDetail.rooms) {
+            if (Number(r.ownerUserId) === myUid) {
+              r.ownerPixelId = pid;
+              r.ownerPixelCodeSeed = pid;
+            }
+          }
+        }
+        if (activeRoomData?.room && Number(activeRoomData.room.ownerUserId) === myUid) {
+          activeRoomData.room.ownerPixelId = pid;
+          activeRoomData.room.ownerPixelCodeSeed = pid;
+        }
+      }
+      if (!open) return;
+      renderSidebar();
+      renderMain();
+      syncStageControls();
+    },
     // 便于自动化测试与调试
     debug: {
+      enterHomeCabin,
       enterPlaza,
+      enterStudyRoom,
+      getStudyDebug: () => studyCtrl?.debug || null,
       enterClub,
       visitClubByCode,
       enterPublicHall,
@@ -9381,6 +9827,7 @@ export function createVirtualCommunityUI(opts) {
       clearWallRegion: () => { const ok = stage?.clearWallRegion(); renderDecoToolbar(); return ok; },
       addFloorZoneInRegion: (kind, extra) => { const ok = stage?.addFloorZoneInRegion(kind, extra); renderDecoToolbar(); return ok; },
       triggerInteractTarget: handleStageInteractTarget,
+      togglePropVisual: (itemId) => stage?.togglePropVisual?.(itemId) || null,
       setSelfAction: (id, o) => { const r = stage?.setSelfAction(id, o); syncStageControls(); if (quickBarState?.kind === 'actions') renderStageQuickBar(); return r; },
       clearSelfAction: () => { stage?.clearSelfAction(); syncStageControls(); if (quickBarState?.kind === 'actions') renderStageQuickBar(); },
       setPanelCollapsed,
@@ -9388,6 +9835,12 @@ export function createVirtualCommunityUI(opts) {
       setMobileDrawer,
       setRightMode: (m) => { rightMode = m; renderAllRight(); },
       setDebugCam: (...a) => stage?.setDebugCam(...a),
+      replayEntryAnim: () => stage?.replayEntryAnim?.() || false,
+      setEntryAnimTime: (sec, o) => stage?.setEntryAnimTime?.(sec, o) || null,
+      setVisualTime: (sec) => stage?.setVisualTime?.(sec) || null,
+      getEntryAnimState: () => stage?.getEntryAnimState?.() || null,
+      setSizeTierDraft: (tierId) => stage?.setSizeTierDraft?.(tierId),
+      loadPersonalCabinPreview: (tplId, tierId = 'XS') => stage?.loadPersonalCabin?.({ id: 0, templateId: tplId, sizeTier: tierId, roomLayout: { templateId: tplId, sizeTier: tierId } }),
       projectWorldToCanvas: (x, y, z) => stage?.projectWorldToCanvas?.(x, y, z) || null,
       getInteractables: () => stage?.getInteractables?.() || [],
       getStageInfo: () => stage?.getDebugInfo() || null,

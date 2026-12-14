@@ -81,7 +81,7 @@ function gitOut(args) {
 }
 
 function cmdHelp() {
-  console.log(`Open-Source 3D Campus Workflow CLI (campus_cli.mjs · v4.2 Hard-Locked Planar-Partition Toolchain)
+  console.log(`Open-Source 3D Campus Workflow CLI (campus_cli.mjs · v4.6 Hard-Locked Planar-Partition, Clean-Roofline & Co-Creation Toolchain)
 Usage: node ${path.relative(REPO_ROOT, path.join(TOOLS_DIR, 'campus_cli.mjs')).replace(/\\/g, '/')} <command> [options]
 
 Commands:
@@ -95,6 +95,7 @@ Commands:
   shard-zones        --map=<id> --zones="zoneA:L1,zoneB:L1,env:ENV" [--mode=full|incremental] [--per-zone] [--dry-run|--apply]
   compile-site       --svg=<site.svg> | --plan=<site.json> [--overlay=<basemap.png|jpg>] [--out-overlay=<out.png>] [--min-align=0.70] [--min-hardscape-iou=0.65] [--emit-js=<out.js>] [--preview=<out.png>] [--format=text|json]
   validate-blueprint --file=<path> [--format=text|json]
+  fidelity-gate      --file=<bldg.js> | --campus=<id> [--zone=<id>] [--emit-closeup-spec=<out.json>] [--no-fail]
   fast-gate          --campus=<id> [--stage=2|3a|3bc|review] [--files=...] [--skip-cad] [--format=text|json]
   road-xray          --campus=<id> [--zone-box=x0,z0,x1,z1] [--out=<dir>]
   iterate            --campus=<id> --round=<1|2|3> [--contact-sheet] [--out=<dir>]
@@ -735,6 +736,7 @@ else if (cmd === 'status') await cmdStatus(opts);
 else if (cmd === 'shard-zones') cmdShardZones(opts);
 else if (cmd === 'compile-site') process.exit(runNodeScript(path.join(TOOLS_DIR, 'site_compiler_cli.mjs'), passthrough).status);
 else if (cmd === 'validate-blueprint') await cmdValidateBlueprint(opts);
+else if (cmd === 'fidelity-gate') process.exit(runNodeScript(path.join(TOOLS_DIR, 'building_fidelity_gate.mjs'), passthrough).status);
 else if (cmd === 'fast-gate') process.exit(cmdFastGate(opts));
 else if (cmd === 'road-xray') process.exit(runNodeScript(path.join(TOOLS_DIR, 'road_xray_gate.mjs'), passthrough).status);
 else if (cmd === 'iterate') cmdIterate(opts);

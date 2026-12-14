@@ -359,6 +359,8 @@ export function addComplexTracedLawn(parent, {
     curbStyle === 'flush_color_band' ? 'curbFlush' : 'curbRaised',
     { color: curbStyle === 'flush_color_band' ? 0xb4bab6 : 0xd5d8d4, roughness: 0.88, metalness: 0.0 }
   );
+  cMat.userData = cMat.userData || {};
+  cMat.userData._isCurb = true;
 
   const shape = new THREE.Shape();
   shape.moveTo(smoothOuter[0][0], -smoothOuter[0][1]);
@@ -546,6 +548,7 @@ export function addRoundedIntersectionCorner(parent, {
   sidewalkMat = null,
   curbMat = null,
   fillCornerPocket = false,
+  asphaltTuck = 0,
   segments = 12,
   name = 'RoundedIntersectionCorner',
 } = {}) {
@@ -601,15 +604,29 @@ export function addRoundedIntersectionCorner(parent, {
   grp.userData.noBuildingFade = true;
   parent.add(grp);
 
-  // 1) 凹圆弧沥青倒角块（填补尖角 (vx,vz) 至弧线 [ta..tb]，严禁越入直路内部！）
+  // 1) 凹圆弧沥青倒角块（支持 asphaltTuck 向两侧直路下方内探 0.35–0.45m，彻底封死曲线路缘处的 2cm 透绿微缝！）
   if (asphaltMat) {
     const fSh = new THREE.Shape();
-    fSh.moveTo(vx, -vz);
     const [p0x, p0y] = ptOnArc(0, radius);
-    fSh.lineTo(p0x, p0y);
-    for (let i = 1; i <= segments; i++) {
-      const [px, py] = ptOnArc(i / segments, radius);
-      fSh.lineTo(px, py);
+    const [pNx, pNy] = ptOnArc(1, radius);
+    if (asphaltTuck > 1e-4) {
+      const ix = vx - (ax + bx) * asphaltTuck;
+      const iz = vz - (az + bz) * asphaltTuck;
+      fSh.moveTo(ix, -iz);
+      fSh.lineTo(p0x - bx * asphaltTuck, p0y + bz * asphaltTuck);
+      fSh.lineTo(p0x, p0y);
+      for (let i = 1; i <= segments; i++) {
+        const [px, py] = ptOnArc(i / segments, radius);
+        fSh.lineTo(px, py);
+      }
+      fSh.lineTo(pNx - ax * asphaltTuck, pNy + az * asphaltTuck);
+    } else {
+      fSh.moveTo(vx, -vz);
+      fSh.lineTo(p0x, p0y);
+      for (let i = 1; i <= segments; i++) {
+        const [px, py] = ptOnArc(i / segments, radius);
+        fSh.lineTo(px, py);
+      }
     }
     fSh.closePath();
     extrudeXZ(fSh, roadY, Math.min(0.085, roadY), asphaltMat, `${name}_AsphaltFillet`);
@@ -633,10 +650,13 @@ export function addRoundedIntersectionCorner(parent, {
     extrudeXZ(cSh, curbY, Math.min(0.16, curbY), curbMat, `${name}_ArcCurb`);
   }
 
-  // 3) 弧形人行道：fillCornerPocket=true 时将圆弧内侧与圆心(cx,-cz)整片实心包角填满，彻底消灭支路入口人行道断口空白残角！
+  // 3) 弧形人行道：fillCornerPocket=true 时覆盖圆弧内侧直至两侧直切线交点/圆心的完整包角（彻底消灭钝角圆弧外侧漏出绿草小三角！）
   if (sidewalkMat && fillCornerPocket && rCurbIn > 0.25) {
     const pSh = new THREE.Shape();
-    pSh.moveTo(cx, -cz);
+    const backDist = Math.max(rCurbIn + 0.35, sidewalkW + curbW + 0.15);
+    const backX = cx + bisX * Math.max(0.25, backDist - rCurbIn);
+    const backZ = cz + bisZ * Math.max(0.25, backDist - rCurbIn);
+    pSh.moveTo(backX, -backZ);
     const [w0x, w0y] = ptOnArc(0, rCurbIn);
     pSh.lineTo(w0x, w0y);
     for (let i = 1; i <= segments; i++) {
@@ -665,4 +685,86 @@ export function addRoundedIntersectionCorner(parent, {
   }
 
   return { group: grp, center: [cx, cz], tangentA: [taX, taZ], tangentB: [tbX, tbZ], tDist };
+}
+
+/**
+ * 纯几何反算圆角切点（与 addRoundedIntersectionCorner 100% 同公式，供主路路缘石/人行道开口自动对齐，严禁手写 qlx 区间！）
+ */
+export function computeRoundedCornerTangents(rc) {
+  if (!rc || !rc.dirA || !rc.dirB) return null;
+  const la = Math.hypot(rc.dirA[0], rc.dirA[1]) || 1;
+  const lb = Math.hypot(rc.dirB[0], rc.dirB[1]) || 1;
+  const ax = rc.dirA[0] / la, az = rc.dirA[1] / la;
+  const bx = rc.dirB[0] / lb, bz = rc.dirB[1] / lb;
+  const dot = Math.max(-0.98, Math.min(0.98, ax * bx + az * bz));
+  const halfAng = Math.acos(dot) * 0.5;
+  const tanHalf = Math.tan(halfAng);
+  const tDist = tanHalf > 0.08 ? ((rc.radius || 2.2) / tanHalf) : (rc.radius || 2.2);
+  return {
+    tAx: rc.x + ax * tDist,
+    tAz: rc.z + az * tDist,
+    tBx: rc.x + bx * tDist,
+    tBz: rc.z + bz * tDist,
+    tDist,
+  };
+}
+
+/**
+ * 按「主路真实偏移边缘 + 成对圆角切点 tangentA」自动生成 0mm 误差道牙/人行道开口判定函数（彻底根治斜交道路手写 qlx 偏移 5m 错位！）
+ *   - sampledPts: 主路采样中心线 [[x,z], ...]
+ *   - roadHalfW : 主路半宽（不含路缘）
+ *   - sideSign  : 道路哪一侧开口（+1 或 -1，与 buildProfiledRibbonGeo 法线 nx = dz/l, nz = -dx/l 同向）
+ *   - cornerPairs: [[cornerA, cornerB], ...]（每个 corner 含 x,z,dirA,dirB,radius，其 dirA 沿主路切向）
+ */
+export function buildRoadCornerMouthCutter(sampledPts, roadHalfW, sideSign, cornerPairs = []) {
+  if (!sampledPts || sampledPts.length < 2 || !cornerPairs.length) return () => false;
+  const n = sampledPts.length;
+  const arcS = new Float64Array(n);
+  const edgePts = new Array(n);
+  for (let i = 0; i < n; i++) {
+    if (i > 0) {
+      arcS[i] = arcS[i - 1] + Math.hypot(sampledPts[i][0] - sampledPts[i - 1][0], sampledPts[i][1] - sampledPts[i - 1][1]);
+    }
+    const p0 = sampledPts[Math.max(0, i - 1)];
+    const p1 = sampledPts[Math.min(n - 1, i + 1)];
+    const dx = p1[0] - p0[0], dz = p1[1] - p0[1];
+    const len = Math.hypot(dx, dz) || 1;
+    const nx = dz / len, nz = -dx / len;
+    edgePts[i] = [sampledPts[i][0] + nx * sideSign * roadHalfW, sampledPts[i][1] + nz * sideSign * roadHalfW];
+  }
+  const projectToArcS = (px, pz, useEdge) => {
+    const arr = useEdge ? edgePts : sampledPts;
+    let bestS = 0, bestD2 = Infinity;
+    for (let i = 0; i < n - 1; i++) {
+      const ax = arr[i][0], az = arr[i][1];
+      const bx = arr[i + 1][0], bz = arr[i + 1][1];
+      const dx = bx - ax, dz = bz - az;
+      const l2 = dx * dx + dz * dz;
+      const t = l2 > 1e-9 ? Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / l2)) : 0;
+      const qx = ax + dx * t, qz = az + dz * t;
+      const d2 = (px - qx) * (px - qx) + (pz - qz) * (pz - qz);
+      if (d2 < bestD2) {
+        bestD2 = d2;
+        bestS = arcS[i] + (arcS[i + 1] - arcS[i]) * t;
+      }
+    }
+    return bestS;
+  };
+  const spans = [];
+  for (const pair of cornerPairs) {
+    if (!Array.isArray(pair) || pair.length < 2 || !pair[0] || !pair[1]) continue;
+    const t0 = computeRoundedCornerTangents(pair[0]);
+    const t1 = computeRoundedCornerTangents(pair[1]);
+    if (!t0 || !t1) continue;
+    const s0 = projectToArcS(t0.tAx, t0.tAz, true);
+    const s1 = projectToArcS(t1.tAx, t1.tAz, true);
+    spans.push([Math.min(s0, s1), Math.max(s0, s1)]);
+  }
+  return (x, z, pad = 0.0) => {
+    const s = projectToArcS(x, z, false);
+    for (let i = 0; i < spans.length; i++) {
+      if (s >= spans[i][0] - pad && s <= spans[i][1] + pad) return true;
+    }
+    return false;
+  };
 }

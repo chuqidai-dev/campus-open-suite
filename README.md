@@ -1,7 +1,7 @@
-# Campus Open Suite · 全栈开源 3D 水彩像素校园共创平台
+# Campus Open Suite · 全栈开源 3D 水彩像素校园共创平台（`v1.3.0`）
 
-> **一套零外部 CDN 依赖、模块洁净解耦、原生支持“插卡式零冲突共创”的 3D 水彩像素风校园开源全栈平台。**
-> 覆盖 **3D 水彩像素渲染与 `#768` 真实物理建筑玻璃引擎** · **17 套程序化校园建模原语库 + Site Compiler v2（6 层矢量多边形 + 全站共享真材质编译）** · **`128×128` 像素角色与插卡服饰工坊** · **即插即用多校区导览地图** · **实体活动 3D 光柱通知** · **虚拟社团社区 / AI 社团建筑师 / 实时联机** · **3 大校园互动小游戏** · **Workflow v4.2 硬锁零幻觉 AI 建图技能（`skills/campus-builder/SKILL.md`）与全自动 0.125m 亚米级质量门禁**。
+> **一套零外部 CDN 依赖、模块洁净解耦、原生支持“插卡式零冲突共创”的 3D 水彩像素风校园开源全栈平台（持续迭代打磨中）。**
+> 覆盖 **3D 水彩像素渲染与 `#768` 真实物理建筑玻璃引擎** · **四季多源卫星融合 + Site Compiler v2 + 中式园林 6 原型块面水岸 + 皮克敏野花/蒲公英/低多边形飞鸟生态套件** · **8 部位 `128×128` 像素校园衣橱与插卡服饰工坊** · **多校区热切换 + 多层 1:1 室内矢量导览 + 插卡式新场景注册表** · **实体活动 3D 光柱通知** · **星布谷地式全屏小屋装修 / 番茄目标虚拟自习室 v2.2 / 119 款 Solar 徽章 / 实时联机** · **无暴力《猫鼠追逐》等 3 大校园小游戏** · **Workflow v4.6 硬锁零幻觉 AI 建图技能（`skills/campus-builder/SKILL.md`）、简洁屋顶零设备硬闸、L1 精雕度门禁与 Git Worktree 隔离 AI 共创沙盒**。
 
 ![Campus Open Suite — 晴空 × 黄昏 × 夜晚同机位三时段全校大鸟瞰无缝融合首图（纯 3D 无 UI 实机直出）](docs/images/showcase_00_hero_tri_time.png)
 
@@ -13,7 +13,7 @@
 
 | 使用方式 | 适合谁 | 你能做什么 |
 |---|---|---|
-| **方式一 · 拿走代码独立自建**<br>*(Fork / Clone 独立开发)* | 想为**自己的母校、园区、小镇、工作室或任意虚构世界**搭建 3D 水彩像素空间的人 | 直接复用全部 9 大模块（渲染引擎、`#768` 玻璃、17 套组件、128×128 角色、全套 FF-Flat UI、社区/小游戏与 Workflow v3.3 工具链），在遵循 [非商用 · 强共享 · 反垄断协议](./LICENSE) 的前提下自由二次开发与部署。 |
+| **方式一 · 拿走代码独立自建**<br>*(Fork / Clone 独立开发)* | 想为**自己的母校、园区、小镇、工作室或任意虚构世界**搭建 3D 水彩像素空间的人 | 直接复用全部 9 大模块（渲染引擎、`#768` 玻璃、中式水岸与生态组件、8 部位衣橱、多层室内与插卡场景、全屏装修与番茄自习室、猫鼠追逐小游戏与 Workflow v4.6 工具链），在遵循 [非商用 · 强共享 · 反垄断协议](./LICENSE) 的前提下自由二次开发与部署。 |
 | **方式二 · 成为共创者并入大世界**<br>*(插卡目录 PR/MR 或直交维护者)* | 想**参与优化现有校园（如北航学院路/沙河/杭州等校区共建）**，或想**把自己的学校/像素校服接入这个统一的开源虚拟校园世界**的共创者 | 1. 认领楼宇分片 / 渲染 / UI / 小游戏优化；<br>2. 在 `packages/map-system/maps/<your-school>/` 新增插卡地图包，或在 `packages/avatar-studio/outfits/<id>.json` 新增一套像素校服，零改核心代码合入主世界，永久保留署名并纳入 [REWARDS.md](./REWARDS.md) 共创积分体系！ |
 
 ---
@@ -46,9 +46,21 @@
 |---|---|
 | ![New Main 2F Courtyard #768 Physical Glass](docs/images/showcase_03_newmain_courtyard_glass.png) | ![New Main Night Exact Per-Pane Locked Window Lights](docs/images/showcase_04_newmain_portal_night.png) |
 
-| 绿园荷花池与汉白玉拱桥 · 晴空实时 3D 平面镜面水倒影与水彩树 | 黄金黄昏镜湖 · 实时镜面水倒映满天晚霞与暖灯楼群 |
+| 绿园荷花池、中式块面水岸与汉白玉拱桥 · 晴空镜面水倒影、水禽与水彩树（v1.3.0 精修） | 黄金黄昏镜湖 · 实时镜面水倒映满天晚霞与暖灯楼群 |
 |---|---|
 | ![Sunny Lotus Pond Real-Time 3D Mirror Reflections](docs/images/showcase_05_pond_day_mirror.png) | ![Golden Sunset Lotus Pond Real-Time Mirror Water](docs/images/showcase_06_pond_sunset_mirror.png) |
+
+| 步移景异 · 叠台曲阶、皮克敏野花甸、立体四叶草与可吹散蒲公英（v1.3.0 新增） | 简洁屋顶零设备硬红线 · 建筑群与园林片区全貌（v1.3.0 新增） |
+|---|---|
+| ![Garden Terraced Stone Stairs, Wildflowers & Dandelions](docs/images/showcase_15_garden_terraces_flora.png) | ![Clean-Roofline Campus District Aerial](docs/images/showcase_17_clean_roofs_aerial.png) |
+
+| 多层 1:1 室内空间 · 图书馆 1F 阅览与自助借还大厅（单层懒构 LRU，v1.3.0 新增） | 开源示范园 `starter-template` 开箱即用全栈界面（Site Compiler v2 + FF-Flat UI） |
+|---|---|
+| ![1:1 Multi-Floor Library Interior](docs/images/showcase_16_library_interior_1to1.png) | ![Open-Source Starter Template Full UI](docs/images/showcase_20_starter_open_demo.png) |
+
+| 8 部位 `128×128` 校园衣橱 · 360° 3D 展台、30 色盘与自习解锁（v1.3.0 实机） | 虚拟自习室 × 番茄目标与磨砂玻璃专注面板（含小屋装修与猫鼠校园入口，v1.3.0 实机） |
+|---|---|
+| ![8-Slot 3D Campus Wardrobe Studio](docs/images/showcase_18_wardrobe_8slot.png) | ![Cozy Study Room & Pomodoro Goals UI](docs/images/showcase_19_cozy_study_room.png) |
 
 | 莫奈冬雪系统 · 结冰荷花池、积雪汉白玉拱桥与实时飘雪 | 夜景体育场体积泛光光束 · 实时 AI 绿茵踢球与星空夜跑 |
 |---|---|
@@ -84,15 +96,15 @@
 | 模块路径 | 包名 | 核心职责 | 文档 |
 |---|---|---|---|
 | `packages/contracts/` | `@campus-suite/contracts` | 跨模块零耦合契约：`CampusWorldBridge` / `AuthAdapter` / `ActivityFeedProvider` / `CommunityPlugin` | [README](packages/contracts/README.md) |
-| `packages/art-engine/` | `@campus-suite/art-engine` | 3D 水彩像素着色、`#768` 物理建筑玻璃（上方映天×下方映景、分帧烘焙、夜景零倒影纯发光）、1px 描边、吉卜力天空、合批、抗遮挡透视、雪景 | [README](packages/art-engine/README.md) |
-| `packages/world-kits/` | `@campus-suite/world-kits` | 建筑、水体、园林、运动场、预制微场景、零闪雕塑树（CozyTrees）、单车/车辆等 17 套组件 + **声明式建筑蓝图编译器（`campus-blueprint/v2`）** + **Site Compiler v2 向量多边形剖分与全站共享真材质编译器（`campus-site-compiler.js`：像素花草/真沥青/人字砖/花岗岩/红砖拼花/保角光滑自动路缘）** | [README](packages/world-kits/README.md) |
-| `packages/avatar-studio/` | `@campus-suite/avatar-studio` | `128×128` Q 版体素角色、14 套内置服饰 + **社区插卡 JSON 服饰自动发现**（`outfits/*.json`）、30 色和谐色盘、3D 表情、行人/NPC 与云端工坊 | [README](packages/avatar-studio/README.md) |
-| `packages/map-system/` | `@campus-suite/map-system` | **插卡地图自动发现**（`maps/*/manifest.json`）、热切换与完整 GPU `dispose()` 回收、2D/3D 导览大地图与开箱即用 `starter-template` 示范园 | [README](packages/map-system/README.md) |
-| `packages/activities-system/` | `@campus-suite/activities-system` | 实体活动 CRUD 与审核 API、3D 建筑悬浮活动信标（`ActivityPinLayer`）、飞书/Webhook/ICS 无密钥通知适配器 | [README](packages/activities-system/README.md) |
-| `packages/community-system/` | `@campus-suite/community-system` | 清晰分离 `client/`（社团大礼堂/社员小屋四面编辑器、AI 社团建筑师、论坛、好友、AI 导览、三语）与 `server/`（认证、WebSocket 实时联机、云审/敏感词适配器） | [README](packages/community-system/README.md) |
-| `packages/minigames-system/` | `@campus-suite/minigames-system` | 3 个独立子目录校园小游戏：`brawler/`（HD-2D 格斗）、`shooter/`（3D 双端射击）、`patrol-qte/`（巡逻与走廊 QTE） | [README](packages/minigames-system/README.md) |
-| `packages/workflow-tools/` | `@campus-suite/workflow-tools` | 跨平台零硬编码 **Workflow v4.2** 硬锁工具链：真北底图 sha256 锁（`basemap-lock`）、2D 叠图防稀释 `outdoorHardscapeIoU` 锁（`compile-site --overlay`）、模板血统静态锁、`0.125m` 亚米级路缘微 X 光（`road-xray`）、全量防闪（`flicker_gate`）、自动 12m 贴脸接缝拼图（`audit-seams`）与可执行 AI 技能（`skills/campus-builder/SKILL.md`） | [README](packages/workflow-tools/README.md) |
-| `apps/demo-campus/` | `@campus-suite/demo-campus` | 零外部 CDN 演示应用：自动扫描 `/api/maps` 与 `/api/outfits`，实时拼装 3D 校园 + 换装 + 活动光柱 | [README](apps/demo-campus/README.md) |
+| `packages/art-engine/` | `@campus-suite/art-engine` | 0 向上依赖核心渲染层：3D 水彩像素着色、`#768` 物理建筑玻璃（上方映天×下方映景、分帧烘焙、`fwidth()` 抗闪、逐窗锁框、夜景零倒影纯发光）、1px 描边（WebGL2 防反馈环）、吉卜力天空、零拷贝合批、抗遮挡透视、雪景 | [README](packages/art-engine/README.md) |
+| `packages/world-kits/` | `@campus-suite/world-kits` | 建筑（洁净屋顶红线）、水体、**中式古典园林 6 原型块面水岸（`campus-waterfront-kit.js`）**、**红线卫星生物群系草地（`campus-sat-ground.js`）**、**CozyTrees v2.0 + 皮克敏野花/可吹散蒲公英/5 物种水彩飞鸟**、支路圆角道口、统一长椅/庭院灯/载具 + **建筑蓝图编译器（`campus-blueprint/v2`）** + **Site Compiler v2** | [README](packages/world-kits/README.md) |
+| `packages/avatar-studio/` | `@campus-suite/avatar-studio` | `128×128` Q 版体素角色、**8 部位自由搭配校园衣橱**（`wardrobe-catalog.js` / `campus-wardrobe-ui.js` / `wardrobe-api.js`）+ 插卡 JSON 服饰自动发现（`outfits/*.json`）、3D 社交特效、纯台词 NPC、以及**支持 3D 截屏圈画 + AI 对话改模/增场景 + 发版队列的共创工作台后端** | [README](packages/avatar-studio/README.md) |
+| `packages/map-system/` | `@campus-suite/map-system` | **插卡地图自动发现**（`maps/*/manifest.json`）、热切换与 GPU `dispose()` 回收、2D/3D 导览大地图、**多层 2D 矢量室内图（`campus-indoor-map.js`）**、**插卡式新场景注册表（`custom-scene-registry.js`）**与 `starter-template` 示范园 | [README](packages/map-system/README.md) |
+| `packages/activities-system/` | `@campus-suite/activities-system` | 实体活动 CRUD 与审核 API、3D 建筑悬浮活动信标（`ActivityPinLayer`）、飞书/Webhook/ICS 无密钥纯服务端适配器 | [README](packages/activities-system/README.md) |
+| `packages/community-system/` | `@campus-suite/community-system` | `client/`（**星布谷地式全屏小屋装修 + 18 套主题 + 5 款 60fps 流动 RGB 灯墙 + 番茄目标虚拟自习室 v2.2 + 119 款 Solar 莫兰迪社团徽章** + 拍立得合影 + 三语）与 `server/`（`study-api`/`deco-api`/`community-api`/`online`/WebSocket 二段跳与牵手飞行同步/云审适配器） | [README](packages/community-system/README.md) |
+| `packages/minigames-system/` | `@campus-suite/minigames-system` | 3 个独立子目录校园小游戏：`brawler/`（HD-2D 格斗）、`shooter/`（**无暴力《猫鼠校园》泡泡营救 & 变猫感染双模式 + 8 款贩卖机特饮**）、`patrol-qte/`（巡逻、牵手带飞锁定与走廊 QTE） | [README](packages/minigames-system/README.md) |
+| `packages/workflow-tools/` | `@campus-suite/workflow-tools` | 跨平台零硬编码 **Workflow v4.6** 硬锁工具链：官方总平×四季卫星融合（`multi_sat_base.mjs`）、真北底图 sha256 锁（`basemap-lock`）、2D 叠图防稀释 `outdoorHardscapeIoU` 锁、**简洁屋顶零设备静态+精度双硬闸**、**L1 建筑精雕量化门禁（`fidelity-gate` + 18m/40m 拍图）**、`0.125m` 路缘微 X 光、`flicker_gate`、**Git Worktree 隔离白名单沙盒（`worktree_mgr.mjs`）**与 **39 项自动化回归自测** + 可执行 AI 技能（`skills/campus-builder/SKILL.md`） | [README](packages/workflow-tools/README.md) |
+| `apps/demo-campus/` | `@campus-suite/demo-campus` | 零外部 CDN 演示应用：自动扫描 `/api/maps` 与 `/api/outfits`，零配置运行 3D 示范园、8 部位衣橱、虚拟自习室与活动光柱 | [README](apps/demo-campus/README.md) |
 
 ---
 
@@ -112,18 +124,21 @@ npm run hygiene
 # 4. 插卡地图 manifest.json 与社区服饰 JSON 格式校验
 npm run validate:dropins
 
-# 5. Workflow v4.2 全量 29 项正反回归自测（底图锁 + SVG 哈希防漂移 + 模板血统锁 + Site Compiler v2 + 空间硬门禁）
+# 5. Workflow v4.6 全量 39 项正反回归自测（底图锁 + 模板血统 + 简洁屋顶零设备硬闸 + L1 精雕门禁 + Worktree 白名单沙盒 + 新模块契约）
 npm run test:workflow
 
-# 6. 2 秒从真实地图 GeoJSON/OSM 一键建底图 + 自动生成 50m 网格与进度总表
+# 6. L1 建筑精雕量化门禁 + 18m 贴脸 / 40m 中景衔接自动拍板
+npm run fidelity-gate
+
+# 7. 2 秒从真实地图 GeoJSON/OSM 一键建底图 + 自动生成 50m 网格与进度总表
 npm run import-osm -- --file=packages/workflow-tools/examples/sample-campus.geojson --map=my-school --name="我的校园" --grid=50 --apply
 npm run status -- --map=my-school
 
-# 7. Workflow v4.2 硬锁真底图 -> 0.2 秒 2D 叠图防稀释校验 -> 一键编译 6 层共享真材质零缝 3D 地表
+# 8. Workflow v4.6 硬锁真底图 -> 0.2 秒 2D 叠图防稀释校验 -> 一键编译 6 层共享真材质零缝 3D 地表
 npm run basemap-lock -- --campus=starter-template --base-map=packages/map-system/maps/starter-template/specs/basemap_orthophoto.png --approve
 npm run compile-site -- --svg=packages/map-system/maps/starter-template/specs/site-plan.svg --overlay=packages/map-system/maps/starter-template/specs/basemap_orthophoto.png --out-overlay=site-overlay.png --min-align=0.70 --min-hardscape-iou=0.65
 
-# 8. 实机 Chrome 3D 全套终检（0.125m 亚米级路缘微 X 光 + 全量防闪 + 自动 6×12m 贴脸接缝拼图 + 脱敏插卡校验）
+# 9. 实机 Chrome 3D 全套终检（0.125m 亚米级路缘微 X 光 + 全量防闪 + 自动 6×12m 贴脸接缝拼图 + 脱敏插卡校验）
 npm run road-xray
 npm run audit-seams
 npm run check:starter
@@ -156,8 +171,8 @@ npm run check:starter
 ## 六、配套权威文档索引
 - 跨包零耦合架构说明：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - 全栈美术与 `#768` 物理玻璃 / 像素角色规范：[docs/ART_STYLE_GUIDE.md](docs/ART_STYLE_GUIDE.md)
-- Workflow v4.2 可执行 AI 建图技能（直接载入 Claude Code / Cursor / Codex / Antigravity）：[skills/campus-builder/SKILL.md](skills/campus-builder/SKILL.md)
-- Workflow v4.2 全模型普适建图方法与硬锁状态机：[WORKFLOW.md](WORKFLOW.md) · [AGENTS.md](AGENTS.md)
+- Workflow v4.6 可执行 AI 建图技能（直接载入 Claude Code / Cursor / Codex / Antigravity）：[skills/campus-builder/SKILL.md](skills/campus-builder/SKILL.md)（附 [中式水岸与四季卫星范式](skills/campus-builder/references/waterfront_and_multisat_paradigm.md) · [多层 1:1 室内与 AI 沙盒共创范式](skills/campus-builder/references/interior_and_cocreation_paradigm.md)）
+- Workflow v4.6 全模型普适建图方法与硬锁状态机：[WORKFLOW.md](WORKFLOW.md) · [AGENTS.md](AGENTS.md)
 - 全模型原子分步指令包（适配 DeepSeek / Qwen / GPT / Cursor / Claude / Gemini）：[docs/prompts/README.md](docs/prompts/README.md) · [建筑蓝图样板库](packages/world-kits/blueprints/README.md)
 - 共创操作与门禁指引：[CONTRIBUTING.md](CONTRIBUTING.md)
 - 开源许可与共创治理：[LICENSE](LICENSE) · [CLA.md](CLA.md) · [REWARDS.md](REWARDS.md)

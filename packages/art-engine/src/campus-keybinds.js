@@ -16,7 +16,7 @@ export const DEFAULT_KEYBINDS = Object.freeze({
   camRotateLeft: 'KeyQ',
   camRotateRight: 'KeyE',
   camToggleView: 'KeyV',
-  orbitMouse: 'MouseMiddle',
+  orbitMouse: 'MouseRight',
 });
 
 export const KEYBIND_SCHEMA = Object.freeze([
@@ -35,9 +35,9 @@ export const KEYBIND_SCHEMA = Object.freeze([
 ]);
 
 export const MOUSE_ORBIT_OPTIONS = Object.freeze([
+  { code: 'MouseRight', label: '右键' },
   { code: 'MouseMiddle', label: '滚轮键' },
   { code: 'MouseLeft', label: '左键' },
-  { code: 'MouseRight', label: '右键' },
 ]);
 
 const VALID_MOUSE_CODES = new Set(['MouseMiddle', 'MouseLeft', 'MouseRight']);
@@ -117,7 +117,14 @@ function readLocalKeybinds() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return { ...DEFAULT_KEYBINDS };
-    return sanitizeKeybinds(JSON.parse(raw));
+    const parsed = JSON.parse(raw);
+    const cleaned = sanitizeKeybinds(parsed);
+    // 一次性迁移旧默认（滚轮键）至新默认（鼠标右键），迁移后用户如再改回滚轮键/左键将保留其选择
+    if (parsed && typeof parsed === 'object' && !parsed._orbitRightV2 && cleaned.orbitMouse === 'MouseMiddle') {
+      cleaned.orbitMouse = 'MouseRight';
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...cleaned, _orbitRightV2: true })); } catch {}
+    }
+    return cleaned;
   } catch {
     return { ...DEFAULT_KEYBINDS };
   }
@@ -127,7 +134,7 @@ let currentBinds = readLocalKeybinds();
 
 function persistLocal() {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(currentBinds));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...currentBinds, _orbitRightV2: true }));
   } catch {}
 }
 
@@ -192,6 +199,9 @@ export function resetKeybinds() {
 
 export function applyKeybindsObject(raw, { persist = true } = {}) {
   const next = sanitizeKeybinds(raw);
+  if (raw && typeof raw === 'object' && !raw._orbitRightV2 && next.orbitMouse === 'MouseMiddle') {
+    next.orbitMouse = 'MouseRight';
+  }
   let changed = false;
   for (const k of Object.keys(DEFAULT_KEYBINDS)) {
     if (next[k] !== currentBinds[k]) { changed = true; break; }
@@ -319,8 +329,8 @@ export function isInteractKeyCode(code) {
 export function getOrbitMouseButton() {
   const m = currentBinds.orbitMouse;
   if (m === 'MouseLeft') return 0;
-  if (m === 'MouseRight') return 2;
-  return 1; // 默认滚轮键（中键）
+  if (m === 'MouseMiddle') return 1;
+  return 2; // 默认鼠标右键
 }
 
 export function formatKeyCode(code) {

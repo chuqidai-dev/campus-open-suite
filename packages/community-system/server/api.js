@@ -1,15 +1,17 @@
-// 账号与留言牌论坛（服务器端）：node:sqlite 存数据，不依赖第三方包。被 tools/serve.js（开发）和 tools/server.js（上线）共用。
-// 留言牌的位置和名字来自 plan-boards.js（在编辑器的「留言牌」模式里摆放）；每块牌是一个独立的小论坛：帖子 + 回复。
+// 账号与后端服务（服务器端）：node:sqlite 存数据，不依赖第三方包。被 tools/serve.js（开发）和 tools/server.js（上线）共用。
 // 数据库默认在 campus/db/campus.db，可用环境变量 CAMPUS_DB 指定。
-// 管理命令：node tools/api.js admin 用户名     设为管理员（可删任何帖子/回复、置顶、恢复被举报隐藏的帖子）
+// 管理命令：node tools/api.js admin 用户名     设为管理员
 //           node tools/api.js ban|unban 用户名  封禁 / 解封
 //           node tools/api.js backup 文件路径    备份数据库（服务运行中也安全）
-const fs = require('fs'), path = require('path'), crypto = require('crypto'), vm = require('vm');
+const fs = require('fs'), path = require('path'), crypto = require('crypto');
 const { DatabaseSync } = require('node:sqlite');
 const mailer = require('./mailer');
 const { createEventsApi } = require('../../activities-system/server/events-api');
 const { createFeishuBridge } = require('../../activities-system/server/adapters/feishu-adapter');
 const { createCommunityApi } = require('./community-api');
+const { createStudyApi, normalizeStudyTags, parseStudyTagsJson } = require('./study-api');
+const { createWardrobeApi } = require('../../avatar-studio/server/wardrobe-api');
+const { createDecoApi } = require('./deco-api');
 const { createContentFilter } = require('./content-filter');
 const { createAliyunModeration } = require('./moderation-adapter');
 const { createAliyunCaptcha } = require('./captcha-adapter');
@@ -17,22 +19,16 @@ const { createAnalytics } = require('./analytics');
 const { createNameAiAuditor } = require('./name-ai-audit');
 const { createStudioCloud } = require('../../avatar-studio/server/studio-cloud');
 const { grantBounceReward, grantPoundReward, grantPatrolPointReward } = require('../../minigames-system/patrol-qte/server/patrol-logic');
+const { normalizePixelId, isValidPixelId, allocateUniquePixelId } = require('./pixel-id');
 const corridorAC = require('../../minigames-system/patrol-qte/server/corridor-anticheat');
 const env = (k, d) => (process.env[k] !== undefined && process.env[k] !== '' ? +process.env[k] : d);
 const CFG = {
   dbPath: process.env.CAMPUS_DB || path.join(__dirname, '..', 'db', 'campus.db'),
-  boardsFiles: [process.env.CAMPUS_BOARDS, path.join(__dirname, 'plan-boards.js'), path.join(__dirname, '..', 'plan-boards.js'), path.join(__dirname, '..', 'dist', 'plan-boards.js')].filter(Boolean),
-  forumFiles: [process.env.CAMPUS_FORUM, path.join(__dirname, 'forum-config.js'), path.join(__dirname, '..', 'demo3d', 'forum-config.js'), path.join(__dirname, '..', 'dist', 'forum-config.js')].filter(Boolean),
   sessionDays: 30,
   adminSessionHours: Math.max(1, Math.min(168, env('ADMIN_SESSION_HOURS', 24))), // 管理员独立短效会话（默认 24 小时）
   maxBody: 8 * 1024,
-  titleMax: 30, postMax: 500, replyMax: 200, sayMax: 60,
-  postGapSec: env('POST_GAP_SEC', 30), postPerDay: env('POST_PER_DAY', 20),
-  replyGapSec: 5, replyPerDay: 200,
+  sayMax: 60,
   sayGapMs: env('SAY_GAP_MS', 1500),
-  hideAtReports: 3,                 // 被 3 个不同的人举报就自动隐藏
-  nearTiles: env('BOARD_NEAR', 6),  // 只有站在留言牌附近（6 格内）才能发帖、回复
-  pageSize: 30,
   authPerMin: env('AUTH_PER_MIN', 10),  // 每个 IP 每分钟最多尝试登录/注册次数（校园网多人共用出口 IP，上线时调大）
   secureCookie: process.env.SECURE_COOKIE === '1',   // 上线走 https 时设为 1
   trustProxy: process.env.ONLINE_TRUST_PROXY === '1',
@@ -69,6 +65,8 @@ for (const [col, def] of [
   ['cocreator', 'INTEGER NOT NULL DEFAULT 0'], ['studio_reviewer', 'INTEGER NOT NULL DEFAULT 0'],
   ['muted_until', 'INTEGER NOT NULL DEFAULT 0'], ['mute_reason', "TEXT NOT NULL DEFAULT ''"],
   ['reg_ip', "TEXT NOT NULL DEFAULT ''"], ['last_ip', "TEXT NOT NULL DEFAULT ''"],
+  ['study_tags', "TEXT NOT NULL DEFAULT '[]'"],
+  ['wardrobe_json', "TEXT NOT NULL DEFAULT ''"],
 ])
   if (!db.prepare("SELECT 1 FROM pragma_table_info('users') WHERE name = ?").get(col)) db.exec('ALTER TABLE users ADD COLUMN ' + col + ' ' + def);
 db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS users_gid ON users(gid);
@@ -155,6 +153,28 @@ CREATE TABLE IF NOT EXISTS friendships(
 );
 CREATE INDEX IF NOT EXISTS friendships_req ON friendships(requester_id, status);
 CREATE INDEX IF NOT EXISTS friendships_add ON friendships(addressee_id, status);
+CREATE TABLE IF NOT EXISTS friend_remarks(
+  owner_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  target_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  remark TEXT NOT NULL DEFAULT '',
+  updated INTEGER NOT NULL,
+  PRIMARY KEY(owner_user_id, target_user_id)
+);
+CREATE INDEX IF NOT EXISTS friend_remarks_owner ON friend_remarks(owner_user_id);
+CREATE TABLE IF NOT EXISTS friend_xhs_meets(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  sender_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  receiver_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  landmark_id TEXT NOT NULL,
+  pose_id TEXT NOT NULL,
+  caption TEXT NOT NULL,
+  sender_code TEXT NOT NULL,
+  receiver_code TEXT NOT NULL,
+  created INTEGER NOT NULL,
+  read_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS friend_xhs_meets_recv ON friend_xhs_meets(receiver_id, created DESC);
+CREATE INDEX IF NOT EXISTS friend_xhs_meets_send ON friend_xhs_meets(sender_id, created DESC);
 CREATE TABLE IF NOT EXISTS admin_audit_log(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   ts INTEGER NOT NULL,
@@ -236,25 +256,120 @@ try {
 }
 const _qGidExists = db.prepare('SELECT 1 FROM users WHERE gid = ?');
 function newGid() { for (;;) { const g = String(10000000 + crypto.randomInt(90000000)); if (!_qGidExists.get(g)) return g; } }
-for (const r of db.prepare('SELECT id FROM users WHERE gid IS NULL').all()) db.prepare('UPDATE users SET gid = ? WHERE id = ?').run(newGid(), r.id);
+{
+  const missingGids = db.prepare('SELECT id FROM users WHERE gid IS NULL').all();
+  if (missingGids.length) {
+    const updGid = db.prepare('UPDATE users SET gid = ? WHERE id = ?');
+    db.exec('BEGIN');
+    try {
+      for (const r of missingGids) updGid.run(newGid(), r.id);
+      db.exec('COMMIT');
+    } catch (e) { try { db.exec('ROLLBACK'); } catch {} throw e; }
+  }
+}
+// 玩家专属特殊符号像素 ID 列迁移与自动随机回填（唯一、允许用户自定义/重随）
+if (!db.prepare("SELECT 1 FROM pragma_table_info('users') WHERE name = 'pixel_id'").get()) {
+  db.exec("ALTER TABLE users ADD COLUMN pixel_id TEXT NOT NULL DEFAULT ''");
+}
+db.exec("CREATE UNIQUE INDEX IF NOT EXISTS users_pixel_id_uniq ON users(pixel_id) WHERE pixel_id <> ''");
+const _qPixelIdExists = db.prepare("SELECT 1 FROM users WHERE pixel_id = ? AND pixel_id <> ''");
+function newPixelId() {
+  return allocateUniquePixelId((cand) => Boolean(_qPixelIdExists.get(cand)));
+}
+{
+  const rows = db.prepare('SELECT id, pixel_id FROM users').all();
+  const usedPids = new Set();
+  const needBackfill = [];
+  for (const r of rows) {
+    if (r.pixel_id && isValidPixelId(r.pixel_id)) usedPids.add(r.pixel_id);
+    else needBackfill.push(r.id);
+  }
+  if (needBackfill.length) {
+    const updPid = db.prepare('UPDATE users SET pixel_id = ? WHERE id = ?');
+    db.exec('BEGIN');
+    try {
+      for (const uid of needBackfill) {
+        const pid = allocateUniquePixelId((cand) => usedPids.has(cand));
+        usedPids.add(pid);
+        updPid.run(pid, uid);
+      }
+      db.exec('COMMIT');
+    } catch (e) { try { db.exec('ROLLBACK'); } catch {} throw e; }
+  }
+}
 // 老账号兼容迁移：此前未区分登录账号与 ID（昵称）的用户，自动以原用户名回填登录账号并保留 1 次重置账号与昵称的机会
 db.prepare('UPDATE users SET account = name, legacy_reset_used = 0 WHERE account IS NULL').run();
+// 一次性迁移：将当前线上老版本玩家的原有 ID（users.name）自动回填为「本人仅自己可见的私密备注」与「已有好友的初始私密备注」
+// 仅执行一次且使用 INSERT OR IGNORE（绝不覆盖用户手动修改或清空后的备注）
+db.exec(`
+CREATE TABLE IF NOT EXISTS schema_migrations(
+  key TEXT PRIMARY KEY,
+  applied_at INTEGER NOT NULL
+);
+`);
+try {
+  const migKey = 'backfill_legacy_name_to_remarks_v1';
+  const alreadyMigrated = db.prepare('SELECT 1 FROM schema_migrations WHERE key = ?').get(migKey);
+  if (!alreadyMigrated) {
+    const isLegacyPlayerName = (raw) => {
+      const s = String(raw || '').replace(/\n+/g, ' ').trim();
+      if (!s || /^u_\d{8}$/i.test(s)) return '';
+      return s.slice(0, 20);
+    };
+    const nowTs = Date.now();
+    const insRemark = db.prepare('INSERT OR IGNORE INTO friend_remarks(owner_user_id, target_user_id, remark, updated) VALUES(?, ?, ?, ?)');
+    const allUsers = db.prepare('SELECT id, name FROM users').all();
+    const nameById = new Map();
+    const acceptedPairs = db.prepare("SELECT requester_id, addressee_id FROM friendships WHERE status = 'accepted'").all();
+    db.exec('BEGIN');
+    try {
+      for (const u of allUsers) {
+        const uid = Number(u.id || 0);
+        const leg = isLegacyPlayerName(u.name);
+        if (uid > 0 && leg) {
+          nameById.set(uid, leg);
+          insRemark.run(uid, uid, leg, nowTs);
+        }
+      }
+      for (const fp of acceptedPairs) {
+        const a = Number(fp.requester_id || 0);
+        const b = Number(fp.addressee_id || 0);
+        if (a <= 0 || b <= 0 || a === b) continue;
+        const nameA = nameById.get(a);
+        const nameB = nameById.get(b);
+        if (nameB) insRemark.run(a, b, nameB, nowTs);
+        if (nameA) insRemark.run(b, a, nameA, nowTs);
+      }
+      db.prepare('INSERT INTO schema_migrations(key, applied_at) VALUES(?, ?)').run(migKey, nowTs);
+      db.exec('COMMIT');
+    } catch (txErr) {
+      try { db.exec('ROLLBACK'); } catch {}
+      throw txErr;
+    }
+  }
+} catch (e) {
+  console.error('legacy name -> remarks migration warning:', e.message);
+}
 // hidden：0 正常，1 被举报隐藏，2 作者或管理员删除
 const Q = {
   userByAccount: db.prepare('SELECT * FROM users WHERE account = ? COLLATE NOCASE'),
   userByName: db.prepare('SELECT * FROM users WHERE name = ?'),
   userByEmail: db.prepare('SELECT * FROM users WHERE email = ?'),
-  addUser: db.prepare('INSERT INTO users(account, name, pass, created, gid, legacy_reset_used) VALUES(?, ?, ?, ?, ?, 1)'),
-  addUserWithEmail: db.prepare('INSERT INTO users(account, name, pass, created, gid, email, vstatus, legacy_reset_used) VALUES(?, ?, ?, ?, ?, ?, ?, 1)'),
+  userByPixelId: db.prepare("SELECT id, pixel_id FROM users WHERE pixel_id = ? AND pixel_id <> ''"),
+  setUserPixelId: db.prepare('UPDATE users SET pixel_id = ? WHERE id = ?'),
+  addUser: db.prepare('INSERT INTO users(account, name, pass, created, gid, pixel_id, legacy_reset_used) VALUES(?, ?, ?, ?, ?, ?, 1)'),
+  addUserWithEmail: db.prepare('INSERT INTO users(account, name, pass, created, gid, pixel_id, email, vstatus, legacy_reset_used) VALUES(?, ?, ?, ?, ?, ?, ?, ?, 1)'),
   setUserRegIp: db.prepare('UPDATE users SET reg_ip = ?, last_ip = ? WHERE id = ?'),
   setUserLastIp: db.prepare('UPDATE users SET last_ip = ? WHERE id = ?'),
-  usersByIp: db.prepare("SELECT id, account, name, gid, role, vstatus, banned, muted_until, email, created, reg_ip, last_ip FROM users WHERE (reg_ip = ? OR last_ip = ?) AND role != 'admin' ORDER BY created DESC, id DESC LIMIT 10"),
-  userById: db.prepare('SELECT id, account, name, role, cocreator, studio_reviewer, gid, vstatus, skinh, avatar, email, last_state, lang, real_name, gender, college, grad_year, bio, signature, legacy_reset_used, banned, muted_until, mute_reason, name_verified, name_verified_at, name_verified_by, created, reg_ip, last_ip FROM users WHERE id = ?'),
-  userByGid: db.prepare('SELECT id, name, role, gid, vstatus, skinh, avatar, email, last_state, lang, real_name, gender, college, grad_year, bio, signature, banned, name_verified FROM users WHERE gid = ?'),
+  usersByIp: db.prepare("SELECT id, account, name, gid, pixel_id, role, vstatus, banned, muted_until, email, created, reg_ip, last_ip FROM users WHERE (reg_ip = ? OR last_ip = ?) AND role != 'admin' ORDER BY created DESC, id DESC LIMIT 10"),
+  userById: db.prepare('SELECT id, account, name, role, cocreator, studio_reviewer, gid, pixel_id, vstatus, skinh, avatar, email, last_state, lang, real_name, gender, college, grad_year, bio, signature, study_tags, legacy_reset_used, banned, muted_until, mute_reason, name_verified, name_verified_at, name_verified_by, created, reg_ip, last_ip FROM users WHERE id = ?'),
+  userByGid: db.prepare('SELECT id, name, role, gid, pixel_id, vstatus, skinh, avatar, email, last_state, lang, real_name, gender, college, grad_year, bio, signature, study_tags, banned, name_verified FROM users WHERE gid = ?'),
   legacyResetAccount: db.prepare('UPDATE users SET account = ?, name = ?, legacy_reset_used = 1 WHERE id = ? AND legacy_reset_used = 0'),
   legacyResetAccountOnly: db.prepare('UPDATE users SET account = ?, legacy_reset_used = 1 WHERE id = ? AND legacy_reset_used = 0'),
-  setProfile: db.prepare('UPDATE users SET real_name = ?, gender = ?, college = ?, grad_year = ?, bio = ?, signature = ? WHERE id = ?'),
-  setProfileWithName: db.prepare('UPDATE users SET name = ?, real_name = ?, gender = ?, college = ?, grad_year = ?, bio = ?, signature = ? WHERE id = ?'),
+  setProfileBasic: db.prepare('UPDATE users SET gender = ?, college = ? WHERE id = ?'),
+  setStudyTags: db.prepare('UPDATE users SET study_tags = ? WHERE id = ?'),
+  setProfile: db.prepare('UPDATE users SET gender = ?, college = ?, grad_year = ?, bio = ?, signature = ? WHERE id = ?'),
+  setProfileWithName: db.prepare('UPDATE users SET name = ?, gender = ?, college = ?, grad_year = ?, bio = ?, signature = ? WHERE id = ?'),
   setUserName: db.prepare('UPDATE users SET name = ? WHERE id = ?'),
   setUserNameVerified: db.prepare('UPDATE users SET name = ?, name_verified = 1, name_verified_at = ?, name_verified_by = ? WHERE id = ?'),
   setNameVerified: db.prepare('UPDATE users SET name_verified = ?, name_verified_at = ?, name_verified_by = ? WHERE id = ?'),
@@ -280,34 +395,53 @@ const Q = {
     WHERE r.status IN ('approved', 'rejected')
     ORDER BY r.reviewed_at DESC, r.id DESC LIMIT 60`),
   countPendingNameReqs: db.prepare("SELECT COUNT(*) AS n FROM name_change_requests WHERE status = 'pending'"),
-  searchUsers: db.prepare(`SELECT id, name, role, gid, vstatus, skinh, avatar, real_name, gender, college, grad_year, bio, signature
-    FROM users WHERE banned = 0 AND id != ? AND (name LIKE ? OR gid LIKE ? OR COALESCE(college,'') LIKE ?)
-    ORDER BY (name LIKE ?) DESC, id ASC LIMIT 24`),
+  searchUsers: db.prepare(`SELECT u.id, u.name, u.role, u.gid, u.pixel_id, u.vstatus, u.email, u.skinh, u.avatar, u.real_name, u.gender, u.college, u.grad_year, u.bio, u.signature
+    FROM users u
+    LEFT JOIN friend_remarks fr ON fr.owner_user_id = ? AND fr.target_user_id = u.id
+    WHERE u.banned = 0 AND u.id != ? AND (COALESCE(fr.remark,'') LIKE ? OR COALESCE(u.college,'') LIKE ? OR u.pixel_id = ? OR u.pixel_id LIKE ? OR u.gid = ?)
+    ORDER BY (u.pixel_id = ?) DESC, (COALESCE(fr.remark,'') != '') DESC, u.id ASC LIMIT 24`),
   friendPair: db.prepare('SELECT * FROM friendships WHERE (requester_id = ? AND addressee_id = ?) OR (requester_id = ? AND addressee_id = ?) LIMIT 1'),
   friendById: db.prepare('SELECT * FROM friendships WHERE id = ?'),
   addFriendReq: db.prepare("INSERT INTO friendships(requester_id, addressee_id, status, note, created, updated) VALUES(?, ?, 'pending', ?, ?, ?)"),
   acceptFriendReq: db.prepare("UPDATE friendships SET status = 'accepted', updated = ? WHERE id = ?"),
   delFriendById: db.prepare('DELETE FROM friendships WHERE id = ?'),
   delFriendPair: db.prepare('DELETE FROM friendships WHERE (requester_id = ? AND addressee_id = ?) OR (requester_id = ? AND addressee_id = ?)'),
+  getFriendRemark: db.prepare('SELECT remark FROM friend_remarks WHERE owner_user_id = ? AND target_user_id = ?'),
+  listFriendRemarks: db.prepare("SELECT target_user_id, remark FROM friend_remarks WHERE owner_user_id = ? AND remark != ''"),
+  upsertFriendRemark: db.prepare('INSERT INTO friend_remarks(owner_user_id, target_user_id, remark, updated) VALUES(?, ?, ?, ?) ON CONFLICT(owner_user_id, target_user_id) DO UPDATE SET remark = excluded.remark, updated = excluded.updated'),
+  delFriendRemark: db.prepare('DELETE FROM friend_remarks WHERE owner_user_id = ? AND target_user_id = ?'),
+  delFriendRemarksPair: db.prepare('DELETE FROM friend_remarks WHERE (owner_user_id = ? AND target_user_id = ?) OR (owner_user_id = ? AND target_user_id = ?)'),
   listAcceptedFriends: db.prepare(`SELECT f.id AS fid, f.updated AS since,
-      u.id, u.name, u.role, u.gid, u.vstatus, u.skinh, u.avatar, u.real_name, u.gender, u.college, u.grad_year, u.bio, u.signature
+      u.id, u.name, u.role, u.gid, u.pixel_id, u.vstatus, u.email, u.skinh, u.avatar, u.real_name, u.gender, u.college, u.grad_year, u.bio, u.signature
     FROM friendships f
     JOIN users u ON u.id = CASE WHEN f.requester_id = ? THEN f.addressee_id ELSE f.requester_id END
     WHERE (f.requester_id = ? OR f.addressee_id = ?) AND f.status = 'accepted' AND u.banned = 0
     ORDER BY f.updated DESC LIMIT 200`),
   listIncomingReqs: db.prepare(`SELECT f.id AS request_id, f.note, f.created,
-      u.id, u.name, u.role, u.gid, u.vstatus, u.skinh, u.avatar, u.real_name, u.gender, u.college, u.grad_year, u.bio, u.signature
+      u.id, u.name, u.role, u.gid, u.pixel_id, u.vstatus, u.email, u.skinh, u.avatar, u.real_name, u.gender, u.college, u.grad_year, u.bio, u.signature
     FROM friendships f JOIN users u ON u.id = f.requester_id
     WHERE f.addressee_id = ? AND f.status = 'pending' AND u.banned = 0
     ORDER BY f.created DESC LIMIT 60`),
   listOutgoingReqs: db.prepare(`SELECT f.id AS request_id, f.note, f.created,
-      u.id, u.name, u.role, u.gid, u.vstatus, u.skinh, u.avatar, u.real_name, u.gender, u.college, u.grad_year, u.bio, u.signature
+      u.id, u.name, u.role, u.gid, u.pixel_id, u.vstatus, u.email, u.skinh, u.avatar, u.real_name, u.gender, u.college, u.grad_year, u.bio, u.signature
     FROM friendships f JOIN users u ON u.id = f.addressee_id
     WHERE f.requester_id = ? AND f.status = 'pending' AND u.banned = 0
     ORDER BY f.created DESC LIMIT 60`),
   countAcceptedFriends: db.prepare("SELECT COUNT(*) AS n FROM friendships WHERE (requester_id = ? OR addressee_id = ?) AND status = 'accepted'"),
   countPendingIncoming: db.prepare("SELECT COUNT(*) AS n FROM friendships f JOIN users u ON u.id = f.requester_id WHERE f.addressee_id = ? AND f.status = 'pending' AND u.banned = 0"),
   countPendingOutgoing: db.prepare("SELECT COUNT(*) AS n FROM friendships WHERE requester_id = ? AND status = 'pending'"),
+  addXhsMeet: db.prepare(`INSERT INTO friend_xhs_meets(sender_id, receiver_id, landmark_id, pose_id, caption, sender_code, receiver_code, created, read_at)
+    VALUES(?, ?, ?, ?, ?, ?, ?, ?, 0)`),
+  getXhsMeetById: db.prepare('SELECT * FROM friend_xhs_meets WHERE id = ?'),
+  listXhsMeetsForUser: db.prepare(`SELECT * FROM friend_xhs_meets
+    WHERE sender_id = ? OR receiver_id = ?
+    ORDER BY created DESC, id DESC LIMIT 30`),
+  lastXhsMeetBetween: db.prepare(`SELECT id, landmark_id, pose_id, created FROM friend_xhs_meets
+    WHERE sender_id = ? AND receiver_id = ?
+    ORDER BY created DESC, id DESC LIMIT 1`),
+  countUnreadXhsMeets: db.prepare('SELECT COUNT(*) AS n FROM friend_xhs_meets WHERE receiver_id = ? AND read_at = 0'),
+  markXhsMeetRead: db.prepare('UPDATE friend_xhs_meets SET read_at = ? WHERE id = ? AND receiver_id = ? AND read_at = 0'),
+  countRecentXhsMeetsBySender: db.prepare('SELECT COUNT(*) AS n FROM friend_xhs_meets WHERE sender_id = ? AND created > ?'),
   setPass: db.prepare('UPDATE users SET pass = ? WHERE id = ?'),
   addAdminAudit: db.prepare('INSERT INTO admin_audit_log(ts, actor_id, actor_name, auth_via, ip, method, path, action, target, ok, detail) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
   listAdminAudit: db.prepare('SELECT id, ts, actor_id, actor_name, auth_via, ip, method, path, action, target, ok, detail FROM admin_audit_log ORDER BY id DESC LIMIT ?'),
@@ -332,29 +466,13 @@ const Q = {
   delEmailCode: db.prepare('DELETE FROM email_codes WHERE email = ?'),
   purgeEmailCodes: db.prepare('DELETE FROM email_codes WHERE expires <= ?'),
   addSession: db.prepare('INSERT INTO sessions(hash, user_id, expires) VALUES(?, ?, ?)'),
-  session: db.prepare('SELECT u.id, u.name, u.role, u.cocreator, u.studio_reviewer, u.gid, u.banned FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.hash = ? AND s.expires > ?'),
+  session: db.prepare('SELECT u.id, u.name, u.role, u.cocreator, u.studio_reviewer, u.gid, u.pixel_id, u.banned FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.hash = ? AND s.expires > ?'),
   delSession: db.prepare('DELETE FROM sessions WHERE hash = ?'),
   delUserSessions: db.prepare('DELETE FROM sessions WHERE user_id = ?'),
   purgeSessions: db.prepare('DELETE FROM sessions WHERE expires <= ?'),
-  counts: db.prepare('SELECT board, COUNT(*) n FROM posts WHERE hidden = 0 GROUP BY board'),
-  list: db.prepare(`SELECT p.id, p.board, p.title, substr(p.text, 1, 60) excerpt, p.created, p.last, p.pinned, u.name,
-      (SELECT COUNT(*) FROM replies r WHERE r.post_id = p.id AND r.hidden = 0) rc
-    FROM posts p JOIN users u ON u.id = p.user_id WHERE p.board = ? AND p.hidden = 0 ORDER BY p.pinned DESC, p.last DESC, p.id DESC LIMIT ? OFFSET ?`),
-  post: db.prepare('SELECT p.*, u.name FROM posts p JOIN users u ON u.id = p.user_id WHERE p.id = ?'),
-  replies: db.prepare(`SELECT r.id, r.text, r.created, u.name FROM replies r JOIN users u ON u.id = r.user_id
-    WHERE r.post_id = ? AND r.hidden = 0 ORDER BY r.created, r.id LIMIT 300`),
-  addPost: db.prepare('INSERT INTO posts(board, user_id, title, text, created, last) VALUES(?, ?, ?, ?, ?, ?)'),
-  addReply: db.prepare('INSERT INTO replies(post_id, user_id, text, created) VALUES(?, ?, ?, ?)'),
-  bump: db.prepare('UPDATE posts SET last = ? WHERE id = ?'),
-  lastPost: db.prepare('SELECT MAX(created) t, SUM(created > ?) n FROM posts WHERE user_id = ?'),
-  lastReply: db.prepare('SELECT MAX(created) t, SUM(created > ?) n FROM replies WHERE user_id = ?'),
-  addReport: db.prepare('INSERT OR IGNORE INTO reports(post_id, user_id, created) VALUES(?, ?, ?)'),
-  countReports: db.prepare('UPDATE posts SET reports = (SELECT COUNT(*) FROM reports WHERE post_id = ?) WHERE id = ? RETURNING reports'),
-  setHidden: db.prepare('UPDATE posts SET hidden = ? WHERE id = ?'),
-  setPinned: db.prepare('UPDATE posts SET pinned = ? WHERE id = ?'),
   setRole: db.prepare('UPDATE users SET role = ? WHERE name = ? OR account = ? COLLATE NOCASE'),
   setBanned: db.prepare('UPDATE users SET banned = ? WHERE name = ? OR account = ? COLLATE NOCASE'),
-  topCorridorScores: db.prepare(`SELECT s.user_id, s.best_ms, s.runs, s.updated, u.name, u.vstatus
+  topCorridorScores: db.prepare(`SELECT s.user_id, s.best_ms, s.runs, s.updated, u.name, u.gid, u.vstatus
     FROM corridor_scores s JOIN users u ON u.id = s.user_id
     WHERE u.banned = 0 ORDER BY s.best_ms ASC, s.updated ASC LIMIT 20`),
   myCorridorScore: db.prepare('SELECT best_ms, runs, updated FROM corridor_scores WHERE user_id = ?'),
@@ -367,7 +485,7 @@ const Q = {
       runs = corridor_scores.runs + 1,
       updated = CASE WHEN excluded.best_ms < corridor_scores.best_ms THEN excluded.updated ELSE corridor_scores.updated END,
       best_ms = MIN(corridor_scores.best_ms, excluded.best_ms)`),
-  topCorridorScoresDiff: db.prepare(`SELECT s.user_id, s.best_ms, s.runs, s.updated, u.name, u.vstatus
+  topCorridorScoresDiff: db.prepare(`SELECT s.user_id, s.best_ms, s.runs, s.updated, u.name, u.gid, u.vstatus
     FROM corridor_scores_diff s JOIN users u ON u.id = s.user_id
     WHERE s.difficulty = ? AND u.banned = 0 ORDER BY s.best_ms ASC, s.updated ASC LIMIT 20`),
   myCorridorScoreDiff: db.prepare('SELECT best_ms, runs, updated FROM corridor_scores_diff WHERE user_id = ? AND difficulty = ?'),
@@ -380,7 +498,7 @@ const Q = {
       runs = corridor_scores_diff.runs + 1,
       updated = CASE WHEN excluded.best_ms < corridor_scores_diff.best_ms THEN excluded.updated ELSE corridor_scores_diff.updated END,
       best_ms = MIN(corridor_scores_diff.best_ms, excluded.best_ms)`),
-  topCorridorScoresTech: db.prepare(`SELECT s.user_id, s.best_ms, s.runs, s.reason, s.updated, u.name, u.vstatus
+  topCorridorScoresTech: db.prepare(`SELECT s.user_id, s.best_ms, s.runs, s.reason, s.updated, u.name, u.gid, u.vstatus
     FROM corridor_scores_tech s JOIN users u ON u.id = s.user_id
     WHERE s.difficulty = ? AND u.banned = 0 ORDER BY s.best_ms ASC, s.updated ASC LIMIT 20`),
   myCorridorScoreTech: db.prepare('SELECT best_ms, runs, reason, updated FROM corridor_scores_tech WHERE user_id = ? AND difficulty = ?'),
@@ -454,86 +572,7 @@ try {
 const contentFilter = createContentFilter({ bannedWordsFile: CFG.bannedWordsFile, db });
 const aliyunMod = createAliyunModeration({ db, contentFilter });
 const aliyunCaptcha = createAliyunCaptcha({ db });
-const hooks = { isNear: null, broadcastVcChannel: null, getUserPresence: null, getOnlineUserIds: null, updateUserName: null, notifyUser: null, kickUser: null, syncBounceReward: null, syncPoundReward: null, syncPointReward: null, getOnlineBreakdown: null, getShooterStats: null };  // 由联机模块挂上：位置校验、社区广播、改名实时同步、定向通知/封号踢线、好友实时在线位置与运营大盘实时统计查询
-
-// ---------- 论坛层级版块 + 留言牌列表（来自 forum-config.js 与 plan-boards.js，文件改了会自动重新读取） ----------
-const BOARD_ID_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/;
-let boards = [], boardsPath = null, forumPath = null, boardsSig = '', boardsChecked = 0;
-function loadBoards() {
-  const now = Date.now();
-  if ((forumPath || boardsPath) && now - boardsChecked < 1000) return boards;
-  boardsChecked = now;
-  if (!forumPath) forumPath = CFG.forumFiles.find(f => fs.existsSync(f)) || null;
-  if (!boardsPath) boardsPath = CFG.boardsFiles.find(f => fs.existsSync(f)) || null;
-  let sig = '';
-  try { if (forumPath && fs.existsSync(forumPath)) sig += 'f:' + fs.statSync(forumPath).mtimeMs; } catch (e) {}
-  try { if (boardsPath && fs.existsSync(boardsPath)) sig += '|b:' + fs.statSync(boardsPath).mtimeMs; } catch (e) {}
-  if (sig && sig === boardsSig) return boards;
-
-  const next = [];
-  const seen = new Set();
-
-  // 1) 递归解析 forum-config.js 中的多层级建筑论坛树（支持无限嵌套 children）
-  if (forumPath && fs.existsSync(forumPath)) {
-    try {
-      const raw = fs.readFileSync(forumPath, 'utf8');
-      const script = raw.replace(/export\s+const\s+FORUM_BUILDING_TREE\s*=/, 'FORUM_BUILDING_TREE =');
-      const box = { FORUM_BUILDING_TREE: [] };
-      vm.runInNewContext(script, box, { timeout: 200 });
-      const walkTree = (nodes, trail) => {
-        const collectedIds = [];
-        if (!Array.isArray(nodes)) return collectedIds;
-        for (const nd of nodes) {
-          if (!nd || typeof nd !== 'object') continue;
-          const id = String(nd.id || '').trim();
-          const name = String(nd.name || '').trim();
-          if (!BOARD_ID_RE.test(id) || !name || seen.has(id)) continue;
-          seen.add(id);
-          const curTrail = [...trail, name.slice(0, 28)];
-          const rec = {
-            id,
-            name: name.slice(0, 28),
-            pathNames: curTrail,
-            global: true,
-            descendantIds: [id],
-          };
-          next.push(rec);
-          if (Array.isArray(nd.children) && nd.children.length) {
-            const subIds = walkTree(nd.children, curTrail);
-            rec.descendantIds.push(...subIds);
-          }
-          collectedIds.push(...rec.descendantIds);
-        }
-        return collectedIds;
-      };
-      walkTree(box.FORUM_BUILDING_TREE, []);
-    } catch (e) {
-      console.error('论坛层级配置读取失败：' + e.message);
-    }
-  }
-
-  // 2) 兼容旧版 plan-boards.js 地图立牌
-  if (boardsPath && fs.existsSync(boardsPath)) {
-    try {
-      const m = /window\.CAMPUS_BOARDS\s*=\s*(\[[\s\S]*\])\s*;?\s*$/.exec(fs.readFileSync(boardsPath, 'utf8'));
-      if (m) {
-        for (const b of JSON.parse(m[1])) {
-          if (b && BOARD_ID_RE.test(b.id) && typeof b.name === 'string' && Number.isInteger(b.x) && Number.isInteger(b.y) && !seen.has(b.id)) {
-            seen.add(b.id);
-            next.push({ id: b.id, name: b.name.slice(0, 28), x: b.x, y: b.y, global: false, descendantIds: [b.id] });
-          }
-        }
-      }
-    } catch (e) {
-      console.error('留言牌文件读取失败：' + e.message);
-    }
-  }
-
-  boards = next;
-  boardsSig = sig;
-  return boards;
-}
-const boardOf = id => loadBoards().find(b => b.id === id) || null;
+const hooks = { isNear: null, areUsersNear: null, broadcastVcChannel: null, getUserPresence: null, getOnlineUserIds: null, updateUserName: null, updateUserPixelId: null, notifyUser: null, kickUser: null, syncBounceReward: null, syncPoundReward: null, syncPointReward: null, getOnlineBreakdown: null, getShooterStats: null };  // 由联机模块挂上：位置校验、社区广播、改名/像素ID实时同步、定向通知/封号踢线、好友实时在线位置与运营大盘实时统计查询
 
 // ---------- 工具 ----------
 const sha = s => crypto.createHash('sha256').update(s).digest('hex');
@@ -545,8 +584,44 @@ async function checkPw(pw, stored) {
   return k.length === want.length && crypto.timingSafeEqual(k, want);
 }
 const DUMMY = 's1$' + '00'.repeat(16) + '$' + '00'.repeat(32);  // 账号不存在时也算一次，避免靠时间猜出哪些账号存在
-const ACCOUNT_RE = /^[A-Za-z0-9_.-]{3,20}$/;
+// 登录账号同时支持邮箱地址（≤100位）或常规账号（3~64位字母/数字/下划线/点/短横线）
+const ACCOUNT_NAME_RE = /^[A-Za-z0-9_.-]{3,64}$/;
+const ACCOUNT_EMAIL_RE = /^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,120}\.[A-Za-z]{2,18}$/i;
+function isValidAccount(raw) {
+  const s = String(raw || '').trim();
+  if (!s || s.length > 100) return false;
+  return ACCOUNT_NAME_RE.test(s) || ACCOUNT_EMAIL_RE.test(s);
+}
+const ACCOUNT_FORMAT_ERR = '登录账号支持邮箱（100 位以内），或 3～64 位字母、数字、下划线、点或短横线';
 const RESERVED_ACCOUNT = /^(admin|administrator|system|root|official|guest|管理员|系统|官方|访客)$/i;
+// 规范化学院下拉白名单（不支持手填，便于统一统计与多校扩展）
+const VALID_COLLEGES = new Set([
+  '材料科学与工程学院', '电子信息工程学院', '自动化科学与电气工程学院', '能源与动力工程学院',
+  '航空科学与工程学院', '计算机学院', '机械工程及自动化学院', '经济管理学院', '数学科学学院',
+  '生物与医学工程学院', '人文社会科学学院', '外国语学院', '交通科学与工程学院', '可靠性与系统工程学院',
+  '宇航学院', '飞行学院', '仪器科学与光电工程学院', '软件学院', '物理学院', '法学院',
+  '新媒体艺术与设计学院', '化学学院', '马克思主义学院', '前沿科学技术创新研究院',
+  '集成电路科学与工程学院', '人工智能研究院', '网络空间安全学院', '中法工程师学院',
+  '北航学院', '未来空天技术学院', '国家卓越工程师学院', '其他学院',
+]);
+// 多校认证域名简称映射（预留多校扩展）
+const SCHOOL_DOMAIN_MAP = [
+  { suffix: 'edu.example.org', short: '北航' },
+];
+function resolveSchoolShort(r) {
+  if (!r) return '';
+  const v = r.vstatus || r.v || 'none';
+  if (v !== 'student' && v !== 'alumni') return '';
+  const em = String(r.email || '').trim().toLowerCase();
+  const at = em.lastIndexOf('@');
+  if (at > 0) {
+    const dom = em.slice(at + 1);
+    for (const item of SCHOOL_DOMAIN_MAP) {
+      if (dom === item.suffix || dom.endsWith('.' + item.suffix)) return item.short;
+    }
+  }
+  return '北航';
+}
 const NAME_RE = /^[一-龥A-Za-z0-9_]{2,12}$/;
 const RESERVED = /^(访客|机器人|admin|管理员|系统|官方)/i;
 const cleanText = (s, max) => String(s == null ? '' : s).replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f​-‏‪-‮⁦-⁩]/g, '')
@@ -743,7 +818,7 @@ async function sayAsync(text, opts = {}) {  // 头顶气泡 / 全校聊天 / 私
 function cookies(req) { const o = {}; for (const p of String(req.headers.cookie || '').split(';')) { const i = p.indexOf('='); if (i > 0) o[p.slice(0, i).trim()] = p.slice(i + 1).trim(); } return o; }
 function userOf(req) {  // 由会话 cookie 得到当前用户；没有或已封禁返回 null。联机模块也用它认人。
   const t = cookies(req).cs; if (!t || t.length > 100) return null;
-  const u = Q.session.get(sha(t), Date.now()); return u && !u.banned ? { id: u.id, name: u.name, role: u.role, cocreator: Boolean(u.cocreator || u.studio_reviewer || u.role === 'admin'), studioReviewer: Boolean(u.studio_reviewer || u.role === 'admin'), gid: u.gid || '' } : null;
+  const u = Q.session.get(sha(t), Date.now()); return u && !u.banned ? { id: u.id, name: u.name, role: u.role, cocreator: Boolean(u.cocreator || u.studio_reviewer || u.role === 'admin'), studioReviewer: Boolean(u.studio_reviewer || u.role === 'admin'), gid: u.gid || '', pixelId: u.pixel_id || '' } : null;
 }
 const ipOf = req => (CFG.trustProxy && String(req.headers['x-forwarded-for'] || '').split(',')[0].trim()) || req.socket.remoteAddress;
 function cleanIp(raw) {
@@ -1106,18 +1181,22 @@ const META_CACHE_TTL_MS = 10000;
 function getUserClubs(userId, viewerId = 0) {
   try {
     const isSelf = Number(viewerId) > 0 && Number(viewerId) === Number(userId);
-    const stmt = lazyStmt('userClubsV2', `SELECT c.id, c.name, c.icon, c.accent, c.invite_code, c.searchable, m.role
+    const stmt = lazyStmt('userClubsV3', `SELECT c.id, c.club_no, c.icon, c.accent, c.searchable, m.role
       FROM vc_club_members m JOIN vc_clubs c ON c.id = m.club_id
       WHERE m.user_id = ? ORDER BY (m.role = 'owner') DESC, m.joined_at ASC LIMIT 20`);
-    return stmt.all(userId).map((c) => ({
-      id: c.id,
-      name: c.name,
-      icon: c.icon || '🏛️',
-      accent: c.accent || '#4cc8f0',
-      // 仅对本人或公开社团下发邀请码，严防通过他人主页窃取私密社团邀请码
-      inviteCode: (isSelf || Number(c.searchable) === 1) ? (c.invite_code || '') : '',
-      role: c.role || 'member',
-    }));
+    return stmt.all(userId).map((c) => {
+      const clubNo = String(c.club_no || c.id);
+      return {
+        id: c.id,
+        clubNo,
+        name: clubNo,
+        icon: c.icon || '🏛️',
+        accent: c.accent || '#4cc8f0',
+        // 仅对本人或公开社团下发编号用于直达参观，彻底不再返回任何自定义社团名称
+        inviteCode: (isSelf || Number(c.searchable) === 1) ? clubNo : '',
+        role: c.role || 'member',
+      };
+    });
   } catch {
     return [];
   }
@@ -1127,6 +1206,18 @@ function canJoinVcRoom(userId, userRole, room) {
   const uid = Number(userId);
   if (!Number.isInteger(uid) || uid <= 0) return false;
   if (room === 'plaza' || userRole === 'admin') return true;
+  if (String(room || '').startsWith('study:')) {
+    return typeof studyApi !== 'undefined' && studyApi.canJoinStudyRoom ? studyApi.canJoinStudyRoom(uid, userRole, room) : false;
+  }
+  const cabM = /^cabin:(\d{1,9})$/.exec(String(room || ''));
+  if (cabM) {
+    const cabinId = Number(cabM[1]);
+    try {
+      const cRow = lazyStmt('vcCabinVisById', 'SELECT owner_user_id, allow_visitor FROM vc_user_cabins WHERE id = ?').get(cabinId);
+      if (!cRow) return false;
+      return Number(cRow.owner_user_id) === uid || Number(cRow.allow_visitor) === 1;
+    } catch { return false; }
+  }
   const rm = /^club:(\d{1,9})(?::r:(\d{1,9}))?$/.exec(String(room || ''));
   if (!rm) return false;
   const clubId = Number(rm[1]);
@@ -1217,14 +1308,18 @@ function getAiHostingPresence(userId) {
 function resolveUserPresence(userId) {
   const p = hooks.getUserPresence ? hooks.getUserPresence(userId) : null;
   if (!p || !p.online) {
-    // 本人离线时，若已开启 AI 虚拟分身托管（社团大厅/广场），显示蓝灯「AI 托管中」；否则灰灯「离线」
-    const aiP = getAiHostingPresence(userId);
-    if (aiP) return aiP;
-    return { status: 'offline', online: false, isAiHosted: false, space: 'offline', location: '离线' };
+    // 已取消 AI 分身托管：全站仅保留「在线 / 不在线」两种状态
+    return { status: 'offline', online: false, isAiHosted: false, space: 'offline', location: '不在线' };
   }
   if (p.vcRoom) {
     if (p.vcRoom === 'plaza') {
       return { status: 'online', online: true, isAiHosted: false, space: 'community', vcRoom: 'plaza', location: '虚拟社区 · 广场' };
+    }
+    if (String(p.vcRoom).startsWith('study:')) {
+      return { status: 'online', online: true, isAiHosted: false, space: 'community', vcRoom: p.vcRoom, location: '虚拟社区 · 自习室' };
+    }
+    if (String(p.vcRoom).startsWith('cabin:')) {
+      return { status: 'online', online: true, isAiHosted: false, space: 'community', vcRoom: p.vcRoom, location: '虚拟社区 · 个人小屋' };
     }
     const rm = /^club:(\d+)(?::r:(\d+))?$/.exec(p.vcRoom);
     if (rm) {
@@ -1247,17 +1342,6 @@ function resolveUserPresence(userId) {
           clubName = cRow.name;
           if (cRow.searchable) inviteCode = cRow.invite_code || '';
         }
-        if (roomId > 0) {
-          const rk = `${clubId}:${roomId}`;
-          let rc = _clubRoomCache.get(rk);
-          if (!rc || nowTs - rc.at > META_CACHE_TTL_MS) {
-            const rRow = lazyStmt('clubRoomNameById', 'SELECT name FROM vc_club_rooms WHERE id = ? AND club_id = ?').get(roomId, clubId);
-            if (_clubRoomCache.size > 500) _clubRoomCache.clear();
-            rc = { name: rRow ? rRow.name : '', at: nowTs };
-            _clubRoomCache.set(rk, rc);
-          }
-          if (rc.name) roomName = rc.name;
-        }
       } catch {}
       return {
         status: 'online',
@@ -1269,8 +1353,8 @@ function resolveUserPresence(userId) {
         roomId: roomId || undefined,
         ...(inviteCode ? { inviteCode } : {}),
         location: roomId > 0
-          ? `虚拟社区 · ${roomName || '社员小屋'}(${clubName})`
-          : `虚拟社区 · ${clubName}大厅`,
+          ? `虚拟社区 · 社团 #${clubName} 小屋`
+          : `虚拟社区 · 社团 #${clubName} 社团屋子`,
       };
     }
   }
@@ -1302,65 +1386,321 @@ function getRelationInfo(viewerId, targetId) {
   return { relation: 'incoming', requestId: row.id, note: row.note || '' };
 }
 
+// 严格私有好友备注查询：仅当双方已互为好友时，向备注设置者本人（ownerId）返回其私有备注；对被备注方及任何第三方永远不可见
+function getPrivateFriendRemark(ownerId, targetId, knownIsFriend = null) {
+  const oid = Number(ownerId) || 0;
+  const tid = Number(targetId) || 0;
+  if (oid <= 0 || tid <= 0 || oid === tid) return '';
+  if (knownIsFriend === false) return '';
+  if (knownIsFriend !== true) {
+    const pair = Q.friendPair.get(oid, tid, tid, oid);
+    if (!pair || pair.status !== 'accepted') return '';
+  }
+  const row = Q.getFriendRemark.get(oid, tid);
+  return row && row.remark ? String(row.remark) : '';
+}
+
+function getPrivateFriendRemarksObj(ownerId) {
+  const oid = Number(ownerId) || 0;
+  const out = {};
+  if (oid <= 0) return out;
+  const rows = Q.listFriendRemarks.all(oid);
+  for (const r of rows) {
+    const tid = Number(r.target_user_id) || 0;
+    if (tid <= 0 || !r.remark) continue;
+    // 允许本人给自己的名字设置仅自己可见的私密备注（owner_user_id === target_user_id）
+    if (tid === oid) {
+      out[String(tid)] = String(r.remark);
+      continue;
+    }
+    const pair = Q.friendPair.get(oid, tid, tid, oid);
+    if (pair && pair.status === 'accepted') out[String(tid)] = String(r.remark);
+  }
+  return out;
+}
+
 function formatPublicProfile(r, viewerId, { includeClubs = true, knownRelation = null } = {}) {
   if (!r) return null;
   const rel = knownRelation || getRelationInfo(viewerId, r.id);
   const isSelf = rel.relation === 'self' || (viewerId != null && Number(viewerId) === Number(r.id));
+  const isFriend = rel.relation === 'friend';
+  const privateRemark = isFriend ? getPrivateFriendRemark(viewerId, r.id, true) : '';
   const fullPresence = resolveUserPresence(r.id);
-  const canSeeExactLocation = rel.relation === 'friend' || rel.relation === 'self';
-  // 隐私与防追踪保护：仅好友/本人可见精确校园坐标(wx/wz)、社区房间号与社团邀请码；非好友仅返回粗粒度在线状态
+  const canSeeExactLocation = isFriend || isSelf;
+  // 隐私与防追踪保护：仅好友/本人可见精确校园坐标(wx/wz)、社区房间号与社团编号；非好友仅返回粗粒度在线状态（仅在线/不在线）
   const safePresence = canSeeExactLocation
     ? fullPresence
     : {
-      status: fullPresence?.status || 'offline',
+      status: fullPresence?.online ? 'online' : 'offline',
       online: Boolean(fullPresence?.online),
-      isAiHosted: Boolean(fullPresence?.isAiHosted),
-      location: fullPresence?.online ? '在线' : (fullPresence?.isAiHosted ? 'AI 托管中' : '离线'),
+      isAiHosted: false,
+      location: fullPresence?.online ? '在线' : '不在线',
     };
   return {
     id: r.id,
-    name: r.name,
+    // 全校采用专属特殊符号像素 ID：除查看者本人给该好友设置的私有备注名外，绝不下发原始内部占位名
+    name: privateRemark,
+    remark: privateRemark,
+    pixelId: r.pixel_id || '',
+    pixelCodeSeed: r.pixel_id || r.gid || String(r.id),
     role: isSelf ? (r.role || 'user') : 'user',
     gid: r.gid || '',
     v: r.vstatus || 'none',
+    schoolShort: resolveSchoolShort(r),
     skin: r.skinh || null,
     avatar: r.avatar || null,
-    realName: canSeeExactLocation ? (r.real_name || '') : '',
     gender: normalizeGender(r.gender),
-    college: r.college || '',
-    gradYear: r.grad_year || '',
-    bio: r.bio || '',
-    signature: r.signature || '',
+    college: VALID_COLLEGES.has(r.college || '') ? r.college : '',
+    studyTags: parseStudyTagsJson(r.study_tags),
+    studyStats: typeof studyApi !== 'undefined' && studyApi.getUserStudySummary ? studyApi.getUserStudySummary(r.id) : null,
+    gradYear: '',
+    bio: '',
+    signature: '',
     ...(includeClubs ? { clubs: getUserClubs(r.id, viewerId) } : {}),
     presence: safePresence,
     ...rel,
   };
 }
 
+// ---- 好友「更多交流 · 小红书合照对暗号」场景、双人动作与 DeepSeek 社交感 ≤10 字小红书标题生成（含本地高社交感兜底） ----
+const XHS_MEET_LANDMARKS = ['old_main', 'new_main', 'green_garden', 'library', 'sunrise_hall', 'beijing1'];
+const XHS_MEET_POSES = ['hand_hold', 'high_five', 'give_flower', 'cheer', 'perform'];
+const XHS_MEET_LANDMARK_DESC = {
+  old_main: '北航老主楼前广场',
+  new_main: '北航新主楼大拱门下',
+  green_garden: '北航绿园汉白玉拱桥边',
+  library: '北航图书馆前广场',
+  sunrise_hall: '北航晨兴音乐厅正门口',
+  beijing1: '北航北京一号飞机前草坪',
+};
+const XHS_MEET_POSE_DESC = {
+  hand_hold: '两人并肩牵手',
+  high_five: '两人高举击掌',
+  hug: '两人贴肩靠头亲密贴贴',
+  give_flower: '一人递上一束小花、另一人开心挥手',
+  cheer: '两人高举双臂开心欢呼',
+  perform: '一人怀抱民谣吉他弹唱、另一人举手应援',
+};
+const XHS_MEET_SOCIAL_ANGLES = [
+  '捞同频校园搭子、等对方来对暗号的期待感',
+  '在北航偶遇宝藏校友/新朋友、想在小红书扩列认领的社交感',
+  '晒像素校园合照、“谁懂这氛围感/好出片”的真实分享欲',
+  '大学生随手发的轻松日常感、俏皮有梗、像真实小红书爆款短标题',
+  '校园心动小确幸、温柔又有互动感的短标题',
+];
+const XHS_MEET_CAPTIONS = {
+  old_main: {
+    hand_hold: ['老主楼牵到搭子啦', '在老主楼抓个牵手搭子', '老主楼前谁懂这氛围'],
+    high_five: ['老主楼击掌续上缘分', '在老主楼碰个同频搭子', '老主楼前击掌接好运'],
+    hug: ['老主楼贴贴谁懂啊', '在老主楼捞个贴贴搭子', '老主楼前贴贴好出片'],
+    give_flower: ['老主楼被递小花啦', '老主楼收到像素花束啦', '在老主楼被送花谁懂'],
+    cheer: ['老主楼抓到同频搭子', '在老主楼偶遇开心搭子', '老主楼前快乐溢出屏'],
+    perform: ['老主楼前抓到吉他搭子', '老主楼下民谣搭子上线', '老主楼听歌谁来认领'],
+  },
+  new_main: {
+    hand_hold: ['新主楼牵到宝藏搭子', '新主楼门洞牵手谁懂', '在新主楼捞个牵手搭子'],
+    high_five: ['新主楼门洞击掌上岸', '新主楼击掌锁死这缘分', '新主楼前击掌太燃啦'],
+    hug: ['新主楼前贴贴好出片', '新主楼偶遇贴贴搭子', '在新主楼贴贴谁懂啊'],
+    give_flower: ['新主楼门口被送花啦', '新主楼收到一束像素花', '新主楼递花也太甜啦'],
+    cheer: ['新主楼前偶遇快乐搭子', '新主楼门洞欢呼太出片', '新主楼抓到同频校友'],
+    perform: ['新主楼下民谣搭子上线', '新主楼前弹唱太惬意', '新主楼门洞迷你演出'],
+  },
+  green_garden: {
+    hand_hold: ['绿园桥边牵到搭子啦', '绿园拱桥牵手谁懂啊', '在绿园捞个散步搭子'],
+    high_five: ['绿园桥边击掌接好运', '绿园拱桥碰上同频人', '绿园桥畔击掌好有缘'],
+    hug: ['绿园桥边贴贴太甜了', '在绿园拱桥贴贴好出片', '绿园水畔贴贴谁懂啊'],
+    give_flower: ['绿园桥边被递小花啦', '在绿园收到像素花束', '绿园拱桥送花太浪漫'],
+    cheer: ['绿园桥边快乐合拍啦', '在绿园抓到同频搭子', '绿园拱桥欢呼好治愈'],
+    perform: ['绿园桥边吉他太惬意', '在绿园偶遇民谣搭子', '绿园拱桥弹唱谁来认领'],
+  },
+  library: {
+    hand_hold: ['图书馆拐角牵到搭子', '在图书馆捞个自习搭子', '图书馆门口牵手谁懂'],
+    high_five: ['图书馆击掌一起上岸', '图书馆门口碰上同频人', '图书馆前击掌接满绩'],
+    hug: ['图书馆偶遇贴贴搭子', '图书馆门口贴贴好治愈', '在图书馆贴贴谁懂啊'],
+    give_flower: ['图书馆门口被送花啦', '图书馆前收到像素花啦', '在图书馆被递花太甜'],
+    cheer: ['图书馆前抓到快乐搭子', '图书馆门口欢呼接好运', '图书馆偶遇宝藏校友'],
+    perform: ['图书馆前弹唱被偶遇', '图书馆门口抓到吉他手', '图书馆前听歌太惬意'],
+  },
+  sunrise_hall: {
+    hand_hold: ['晨兴门口牵手氛围感', '在晨兴抓到牵手搭子', '晨兴门口牵手谁懂啊'],
+    high_five: ['晨兴门口击掌好有缘', '在晨兴碰上同频搭子', '晨兴门口击掌太出片'],
+    hug: ['晨兴门口贴贴好出片', '在晨兴门口捞个搭子', '晨兴台阶贴贴太甜了'],
+    give_flower: ['晨兴门口收到小花啦', '在晨兴门口被递花啦', '晨兴门前送花好浪漫'],
+    cheer: ['晨兴门口欢呼太出片', '在晨兴抓到同频校友', '晨兴门口快乐溢出屏'],
+    perform: ['晨兴门口开场迷你演出', '在晨兴偶遇吉他搭子', '晨兴门前弹唱谁来认领'],
+  },
+  beijing1: {
+    hand_hold: ['北京一号下牵手贴贴', '在飞机下捞个牵手搭子', '北京一号前牵手谁懂'],
+    high_five: ['北京一号前击掌起飞', '在飞机下碰上同频人', '北京一号击掌接好运'],
+    hug: ['北京一号下贴贴好出片', '在飞机前偶遇贴贴搭子', '北京一号贴贴太甜啦'],
+    give_flower: ['北京一号前被送花啦', '在飞机下收到像素花', '北京一号送花太浪漫'],
+    cheer: ['北京一号前开心起飞', '在飞机下抓到快乐搭子', '北京一号欢呼太出片'],
+    perform: ['北京一号前吉他太浪漫', '在飞机下偶遇弹唱搭子', '北京一号弹唱谁来认领'],
+  },
+};
+
+function pickXhsMeetScene(prevLandmark = '', prevPose = '') {
+  const lmPool = XHS_MEET_LANDMARKS.filter((id) => id !== prevLandmark);
+  const posePool = XHS_MEET_POSES.filter((id) => id !== prevPose);
+  const landmarkId = (lmPool.length ? lmPool : XHS_MEET_LANDMARKS)[crypto.randomInt(0, lmPool.length || XHS_MEET_LANDMARKS.length)];
+  const poseId = (posePool.length ? posePool : XHS_MEET_POSES)[crypto.randomInt(0, posePool.length || XHS_MEET_POSES.length)];
+  const pool = XHS_MEET_CAPTIONS[landmarkId]?.[poseId];
+  const fallbackCaption = Array.isArray(pool) && pool.length
+    ? pool[crypto.randomInt(0, pool.length)]
+    : (typeof pool === 'string' && pool ? pool : '在北航抓到同频搭子');
+  return { landmarkId, poseId, fallbackCaption };
+}
+
+function sanitizeXhsAiCaption(raw) {
+  let s = String(raw || '').split(/\r?\n/)[0] || '';
+  s = s
+    .replace(/^[「『"“'‘《【(\s\-\d.、:：]+/, '')
+    .replace(/[」』"”'’》】)\s]+$/, '')
+    .replace(/#[^\s#]*/g, '')
+    .replace(/\d+/g, '')
+    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE00}-\u{FE0F}]/gu, '')
+    .replace(/\s+/g, '')
+    .trim();
+  if (s.length > 10) {
+    s = s.replace(/[！!？?～~。，,]+$/g, '');
+  }
+  if (s.length < 4 || s.length > 10) return '';
+  if (!/[\u4e00-\u9fa5]/.test(s)) return '';
+  if (checkContent(s, 'chat')) return '';
+  return s;
+}
+
+async function generateXhsSocialCaption(landmarkId, poseId, fallbackCaption) {
+  try {
+    const cfg = feishu && typeof feishu.getPublicAiCfg === 'function' ? feishu.getPublicAiCfg() : null;
+    if (!cfg || !cfg.configured || !cfg.apiKey) {
+      return { caption: fallbackCaption, source: 'fallback' };
+    }
+    const endpoint = typeof feishu.resolveCompletionsEndpoint === 'function'
+      ? feishu.resolveCompletionsEndpoint(cfg.apiBase)
+      : `${cfg.apiBase}/chat/completions`;
+    const lmDesc = XHS_MEET_LANDMARK_DESC[landmarkId] || '北航校园';
+    const poseDesc = XHS_MEET_POSE_DESC[poseId] || '双人合影';
+    const angle = XHS_MEET_SOCIAL_ANGLES[crypto.randomInt(0, XHS_MEET_SOCIAL_ANGLES.length)];
+    const ctrl = new AbortController();
+    const tm = setTimeout(() => ctrl.abort(), 4500);
+    try {
+      const resp = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${cfg.apiKey}`,
+        },
+        body: JSON.stringify({
+          model: cfg.model || 'deepseek-chat',
+          temperature: 0.92,
+          max_tokens: 36,
+          messages: [
+            {
+              role: 'system',
+              content:
+                '你是小红书校园生活爆款标题写手。用户在「北航像素校园」和刚认识的校友拍了一张双人方块小人合影，准备发小红书对暗号认领好友。' +
+                '请只输出 1 条像真实大学生随手发的小红书短标题，有强社交感、互动感或“捞搭子/扩列/谁懂啊/好出片/求认领”的网感。' +
+                '硬性规则：① 严格 6～10 个字（含标点总长绝不超过 10 字）；② 不带引号、书名号、#标签、任何 emoji 表情和任何数字；③ 禁止呆板旅游式“XX前留念/XX打卡照”；④ 只输出标题本身，不要任何解释。',
+            },
+            {
+              role: 'user',
+              content: `合影地点：${lmDesc}；双人动作：${poseDesc}；风格侧重：${angle}。请直接输出 1 条 6～10 字小红书短标题：`,
+            },
+          ],
+        }),
+        signal: ctrl.signal,
+      });
+      if (!resp.ok) return { caption: fallbackCaption, source: 'fallback' };
+      const data = await resp.json().catch(() => null);
+      const raw = data?.choices?.[0]?.message?.content || '';
+      const clean = sanitizeXhsAiCaption(raw);
+      if (clean) return { caption: clean, source: 'deepseek' };
+    } finally {
+      clearTimeout(tm);
+    }
+  } catch {}
+  return { caption: fallbackCaption, source: 'fallback' };
+}
+
+function generateXhsCodePair() {
+  const senderCode = String(crypto.randomInt(100000, 1000000));
+  let receiverCode = String(crypto.randomInt(100000, 1000000));
+  while (receiverCode === senderCode) {
+    receiverCode = String(crypto.randomInt(100000, 1000000));
+  }
+  return { senderCode, receiverCode };
+}
+
+function formatXhsMeetUser(u, viewerId) {
+  if (!u) return null;
+  const isSelf = Number(viewerId) === Number(u.id);
+  const remark = isSelf ? '' : getPrivateFriendRemark(viewerId, u.id, true);
+  return {
+    id: u.id,
+    pixelId: u.pixel_id || '',
+    pixelCodeSeed: u.pixel_id || u.gid || String(u.id),
+    gid: u.gid || '',
+    skin: u.skinh || null,
+    avatar: u.avatar || null,
+    remark,
+  };
+}
+
+function formatXhsMeetRow(row, viewerId) {
+  if (!row) return null;
+  const senderU = Q.userById.get(row.sender_id);
+  const receiverU = Q.userById.get(row.receiver_id);
+  if (!senderU || !receiverU || senderU.banned || receiverU.banned) return null;
+  const role = Number(row.sender_id) === Number(viewerId) ? 'sender' : 'receiver';
+  return {
+    id: row.id,
+    senderId: row.sender_id,
+    receiverId: row.receiver_id,
+    role,
+    landmarkId: row.landmark_id,
+    poseId: row.pose_id,
+    caption: row.caption,
+    senderCode: row.sender_code,
+    receiverCode: row.receiver_code,
+    created: row.created,
+    readAt: Number(row.read_at || 0),
+    unread: role === 'receiver' && !Number(row.read_at || 0),
+    sender: formatXhsMeetUser(senderU, viewerId),
+    receiver: formatXhsMeetUser(receiverU, viewerId),
+  };
+}
+
+function listXhsMeetsPayload(viewerId) {
+  const rows = Q.listXhsMeetsForUser.all(viewerId, viewerId);
+  const list = [];
+  for (const r of rows) {
+    const item = formatXhsMeetRow(r, viewerId);
+    if (item) list.push(item);
+  }
+  const unreadCount = Number(Q.countUnreadXhsMeets.get(viewerId)?.n || 0);
+  return { list, unreadCount };
+}
+
 const pubUser = id => {
   const r = Q.userById.get(id);
   const rawState = r ? (pendingStates.has(r.id) ? pendingStates.get(r.id) : r.last_state) : null;
   if (!r) return null;
-  const pReq = Q.pendingNameReqByUser.get(r.id);
-  const lastRev = Q.latestNameReviewByUser.get(r.id);
   return {
     id: r.id,
-    account: r.account || r.name,
-    name: r.name,
+    account: r.account || '',
+    name: '',
+    pixelId: r.pixel_id || '',
+    pixelCodeSeed: r.pixel_id || r.gid || String(r.id),
     role: r.role,
     cocreator: Boolean(r.cocreator || r.studio_reviewer || r.role === 'admin'),
     studioReviewer: Boolean(r.studio_reviewer || r.role === 'admin'),
     gid: r.gid,
     v: r.vstatus,
-    nameVerified: Number(r.name_verified || 0),
-    pendingNameRequest: pReq ? { id: pReq.id, newName: pReq.new_name, created: pReq.created } : null,
-    lastNameReview: lastRev ? {
-      id: lastRev.id,
-      status: lastRev.status,
-      newName: lastRev.new_name,
-      reviewNote: lastRev.review_note || '',
-      reviewedAt: Number(lastRev.reviewed_at || 0),
-    } : null,
+    schoolShort: resolveSchoolShort(r),
+    nameVerified: 1,
+    pendingNameRequest: null,
+    lastNameReview: null,
     skin: r.skinh || null,
     avatar: r.avatar || null,
     email: r.email ? mailer.maskEmail(r.email) : null,
@@ -1368,14 +1708,17 @@ const pubUser = id => {
     canLegacyReset: !r.legacy_reset_used,
     lastState: parseStoredState(rawState),
     lang: normalizeLang(r.lang),
-    realName: r.real_name || '',
     gender: normalizeGender(r.gender),
-    college: r.college || '',
-    gradYear: r.grad_year || '',
-    bio: r.bio || '',
-    signature: r.signature || '',
-    clubs: getUserClubs(r.id),
+    college: VALID_COLLEGES.has(r.college || '') ? r.college : '',
+    studyTags: parseStudyTagsJson(r.study_tags),
+    studyStats: typeof studyApi !== 'undefined' && studyApi.getUserStudySummary ? studyApi.getUserStudySummary(r.id) : null,
+    gradYear: '',
+    bio: '',
+    signature: '',
+    clubs: getUserClubs(r.id, r.id),
+    friendRemarks: getPrivateFriendRemarksObj(r.id),
     pendingFriendRequests: Number(Q.countPendingIncoming.get(r.id)?.n || 0),
+    unreadXhsMeets: Number(Q.countUnreadXhsMeets.get(r.id)?.n || 0),
   };
 };
 
@@ -1388,8 +1731,8 @@ function buaaRoleForEmail(email) {
   const at = email.indexOf('@');
   if (at < 0) return null;
   const dom = email.slice(at + 1);
-  if (dom === 'alumni.example.edu' || dom.endsWith('.alumni.example.edu')) return 'alumni';
-  if (dom === 'example.edu' || dom.endsWith('.example.edu')) return 'student';
+  if (dom === 'alumni.edu.example.org' || dom.endsWith('.alumni.edu.example.org')) return 'alumni';
+  if (dom === 'edu.example.org' || dom.endsWith('.edu.example.org')) return 'student';
   return null;
 }
 const emailSendIpHits = new Map();
@@ -1466,13 +1809,6 @@ function pngData(url, w, h, maxW, maxH) {
   if (w ? (W !== w || H !== h) : (W < 1 || H < 1 || W > maxW || H > maxH)) return null;
   return { url: 'data:image/png;base64,' + m[1] };
 }
-const pubPost = p => ({ id: p.id, board: p.board, title: p.title, excerpt: p.excerpt, created: p.created, last: p.last, pinned: p.pinned, name: p.name, rc: p.rc || 0 });
-// 站在这块牌附近吗？全校在线论坛版块（b.global）不限位置直接允许；地图实体留言牌核对距离
-function nearBoard(userId, b) {
-  if (b && b.global) return true;
-  return hooks.isNear ? hooks.isNear(userId, b.x, b.y, CFG.nearTiles) : true;
-}
-const tooFar = '要走近这块留言牌才能发言'
 
 function generateSafeResetName(gid) {
   const tail = String(gid || '').replace(/\D/g, '').slice(-4);
@@ -1941,7 +2277,7 @@ function adminRejectNameRequest(reqId, reviewerName = '管理员', note = '') {
         reqId: reqRow.id,
         newName: reqRow.new_name,
         note: cleanNote,
-        m: `❌ 你的改名申请「${reqRow.new_name}」未通过审核${cleanNote ? '：' + cleanNote : ''}`,
+        m: `你的改名申请「${reqRow.new_name}」未通过审核${cleanNote ? '：' + cleanNote : ''}`,
       });
     } catch {}
   }
@@ -2271,11 +2607,6 @@ const feishu = createFeishuBridge({
     getVerifStats: () => getVerifStats(),
     readVerifRecordMedia: (id) => readVerifRecordMedia(id),
     decideVerify: (name, result, reviewerName) => decideVerifRecord(name, result, reviewerName),
-    listReportedPosts: () => db.prepare('SELECT p.id, p.user_id, p.board, p.title, p.text, p.created, p.hidden, p.reports, u.name, u.gid FROM posts p JOIN users u ON u.id = p.user_id WHERE p.hidden IN (0, 1) AND p.reports > 0 ORDER BY p.hidden DESC, p.reports DESC, p.last DESC LIMIT 60').all(),
-    setPostHidden: (id, hidden) => {
-      if (!Number.isInteger(id) || id <= 0) return { ok: false };
-      return { ok: Q.setHidden.run(hidden, id).changes > 0 };
-    },
     banUser: (name, reason = '') => {
       const q = String(name || '').trim();
       if (!q) return { ok: false };
@@ -2286,11 +2617,11 @@ const feishu = createFeishuBridge({
       if (hooks.kickUser) {
         try { hooks.kickUser(u.id, '账号已被封禁，连接已断开'); } catch {}
       }
-      const cleanReason = cleanText(reason || '', 120) || '在论坛或校园社区发布严重违规内容，经管理员核查确认违规。';
+      const cleanReason = cleanText(reason || '', 120) || '在校园社区发布严重违规内容，经管理员核查确认违规。';
       const penaltyMailQueued = sendUserPenaltyEmail(u, {
         actionType: 'ban',
         actionLabel: '永久封禁账号',
-        scene: '论坛 / 社区违规处置',
+        scene: '社区违规处置',
         reason: cleanReason,
         penaltyDetail: '账号已被永久封禁并强制断开全部在线连接，封禁期间无法登录、发言或进入社区。',
       });
@@ -2712,8 +3043,8 @@ const feishu = createFeishuBridge({
             hooks.notifyUser(a.user_id, {
               t: 's',
               m: autoApplied
-                ? `✅ 你的${a.subject || '内容'}已通过管理员人工审核，${autoApplied}`
-                : `✅ 你的${a.subject || '内容'}已通过管理员人工审核放行，重新提交即可直接通过`,
+                ? `你的${a.subject || '内容'}已通过管理员人工审核，${autoApplied}`
+                : `你的${a.subject || '内容'}已通过管理员人工审核放行，重新提交即可直接通过`,
             });
           } catch {}
         }
@@ -2778,8 +3109,8 @@ const feishu = createFeishuBridge({
             hooks.notifyUser(ap.user_id, {
               t: 's',
               m: autoApplied
-                ? `✅ 你的「${ap.subject || '内容'}」人工审核已通过：${autoApplied}`
-                : `✅ 你的「${ap.subject || '内容'}」人工审核已通过，重新点击保存/提交即可直接生效`,
+                ? `你的「${ap.subject || '内容'}」人工审核已通过：${autoApplied}`
+                : `你的「${ap.subject || '内容'}」人工审核已通过，重新点击保存/提交即可直接生效`,
             });
           } catch {}
         }
@@ -2823,7 +3154,7 @@ const feishu = createFeishuBridge({
           }
           autoApplied = `社团「${ap.clubName || ('#' + ap.clubId)}」徽章已同步替换生效`;
           if (ap.ownerId > 0 && hooks.notifyUser) {
-            try { hooks.notifyUser(ap.ownerId, { t: 's', m: `✅ 管理员已人工通过并为你更新了社团「${ap.clubName}」徽章` }); } catch {}
+            try { hooks.notifyUser(ap.ownerId, { t: 's', m: `管理员已人工通过并为你更新了社团「${ap.clubName}」徽章` }); } catch {}
           }
         }
         recordAdminAudit({ action: 'mod_whitelist_add', target: `img:${info.hash.slice(0, 12)}`, ok: true, detail: autoApplied || cleanNote });
@@ -2909,7 +3240,7 @@ const feishu = createFeishuBridge({
         if (hooks.kickUser) {
           try { hooks.kickUser(u.id, '账号已被封禁，连接已断开'); } catch {}
         }
-        const cleanReason = cleanText(reason || '', 120) || '违反 hibuaa 校园社区安全与文明管理规定，经管理员核查执行封禁。';
+        const cleanReason = cleanText(reason || '', 120) || '违反 CampusSuite 校园社区安全与文明管理规定，经管理员核查执行封禁。';
         aliyunMod.markUserSevereAlertsHandled(u.id, 'banned', '管理员', cleanReason);
         penaltyMailQueued = sendUserPenaltyEmail(u, {
           actionType: 'ban',
@@ -3184,6 +3515,19 @@ const studioCloud = createStudioCloud({
         ? feishu.enqueueStudioProposalToReleaseQueue(proposal, modInfo)
         : null
     ),
+    isBugAgentAuthorized: (req) => (
+      feishu && feishu.isBugAgentAuthorized
+        ? feishu.isBugAgentAuthorized(req)
+        : { ok: false, code: 503, error: 'AI 守卫认证未就绪' }
+    ),
+    touchBugAgentHeartbeat: (workerId) => {
+      if (feishu && feishu.touchBugAgentHeartbeat) feishu.touchBugAgentHeartbeat(workerId);
+    },
+    getBugAgentWorkerStatus: () => (
+      feishu && feishu.getBugAgentWorkerStatus
+        ? feishu.getBugAgentWorkerStatus()
+        : { workerOnline: false, lastSeen: 0, workerId: '' }
+    ),
   }),
 });
 eventsApi = createEventsApi({
@@ -3204,6 +3548,12 @@ eventsApi = createEventsApi({
   onSubmitted: (info) => feishu.notifyEventSubmission(info),
   onSecurityAlert: (ev) => feishu.notifySecurityAlert(ev),
 });
+const decoApi = createDecoApi({
+  db,
+  json,
+  fail,
+  readBody,
+});
 const communityApi = createCommunityApi({
   db,
   cleanText,
@@ -3221,9 +3571,52 @@ const communityApi = createCommunityApi({
   getUserMuteInfo,
   isUserOnline: (uid) => Boolean(hooks.getUserPresence && hooks.getUserPresence(uid)?.online),
   resolveUserPresence: (uid) => resolveUserPresence(uid),
+  getFriendRemark: (ownerId, targetId) => getPrivateFriendRemark(ownerId, targetId),
+  checkDecoOwnership: (uid, layout) => decoApi.checkLayoutOwnership(uid, layout),
   onBroadcastChannel: (channelId, clubId, msg) => {
     if (hooks.broadcastVcChannel) hooks.broadcastVcChannel(channelId, clubId, msg);
   },
+});
+const studyApi = createStudyApi({
+  db,
+  json,
+  fail,
+  readBody,
+  feishu,
+  checkContent,
+  moderateLlmQuery,
+  moderateLlmResponse,
+  getStudyLiveSnapshot: () => (hooks.getStudyLiveSnapshot ? hooks.getStudyLiveSnapshot() : { members: [] }),
+  getFriendRemark: (ownerId, targetId) => getPrivateFriendRemark(ownerId, targetId),
+  isFriendPair: (uidA, uidB) => {
+    try {
+      const pair = Q.friendPair.get(uidA, uidB, uidB, uidA);
+      return Boolean(pair && pair.status === 'accepted');
+    } catch { return false; }
+  },
+  getFriendRelation: (uidA, uidB) => {
+    try {
+      const pair = Q.friendPair.get(uidA, uidB, uidB, uidA);
+      if (!pair) return 'none';
+      if (pair.status === 'accepted') return 'friend';
+      if (pair.status === 'pending') {
+        return Number(pair.requester_id) === Number(uidA) ? 'pending_out' : 'pending_in';
+      }
+      return 'none';
+    } catch { return 'none'; }
+  },
+  onStudyTagsUpdated: (uid, tags) => {
+    if (hooks.syncUserStudyTags) hooks.syncUserStudyTags(uid, tags);
+  },
+  onSendStudyCheer: (payload) => {
+    if (hooks.broadcastStudyCheer) hooks.broadcastStudyCheer(payload);
+  },
+});
+const wardrobeApi = createWardrobeApi({
+  db,
+  json,
+  fail,
+  readBody,
 });
 
 // ---------- 体能走廊防作弊服务端权威会话（核心校验引擎位于 corridor-anticheat.js） ----------
@@ -3510,7 +3903,8 @@ function buildCorridorLeaderboardPayload(me, rawDiff = 'easy', rawDiv = 'craft')
       : null;
     myInfo = {
       id: me.id,
-      name: me.name,
+      name: '',
+      pixelCodeSeed: me.gid || String(me.id),
       bestMs: myRow ? myRow.best_ms : null,
       runs: myRow ? myRow.runs : 0,
       rank: myRank,
@@ -3519,15 +3913,20 @@ function buildCorridorLeaderboardPayload(me, rawDiff = 'easy', rawDiv = 'craft')
   return {
     difficulty,
     division,
-    list: rows.map((r, idx) => ({
-      rank: idx + 1,
-      userId: r.user_id,
-      name: r.name,
-      vstatus: r.vstatus || 'none',
-      bestMs: r.best_ms,
-      runs: r.runs,
-      updated: r.updated,
-    })),
+    list: rows.map((r, idx) => {
+      const remark = me ? getPrivateFriendRemark(me.id, r.user_id) : '';
+      return {
+        rank: idx + 1,
+        userId: r.user_id,
+        name: (me && r.user_id === me.id) ? '' : remark,
+        remark,
+        pixelCodeSeed: r.gid || String(r.user_id),
+        vstatus: r.vstatus || 'none',
+        bestMs: r.best_ms,
+        runs: r.runs,
+        updated: r.updated,
+      };
+    }),
     totalRunners,
     isLoggedIn: !!me,
     me: myInfo,
@@ -3925,6 +4324,21 @@ async function handle(req, res, pathname) {
         return true;
       }
     }
+    if (pathname.startsWith('/api/study')) {
+      if (await studyApi.handle(req, res, pathname, me, url)) {
+        return true;
+      }
+    }
+    if (pathname === '/api/wardrobe' || pathname.startsWith('/api/wardrobe/')) {
+      if (await wardrobeApi.handle(req, res, pathname, me)) {
+        return true;
+      }
+    }
+    if (pathname === '/api/deco' || pathname.startsWith('/api/deco/')) {
+      if (await decoApi.handle(req, res, pathname, me)) {
+        return true;
+      }
+    }
     if (
       pathname === '/api/bug-report' ||
       pathname.startsWith('/api/bug-report/') ||
@@ -4037,29 +4451,23 @@ async function handle(req, res, pathname) {
         }
         const cleanRegIp = cleanIp(regIp);
         const regEmailHint = normalizeEmail(b.email || '');
-        const regModMeta = buildIdModMeta(req, { ip: cleanRegIp, attemptAccount: account, attemptEmail: regEmailHint, attemptName: name, scene: 'register' });
-        if (!ACCOUNT_RE.test(account)) return fail(res, 400, '登录账号需为 3～20 位字母、数字、下划线、点或短横线'), true;
+        const regModMeta = buildIdModMeta(req, { ip: cleanRegIp, attemptAccount: account, attemptEmail: regEmailHint, scene: 'register' });
+        if (!isValidAccount(account)) return fail(res, 400, ACCOUNT_FORMAT_ERR), true;
         const accHit = checkContent(account, 'id');
         if (accHit) aliyunMod.reportLocalSevereHit(account, 'id', accHit, { subject: '注册登录账号', userId: 0, userName: '', meta: regModMeta });
         else if (RESERVED_ACCOUNT.test(account) && aliyunMod.recordOffense) aliyunMod.recordOffense({ scope: 'id', subject: '注册登录账号', source: 'local', riskLevel: 'medium', labels: ['reserved_word'], labelText: '系统保留词', text: account, userId: 0, userName: '', meta: regModMeta });
         if (RESERVED_ACCOUNT.test(account) || accHit) return fail(res, 400, accHit ? contentFilter.formatRejectMessage(accHit, '登录账号') : '这个登录账号不能用'), true;
         if (Q.userByAccount.get(account)) return fail(res, 409, '这个登录账号已经有人用了'), true;
-        if (!NAME_RE.test(name)) return fail(res, 400, 'ID（昵称）需为 2～12 个字，只能用中文、字母、数字、下划线'), true;
-        const nameHit = checkContent(name, 'id');
-        if (nameHit) aliyunMod.reportLocalSevereHit(name, 'id', nameHit, { subject: '注册ID（昵称）', userId: 0, userName: '', meta: regModMeta });
-        else if (RESERVED.test(name) && aliyunMod.recordOffense) aliyunMod.recordOffense({ scope: 'id', subject: '注册ID（昵称）', source: 'local', riskLevel: 'medium', labels: ['reserved_word'], labelText: '系统保留词', text: name, userId: 0, userName: '', meta: regModMeta });
-        if (RESERVED.test(name) || nameHit) return fail(res, 400, nameHit ? contentFilter.formatRejectMessage(nameHit, 'ID（昵称）') : '这个 ID（昵称）不能用'), true;
-        if (Q.userByName.get(name)) return fail(res, 409, '这个 ID（昵称）已经有人用了'), true;
-        if (Q.pendingNameReqByNewName.get(name)) return fail(res, 409, '这个 ID（昵称）已有其他同学正在申请审核，换一个吧'), true;
         if (aliyunCaptcha.isEnabled()) {
           const cap = await aliyunCaptcha.verify(b.captchaVerifyParam, { action: 'register', ip: regIp });
           if (!cap.ok) return json(res, 400, { error: cap.error || '请先完成安全验证后再提交', captchaRequired: true, captchaFailed: true, verifyCode: cap.verifyCode || '' }), true;
         }
         const accCloud = await moderateText(account, 'id', { subject: '登录账号', skipLocal: true, ignoreLabels: PRIVATE_ACCOUNT_IGNORE_LABELS, userId: 0, userName: '', meta: regModMeta });
         if (accCloud.blocked) return fail(res, 400, accCloud.error), true;
-        const nameCloud = await moderateText(name, 'id', { subject: 'ID（昵称）', skipLocal: true, userId: 0, userName: '', meta: regModMeta });
-        if (nameCloud.blocked) return fail(res, 400, nameCloud.error), true;
-        const autoCloudVerified = !nameCloud.degraded && nameCloud.riskLevel === 'none' && (nameCloud.source === 'aliyun' || nameCloud.source === 'aliyun_cache');
+        // 注册自动分配唯一内部占位名与随机特殊符号像素 ID（允许用户后续自行修改/重随）
+        const regGid = newGid();
+        const regPixelId = newPixelId();
+        const internalName = `u_${regGid}`;
         const rawEmail = String(b.email || '').trim();
         if (rawEmail) {
           const email = normalizeEmail(rawEmail);
@@ -4072,34 +4480,32 @@ async function handle(req, res, pathname) {
           const vRole = buaaRoleForEmail(email);
           let r;
           try {
-            r = Q.addUserWithEmail.run(account, name, await hashPw(pw), Date.now(), newGid(), email, vRole || 'none');
+            r = Q.addUserWithEmail.run(account, internalName, await hashPw(pw), Date.now(), regGid, regPixelId, email, vRole || 'none');
           } catch (e) {
-            return fail(res, 409, '登录账号、ID（昵称）或邮箱已经被使用了'), true;
+            return fail(res, 409, '登录账号或邮箱已经被使用了'), true;
           }
           const id = Number(r.lastInsertRowid);
           if (cleanRegIp) Q.setUserRegIp.run(cleanRegIp, cleanRegIp, id);
-          if (autoCloudVerified) Q.setNameVerified.run(1, Date.now(), '阿里云内容安全', id);
+          Q.setNameVerified.run(1, Date.now(), 'pixel_code', id);
           recordRegHit(regIp);
           const initLang = normalizeLang(b.lang);
           if (initLang) Q.setLang.run(initLang, id);
           analytics.recordActiveUser(id);
-          if (nameAiAuditor) nameAiAuditor.triggerBackgroundAudit(name, { priority: 'register' });
           return json(res, 200, { user: pubUser(id), autoVerified: !!vRole }, setSession(res, id)), true;
         }
         let r;
         try {
-          r = Q.addUser.run(account, name, await hashPw(pw), Date.now(), newGid());
+          r = Q.addUser.run(account, internalName, await hashPw(pw), Date.now(), regGid, regPixelId);
         } catch (e) {
-          return fail(res, 409, '登录账号或 ID（昵称）已经有人用了'), true;
+          return fail(res, 409, '登录账号已经有人用了'), true;
         }
         const id = Number(r.lastInsertRowid);
         if (cleanRegIp) Q.setUserRegIp.run(cleanRegIp, cleanRegIp, id);
-        if (autoCloudVerified) Q.setNameVerified.run(1, Date.now(), '阿里云内容安全', id);
+        Q.setNameVerified.run(1, Date.now(), 'pixel_code', id);
         recordRegHit(regIp);
         const initLang = normalizeLang(b.lang);
         if (initLang) Q.setLang.run(initLang, id);
         analytics.recordActiveUser(id);
-        if (nameAiAuditor) nameAiAuditor.triggerBackgroundAudit(name, { priority: 'register' });
         return json(res, 200, { user: pubUser(id) }, setSession(res, id)), true;
       }
       const loginId = account || name;
@@ -4108,7 +4514,10 @@ async function handle(req, res, pathname) {
         const cap = await aliyunCaptcha.verify(b.captchaVerifyParam, { action: 'login', ip: ipOf(req) });
         if (!cap.ok) return json(res, 400, { error: cap.error || '请先完成安全验证后再登录', captchaRequired: true, captchaFailed: true, verifyCode: cap.verifyCode || '' }), true;
       }
-      const u = Q.userByAccount.get(loginId);
+      let u = Q.userByAccount.get(loginId);
+      if (!u && ACCOUNT_EMAIL_RE.test(loginId)) {
+        u = Q.userByEmail.get(loginId.toLowerCase());
+      }
       const isAdm = Boolean(u && u.role === 'admin');
       const lock = checkAccountLockout(loginId, isAdm);
       if (lock.locked) {
@@ -4145,7 +4554,7 @@ async function handle(req, res, pathname) {
       const resetMeta = buildIdModMeta(req, { attemptAccount: account, attemptName: name, scene: 'legacy_reset' });
       const accChanged = account.toLowerCase() !== curAcc.toLowerCase();
       if (accChanged) {
-        if (!ACCOUNT_RE.test(account)) return fail(res, 400, '登录账号需为 3～20 位字母、数字、下划线、点或短横线'), true;
+        if (!isValidAccount(account)) return fail(res, 400, ACCOUNT_FORMAT_ERR), true;
         const accHit = checkContent(account, 'id');
         if (accHit) aliyunMod.reportLocalSevereHit(account, 'id', accHit, { subject: '登录账号', userId: me.id, userName: curName, meta: resetMeta });
         else if (RESERVED_ACCOUNT.test(account) && aliyunMod.recordOffense) aliyunMod.recordOffense({ scope: 'id', subject: '登录账号', source: 'local', riskLevel: 'medium', labels: ['reserved_word'], labelText: '系统保留词', text: account, userId: me.id, userName: curName, meta: resetMeta });
@@ -4226,7 +4635,7 @@ async function handle(req, res, pathname) {
       }
       if (purpose === 'bind') {
         if (!me) return fail(res, 401, '请先登录账号'), true;
-        if (b.requireBuaa && !buaaRoleForEmail(email)) return fail(res, 400, '请填写 @example.edu 北航校内或校友邮箱'), true;
+        if (b.requireBuaa && !buaaRoleForEmail(email)) return fail(res, 400, '请填写 @edu.example.org 北航校内或校友邮箱'), true;
         const other = Q.userByEmail.get(email);
         if (other && other.id !== me.id) return fail(res, 409, '该邮箱已被其他校园账号绑定'), true;
       }
@@ -4322,7 +4731,7 @@ async function handle(req, res, pathname) {
       return json(res, 200, { ok: true, cooldown: 60, isBuaa: !!buaaRoleForEmail(email) }), true;
     }
 
-    // 邮箱验证码登录 / 首次邮箱免密创建账号（若为 @example.edu 自动点亮学生/校友认证）
+    // 邮箱验证码登录 / 首次邮箱免密创建账号（若为 @edu.example.org 自动点亮学生/校友认证）
     if (pathname === '/api/email/login' && m === 'POST') {
       if (authLimited(ipOf(req))) return fail(res, 429, '尝试太频繁，请一分钟后再试'), true;
       const b = await readBody(req);
@@ -4363,53 +4772,44 @@ async function handle(req, res, pathname) {
         return json(res, 200, { user: pubUser(u.id), autoVerified, needLegacyReset: !u.legacy_reset_used }, setSession(res, u.id, u.role)), true;
       }
 
-      // 该邮箱首次登录：先校验验证码但不立即销毁，引导玩家补填登录账号与 ID（昵称）完成创建
+      // 该邮箱首次登录：先校验验证码但不立即销毁，引导玩家补填登录账号完成创建（不再填写自定义昵称）
       const chk = checkEmailCodeRecord(email, 'login', code, false);
       if (!chk.ok) return fail(res, 400, chk.err), true;
       const account = String(b.account ?? '').trim();
-      const name = String(b.name || '').trim();
       const rawPw = typeof b.password === 'string' ? b.password : '';
-      if (!account || !name) {
+      if (!account) {
         return json(res, 200, { needRegister: true, isBuaa: !!vRole }), true;
       }
       const emailRegIp = cleanIp(ipOf(req));
-      const emailModMeta = buildIdModMeta(req, { ip: emailRegIp, attemptAccount: account, attemptEmail: email, attemptName: name, scene: 'email_register' });
-      if (!ACCOUNT_RE.test(account)) return fail(res, 400, '登录账号需为 3～20 位字母、数字、下划线、点或短横线'), true;
+      const emailModMeta = buildIdModMeta(req, { ip: emailRegIp, attemptAccount: account, attemptEmail: email, scene: 'email_register' });
+      if (!isValidAccount(account)) return fail(res, 400, ACCOUNT_FORMAT_ERR), true;
       const accHit = checkContent(account, 'id');
       if (accHit) aliyunMod.reportLocalSevereHit(account, 'id', accHit, { subject: '邮箱注册登录账号', userId: 0, userName: '', meta: emailModMeta });
       else if (RESERVED_ACCOUNT.test(account) && aliyunMod.recordOffense) aliyunMod.recordOffense({ scope: 'id', subject: '邮箱注册登录账号', source: 'local', riskLevel: 'medium', labels: ['reserved_word'], labelText: '系统保留词', text: account, userId: 0, userName: '', meta: emailModMeta });
       if (RESERVED_ACCOUNT.test(account) || accHit) return fail(res, 400, accHit ? contentFilter.formatRejectMessage(accHit, '登录账号') : '这个登录账号不能用'), true;
       if (Q.userByAccount.get(account)) return fail(res, 409, '这个登录账号已经有人用了，换一个吧'), true;
-      if (!NAME_RE.test(name)) return fail(res, 400, 'ID（昵称）需为 2～12 个字，只能用中文、字母、数字、下划线'), true;
-      const nameHit = checkContent(name, 'id');
-      if (nameHit) aliyunMod.reportLocalSevereHit(name, 'id', nameHit, { subject: '邮箱注册ID（昵称）', userId: 0, userName: '', meta: emailModMeta });
-      else if (RESERVED.test(name) && aliyunMod.recordOffense) aliyunMod.recordOffense({ scope: 'id', subject: '邮箱注册ID（昵称）', source: 'local', riskLevel: 'medium', labels: ['reserved_word'], labelText: '系统保留词', text: name, userId: 0, userName: '', meta: emailModMeta });
-      if (RESERVED.test(name) || nameHit) return fail(res, 400, nameHit ? contentFilter.formatRejectMessage(nameHit, 'ID（昵称）') : '这个 ID（昵称）不能用'), true;
-      if (rawPw && (rawPw.length < 6 || rawPw.length > 12)) return fail(res, 400, '选填密码需为 6～12 位'), true;
-      if (Q.userByName.get(name)) return fail(res, 409, '这个 ID（昵称）已经有人用了，换一个吧'), true;
-      if (Q.pendingNameReqByNewName.get(name)) return fail(res, 409, '这个 ID（昵称）已有其他同学正在申请审核，换一个吧'), true;
+      if (rawPw && (rawPw.length < 6 || rawPw.length > 32)) return fail(res, 400, '选填密码需为 6～32 位'), true;
       const emailAccCloud = await moderateText(account, 'id', { subject: '登录账号', skipLocal: true, ignoreLabels: PRIVATE_ACCOUNT_IGNORE_LABELS, userId: 0, userName: '', meta: emailModMeta });
       if (emailAccCloud.blocked) return fail(res, 400, emailAccCloud.error), true;
-      const emailNameCloud = await moderateText(name, 'id', { subject: 'ID（昵称）', skipLocal: true, userId: 0, userName: '', meta: emailModMeta });
-      if (emailNameCloud.blocked) return fail(res, 400, emailNameCloud.error), true;
-      const emailAutoVerified = !emailNameCloud.degraded && emailNameCloud.riskLevel === 'none' && (emailNameCloud.source === 'aliyun' || emailNameCloud.source === 'aliyun_cache');
 
       const finalPw = rawPw || crypto.randomBytes(16).toString('base64url').slice(0, 16);
       const initV = vRole || 'none';
+      const emailRegGid = newGid();
+      const emailRegPixelId = newPixelId();
+      const internalEmailName = `u_${emailRegGid}`;
       let r;
       try {
-        r = Q.addUserWithEmail.run(account, name, await hashPw(finalPw), Date.now(), newGid(), email, initV);
+        r = Q.addUserWithEmail.run(account, internalEmailName, await hashPw(finalPw), Date.now(), emailRegGid, emailRegPixelId, email, initV);
       } catch (e) {
-        return fail(res, 409, '登录账号、ID（昵称）或邮箱已经被使用了'), true;
+        return fail(res, 409, '登录账号或邮箱已经被使用了'), true;
       }
       Q.delEmailCode.run(email);
       const id = Number(r.lastInsertRowid);
       if (emailRegIp) Q.setUserRegIp.run(emailRegIp, emailRegIp, id);
-      if (emailAutoVerified) Q.setNameVerified.run(1, Date.now(), '阿里云内容安全', id);
+      Q.setNameVerified.run(1, Date.now(), 'pixel_code', id);
       const initLang = normalizeLang(b.lang);
       if (initLang) Q.setLang.run(initLang, id);
       analytics.recordActiveUser(id);
-      if (nameAiAuditor) nameAiAuditor.triggerBackgroundAudit(name, { priority: 'register' });
       return json(res, 200, { user: pubUser(id), registered: true, autoVerified: !!vRole }, setSession(res, id)), true;
     }
 
@@ -4446,7 +4846,7 @@ async function handle(req, res, pathname) {
       return json(res, 200, { user: pubUser(u.id), needLegacyReset: !u.legacy_reset_used }, setSession(res, u.id)), true;
     }
 
-    // 已登录用户绑定 / 更换邮箱（若绑定 @example.edu 邮箱则同步自动点亮学生/校友认证）
+    // 已登录用户绑定 / 更换邮箱（若绑定 @edu.example.org 邮箱则同步自动点亮学生/校友认证）
     if (pathname === '/api/email/bind' && m === 'POST') {
       if (!me) return fail(res, 401, '请先登录'), true;
       const b = await readBody(req);
@@ -4454,7 +4854,7 @@ async function handle(req, res, pathname) {
       const code = String(b.code || '').trim();
       if (!email) return fail(res, 400, '请输入有效的邮箱地址'), true;
       if (!/^\d{6}$/.test(code)) return fail(res, 400, '请输入 6 位数字验证码'), true;
-      if (b.requireBuaa && !buaaRoleForEmail(email)) return fail(res, 400, '请填写 @example.edu 北航校内或校友邮箱'), true;
+      if (b.requireBuaa && !buaaRoleForEmail(email)) return fail(res, 400, '请填写 @edu.example.org 北航校内或校友邮箱'), true;
 
       const other = Q.userByEmail.get(email);
       if (other && other.id !== me.id) return fail(res, 409, '该邮箱已被其他校园账号绑定'), true;
@@ -4515,92 +4915,75 @@ async function handle(req, res, pathname) {
       return json(res, 200, { ok: true, lang, user: pubUser(me.id) }), true;
     }
 
-    // ---- 个人主页资料编辑（ID 昵称改名走人工审核 / 其余资料立即生效） ----
+    // ---- 玩家专属特殊符号像素 ID 修改 / 随机重选（仅允许专属特殊符号，4~8 位，全站唯一） ----
+    if (pathname === '/api/profile/pixel-id' && (m === 'POST' || m === 'PUT')) {
+      if (!me) return fail(res, 401, '请先登录'), true;
+      const b = await readBody(req, 2 * 1024);
+      const cur = Q.userById.get(me.id);
+      if (!cur) return fail(res, 404, '账号不存在'), true;
+      let nextPid = '';
+      if (b && b.random) {
+        for (let i = 0; i < 8; i++) {
+          const cand = newPixelId();
+          if (cand !== cur.pixel_id) { nextPid = cand; break; }
+        }
+        if (!nextPid) nextPid = newPixelId();
+      } else {
+        const norm = normalizePixelId(b?.pixelId);
+        if (!norm.ok) return fail(res, 400, norm.error), true;
+        nextPid = norm.value;
+        const owner = Q.userByPixelId.get(nextPid);
+        if (owner && Number(owner.id) !== Number(me.id)) {
+          return fail(res, 409, '该名字已被其他同学占用，请换一个组合或点击随机'), true;
+        }
+      }
+      try {
+        Q.setUserPixelId.run(nextPid, me.id);
+      } catch {
+        return fail(res, 409, '该名字已被其他同学占用，请换一个组合'), true;
+      }
+      if (hooks.updateUserPixelId) hooks.updateUserPixelId(me.id, nextPid);
+      analytics.recordFeature('profile_edit', { userId: me.id });
+      return json(res, 200, { ok: true, pixelId: nextPid, user: pubUser(me.id) }), true;
+    }
+
+    // ---- 个人主页资料编辑（仅保留性别、规范化学院下拉选择及可选专属像素 ID 修改） ----
     if (pathname === '/api/profile' && (m === 'POST' || m === 'PUT')) {
       if (!me) return fail(res, 401, '请先登录'), true;
       const b = await readBody(req, 8 * 1024);
       const cur = Q.userById.get(me.id);
       if (!cur) return fail(res, 404, '账号不存在'), true;
-      const curName = String(cur.name || me.name || '');
-      let nextName = null;
-      let nameChanged = false;
-      let autoApproveRename = false;
-      if (b.name !== undefined) {
-        nextName = String(b.name ?? '').trim();
-        if (!nextName) return fail(res, 400, '请输入 ID（昵称）'), true;
-        nameChanged = nextName !== curName;
-        if (nameChanged) {
-          const profMeta = buildIdModMeta(req, { attemptName: nextName, scene: 'profile_rename' });
-          const nv = validateCandidateUserName(nextName, me.id, curName, profMeta);
-          if (!nv.ok) {
-            if (nv.modBlocked) {
-              return failModeration(res, me, {
-                category: 'profile_name',
-                subject: 'ID（昵称）',
-                modRes: { error: nv.error, source: 'local', labelText: nv.localHit?.label || '敏感词' },
-                items: [{ kind: 'text', field: 'name', label: 'ID（昵称）', text: nextName }],
-                applyAction: { type: 'profile_name', newName: nextName },
-              }), true;
-            }
-            return fail(res, nv.code || 400, nv.error), true;
-          }
-          const nameCloud = await moderateText(nextName, 'id', { subject: 'ID（昵称）', skipLocal: true, blockMedium: false, userId: me.id, userName: curName, meta: profMeta });
-          if (nameCloud.blocked) {
-            return failModeration(res, me, {
-              category: 'profile_name',
-              subject: 'ID（昵称）',
-              modRes: nameCloud,
-              items: [{ kind: 'text', field: 'name', label: 'ID（昵称）', text: nextName, hash: nameCloud.contentHash }],
-              applyAction: { type: 'profile_name', newName: nextName },
-            }), true;
-          }
-          if (aliyunMod.shouldAutoApproveRename() && !nameCloud.degraded && nameCloud.riskLevel === 'none' && (nameCloud.source === 'aliyun' || nameCloud.source === 'aliyun_cache' || nameCloud.source === 'admin_whitelist')) {
-            autoApproveRename = true;
-          }
-        }
-      }
-      const realName = cleanText(b.realName ?? '', 20).replace(/\n+/g, ' ').trim();
       const gender = normalizeGender(b.gender);
       const college = cleanText(b.college ?? '', 36).replace(/\n+/g, ' ').trim();
-      const gradYear = cleanText(b.gradYear ?? '', 16).replace(/\n+/g, ' ').trim();
-      const bio = cleanText(b.bio ?? '', 160);
-      const signature = cleanText(b.signature ?? '', 48).replace(/\n+/g, ' ').trim();
-      const profileCheck = await moderateFields([
-        { subject: '真实姓名', text: realName, scope: 'id' },
-        { subject: '学院', text: college, scope: 'comment' },
-        { subject: '届别', text: gradYear, scope: 'comment' },
-        { subject: '个人简介', text: bio, scope: 'comment' },
-        { subject: '个性签名', text: signature, scope: 'comment' },
-      ], { userId: me.id, userName: curName });
-      if (profileCheck.blocked) {
-        return failModeration(res, me, { category: 'profile_info', subject: '个人资料', modRes: profileCheck, fallbackError: '资料包含不允许的词语' }), true;
+      if (college && !VALID_COLLEGES.has(college)) {
+        return fail(res, 400, '请从学院下拉列表中选择所属学院'), true;
       }
-      Q.setProfile.run(realName, gender, college, gradYear, bio, signature, me.id);
-      let namePending = false;
-      let pendingName = '';
-      let nameAutoApproved = false;
-      if (nameChanged && autoApproveRename) {
-        const now = Date.now();
+      let changedPid = '';
+      if (b.pixelId !== undefined && String(b.pixelId).trim() !== '' && String(b.pixelId).trim() !== cur.pixel_id) {
+        const norm = normalizePixelId(b.pixelId);
+        if (!norm.ok) return fail(res, 400, norm.error), true;
+        const owner = Q.userByPixelId.get(norm.value);
+        if (owner && Number(owner.id) !== Number(me.id)) {
+          return fail(res, 409, '该名字已被其他同学占用，请换一个组合或点击随机'), true;
+        }
+        changedPid = norm.value;
+      }
+      Q.setProfileBasic.run(gender, college, me.id);
+      if (b.studyTags !== undefined) {
+        const nextTags = normalizeStudyTags(b.studyTags);
+        Q.setStudyTags.run(JSON.stringify(nextTags), me.id);
+        if (hooks.syncUserStudyTags) hooks.syncUserStudyTags(me.id, nextTags);
+      }
+      if (changedPid) {
         try {
-          Q.setUserNameVerified.run(nextName, now, '阿里云内容安全', me.id);
-          Q.cancelPendingNameReqsByUser.run(now, me.id);
-          if (hooks.updateUserName) hooks.updateUserName(me.id, nextName, { forced: false, oldName: curName });
-          nameAutoApproved = true;
-        } catch (e) {
-          return fail(res, 409, '这个 ID（昵称）已经有人用了'), true;
+          Q.setUserPixelId.run(changedPid, me.id);
+        } catch {
+          return fail(res, 409, '该名字已被其他同学占用，请换一个组合或点击随机'), true;
         }
-      } else if (nameChanged) {
-        const reqRes = submitNameChangeRequest(cur, nextName);
-        if (!reqRes.ok) return fail(res, reqRes.code || 400, reqRes.error), true;
-        namePending = true;
-        pendingName = reqRes.pendingName;
-        if (nameAiAuditor) nameAiAuditor.triggerBackgroundAudit(pendingName, { priority: 'rename' });
-        if (!reqRes.reused && feishu && feishu.notifyNameChangeRequest) {
-          feishu.notifyNameChangeRequest({ id: reqRes.id, userId: me.id, oldName: curName, newName: pendingName, gid: cur.gid || '' });
-        }
+        if (hooks.updateUserPixelId) hooks.updateUserPixelId(me.id, changedPid);
       }
       analytics.recordFeature('profile_edit', { userId: me.id });
-      return json(res, 200, { ok: true, user: pubUser(me.id), namePending, pendingName, nameAutoApproved }), true;
+      return json(res, 200, { ok: true, user: pubUser(me.id), namePending: false, pendingName: '', nameAutoApproved: false }), true;
     }
 
     // ---- 玩家撤回待审核的改名申请 ----
@@ -4610,16 +4993,16 @@ async function handle(req, res, pathname) {
       return json(res, 200, { ok: true, user: pubUser(me.id) }), true;
     }
 
-    // ---- 查看任意同学的个人主页与学生卡（含资料、加入社团、实时校园/社区位置、好友关系；含防遍历限流与告警） ----
+    // ---- 查看任意同学的个人主页与学生卡（含资料、加入社团、粗粒度在线状态；未登录游客开放公开资料浏览，含防遍历限流与告警） ----
     const upm = /^\/api\/users\/(\d{1,9})\/profile$/.exec(pathname);
     if (upm && m === 'GET') {
-      if (!me) return fail(res, 401, '请先登录后查看同学主页'), true;
       const targetId = Number(upm[1]);
       const guard = checkProfileScrapeGuard(req, me, targetId);
       if (guard.blocked) return fail(res, 429, guard.error), true;
       const target = Q.userById.get(targetId);
       if (!target || target.banned) return fail(res, 404, '找不到该同学的个人主页'), true;
-      return json(res, 200, { profile: formatPublicProfile(target, me.id, { includeClubs: true }) }), true;
+      const viewerId = me ? me.id : 0;
+      return json(res, 200, { profile: formatPublicProfile(target, viewerId, { includeClubs: true }) }), true;
     }
 
     // ---- 好友系统：列表 + 实时在线位置 + 申请 + 搜索 + 增删 ----
@@ -4630,8 +5013,8 @@ async function handle(req, res, pathname) {
         ...formatPublicProfile(r, me.id, { includeClubs: true, knownRelation: { relation: 'friend', friendId: r.fid } }),
         since: r.since,
       }));
-      // 排序优先级：本人在线(绿) > AI 托管中(蓝) > 彻底离线(灰)，同状态按最近互动排序；全部好友始终显示
-      const presenceRank = (p) => (p?.status === 'online' || p?.online ? 2 : ((p?.status === 'ai' || p?.isAiHosted) ? 1 : 0));
+      // 排序优先级：在线(绿) > 不在线(灰)，同状态按最近互动排序；全部好友始终显示
+      const presenceRank = (p) => (p?.status === 'online' || p?.online ? 1 : 0);
       friends.sort((a, b) => {
         const ar = presenceRank(a.presence);
         const br = presenceRank(b.presence);
@@ -4651,45 +5034,121 @@ async function handle(req, res, pathname) {
         user: formatPublicProfile(r, me.id, { includeClubs: false, knownRelation: { relation: 'outgoing', requestId: r.request_id } }),
       }));
       const onlineFriendCount = friends.filter((f) => f.presence?.status === 'online' || f.presence?.online).length;
-      const aiFriendCount = friends.filter((f) => f.presence?.status === 'ai' || f.presence?.isAiHosted).length;
+      const xhsPayload = listXhsMeetsPayload(me.id);
       return json(res, 200, {
         friends,
         incoming,
         outgoing,
+        remarks: getPrivateFriendRemarksObj(me.id),
         onlineFriendCount,
-        aiFriendCount,
+        aiFriendCount: 0,
         totalFriendCount: friends.length,
         pendingCount: incoming.length,
+        xhsMeets: xhsPayload.list,
+        unreadXhsCount: xhsPayload.unreadCount,
+      }), true;
+    }
+
+    // ---- 好友「更多交流 · 小红书合照对暗号」：生成、列表与已读确认 ----
+    if (pathname === '/api/friends/xhs-meets' && m === 'GET') {
+      if (!me) return fail(res, 401, '请先登录'), true;
+      return json(res, 200, listXhsMeetsPayload(me.id)), true;
+    }
+
+    if (pathname === '/api/friends/xhs-meet' && m === 'POST') {
+      if (!me) return fail(res, 401, '请先登录后发起更多交流'), true;
+      const b = await readBody(req, 4 * 1024);
+      const friendId = Number(b.friendId || b.targetUserId || 0);
+      if (!Number.isInteger(friendId) || friendId <= 0 || friendId === me.id) {
+        return fail(res, 400, '目标好友无效'), true;
+      }
+      const target = Q.userById.get(friendId);
+      if (!target || target.banned) return fail(res, 404, '找不到这位好友'), true;
+      const pair = Q.friendPair.get(me.id, friendId, friendId, me.id);
+      const isFriend = Boolean(pair && pair.status === 'accepted');
+      const isNearbyOnCampus = Boolean(b.nearby && hooks.areUsersNear && hooks.areUsersNear(me.id, friendId, 8.5));
+      if (!isFriend && !isNearbyOnCampus) {
+        return fail(res, 403, '互为好友或面对面靠近后才能使用更多交流'), true;
+      }
+      const now = Date.now();
+      const lastPair = Q.lastXhsMeetBetween.get(me.id, friendId);
+      if (lastPair && now - Number(lastPair.created || 0) < 5000) {
+        return fail(res, 429, '操作太快了，请 5 秒后再生成新合照'), true;
+      }
+      const recentCount = Number(Q.countRecentXhsMeetsBySender.get(me.id, now - 3600 * 1000)?.n || 0);
+      if (recentCount >= 30) {
+        return fail(res, 429, '一小时内生成合照次数较多，请稍后再试'), true;
+      }
+      const { landmarkId, poseId, fallbackCaption } = pickXhsMeetScene(lastPair?.landmark_id || '', lastPair?.pose_id || '');
+      const { caption, source: captionSource } = await generateXhsSocialCaption(landmarkId, poseId, fallbackCaption);
+      const { senderCode, receiverCode } = generateXhsCodePair();
+      const ins = Q.addXhsMeet.run(me.id, friendId, landmarkId, poseId, caption, senderCode, receiverCode, now);
+      const row = Q.getXhsMeetById.get(Number(ins.lastInsertRowid));
+      const senderMeet = formatXhsMeetRow(row, me.id);
+      const receiverMeet = formatXhsMeetRow(row, friendId);
+      if (hooks.notifyUser && receiverMeet) {
+        try {
+          hooks.notifyUser(friendId, {
+            t: 'xhs_meet',
+            meet: receiverMeet,
+          });
+        } catch {}
+      }
+      analytics.recordFeature('friend_xhs_meet', { userId: me.id });
+      return json(res, 200, { ok: true, meet: senderMeet, captionSource }), true;
+    }
+
+    const xhsReadM = /^\/api\/friends\/xhs-meet\/(\d{1,9})\/read$/.exec(pathname);
+    if ((xhsReadM || pathname === '/api/friends/xhs-meet/read') && m === 'POST') {
+      if (!me) return fail(res, 401, '请先登录'), true;
+      let meetId = xhsReadM ? Number(xhsReadM[1]) : 0;
+      if (!meetId) {
+        const b = await readBody(req, 2 * 1024);
+        meetId = Number(b.id || b.meetId || 0);
+      }
+      if (!Number.isInteger(meetId) || meetId <= 0) return fail(res, 400, '参数无效'), true;
+      const row = Q.getXhsMeetById.get(meetId);
+      if (!row || (row.sender_id !== me.id && row.receiver_id !== me.id)) {
+        return fail(res, 404, '找不到该合照通知'), true;
+      }
+      if (row.receiver_id === me.id && !Number(row.read_at || 0)) {
+        Q.markXhsMeetRead.run(Date.now(), meetId, me.id);
+      }
+      const unreadCount = Number(Q.countUnreadXhsMeets.get(me.id)?.n || 0);
+      return json(res, 200, { ok: true, unreadCount }), true;
+    }
+
+    // ---- 好友/本人私密备注（好友需已互加，本人可给自己备注；落盘于服务端 friend_remarks 表，严格仅本人可见） ----
+    const frm = /^\/api\/friends\/(\d{1,9})\/remark$/.exec(pathname);
+    if (((pathname === '/api/friends/remark' || frm) && (m === 'POST' || m === 'PUT'))) {
+      if (!me) return fail(res, 401, '请先登录'), true;
+      const b = await readBody(req, 2 * 1024);
+      const targetId = frm ? Number(frm[1]) : Number(b.targetUserId);
+      if (!Number.isInteger(targetId) || targetId <= 0) {
+        return fail(res, 400, '目标无效'), true;
+      }
+      if (targetId !== me.id) {
+        const pair = Q.friendPair.get(me.id, targetId, targetId, me.id);
+        if (!pair || pair.status !== 'accepted') {
+          return fail(res, 403, '只有互加好友后才能设置备注名'), true;
+        }
+      }
+      const remark = cleanText(b.remark ?? '', 20).replace(/\n+/g, ' ').trim();
+      if (remark) {
+        Q.upsertFriendRemark.run(me.id, targetId, remark, Date.now());
+      } else {
+        Q.delFriendRemark.run(me.id, targetId);
+      }
+      return json(res, 200, {
+        ok: true,
+        targetUserId: targetId,
+        remark,
+        remarks: getPrivateFriendRemarksObj(me.id),
       }), true;
     }
 
     if (pathname === '/api/friends/search' && m === 'GET') {
-      if (!me) return fail(res, 401, '请先登录搜索同学'), true;
-      if (checkFriendSearchRateLimit(req, me)) return fail(res, 429, '搜索同学过于频繁，请稍后再试'), true;
-      const q = cleanText(url.searchParams.get('q') || '', 24).replace(/\n+/g, ' ').trim();
-      let rows = [];
-      if (q) {
-        const like = `%${q}%`;
-        rows = Q.searchUsers.all(me.id, like, like, like, `${q}%`);
-      } else {
-        // 无关键词时优先推荐当前在线同学，其次返回最近活跃同学
-        const onlineIds = (hooks.getOnlineUserIds ? hooks.getOnlineUserIds() : []).filter((id) => id !== me.id).slice(0, 14);
-        const seen = new Set();
-        for (const oid of onlineIds) {
-          const u = Q.userById.get(oid);
-          if (u && !u.banned && !seen.has(u.id)) { seen.add(u.id); rows.push(u); }
-        }
-        if (rows.length < 12) {
-          const more = db.prepare(`SELECT id, name, role, gid, vstatus, skinh, avatar, real_name, gender, college, grad_year, bio, signature
-            FROM users WHERE banned = 0 AND id != ? ORDER BY id DESC LIMIT 16`).all(me.id);
-          for (const u of more) {
-            if (!seen.has(u.id) && rows.length < 14) { seen.add(u.id); rows.push(u); }
-          }
-        }
-      }
-      return json(res, 200, {
-        list: rows.map((r) => formatPublicProfile(r, me.id, { includeClubs: false })),
-      }), true;
+      return fail(res, 410, '找同学功能已取消，请在校园内与同学互动后添加好友'), true;
     }
 
     if (pathname === '/api/friends/request' && m === 'POST') {
@@ -4707,7 +5166,6 @@ async function handle(req, res, pathname) {
       let target = null;
       if (Number(b.targetUserId) > 0) target = Q.userById.get(Number(b.targetUserId));
       else if (b.targetGid) target = Q.userByGid.get(String(b.targetGid).trim());
-      else if (b.targetName) target = Q.userByName.get(String(b.targetName).trim());
       if (!target || target.banned) return fail(res, 404, '找不到这位同学'), true;
       if (target.id === me.id) return fail(res, 400, '不能添加自己为好友'), true;
 
@@ -4730,9 +5188,26 @@ async function handle(req, res, pathname) {
       if (existing) {
         if (existing.status === 'accepted') return fail(res, 409, '你们已经是好友啦'), true;
         if (existing.requester_id === me.id) return fail(res, 409, '已发送好友申请，等待对方通过'), true;
-        // 对方已向我发起申请 → 直接自动互相通过！
+        // 对方已向我发起申请 → 直接自动互相通过，并实时通知双方可设置备注！
         Q.acceptFriendReq.run(now, existing.id);
-        return json(res, 200, { ok: true, autoAccepted: true, status: 'accepted' }), true;
+        const targetBrief = {
+          id: target.id,
+          gid: target.gid || '',
+          skin: target.skinh || null,
+          avatar: target.avatar || null,
+          college: VALID_COLLEGES.has(target.college || '') ? target.college : '',
+        };
+        const meBrief = {
+          id: me.id,
+          gid: me.gid || '',
+          skin: me.skinh || null,
+          avatar: me.avatar || null,
+          college: VALID_COLLEGES.has(me.college || '') ? me.college : '',
+        };
+        if (hooks.notifyUser) {
+          try { hooks.notifyUser(target.id, { t: 'friend_accepted', friend: meBrief }); } catch {}
+        }
+        return json(res, 200, { ok: true, autoAccepted: true, status: 'accepted', friend: targetBrief }), true;
       }
 
       if (Number(Q.countAcceptedFriends.get(me.id, me.id)?.n || 0) >= 200) {
@@ -4743,6 +5218,9 @@ async function handle(req, res, pathname) {
       }
       const ins = Q.addFriendReq.run(me.id, target.id, note, now, now);
       analytics.recordFeature('friend_request', { userId: me.id });
+      if (hooks.notifyUser) {
+        try { hooks.notifyUser(target.id, { t: 'friend_request', fromUserId: me.id, requestId: Number(ins.lastInsertRowid) }); } catch {}
+      }
       return json(res, 200, { ok: true, requestId: Number(ins.lastInsertRowid), status: 'pending' }), true;
     }
 
@@ -4761,7 +5239,25 @@ async function handle(req, res, pathname) {
           return fail(res, 400, '好友数量已达上限（200 人）'), true;
         }
         Q.acceptFriendReq.run(Date.now(), row.id);
-        return json(res, 200, { ok: true, status: 'accepted' }), true;
+        const reqUser = Q.userById.get(row.requester_id);
+        const friendBrief = reqUser ? {
+          id: reqUser.id,
+          gid: reqUser.gid || '',
+          skin: reqUser.skinh || null,
+          avatar: reqUser.avatar || null,
+          college: VALID_COLLEGES.has(reqUser.college || '') ? reqUser.college : '',
+        } : { id: row.requester_id };
+        const meBrief = {
+          id: me.id,
+          gid: me.gid || '',
+          skin: me.skinh || null,
+          avatar: me.avatar || null,
+          college: VALID_COLLEGES.has(me.college || '') ? me.college : '',
+        };
+        if (hooks.notifyUser) {
+          try { hooks.notifyUser(row.requester_id, { t: 'friend_accepted', friend: meBrief }); } catch {}
+        }
+        return json(res, 200, { ok: true, status: 'accepted', friend: friendBrief }), true;
       }
       Q.delFriendById.run(row.id);
       return json(res, 200, { ok: true, status: 'rejected' }), true;
@@ -4777,7 +5273,8 @@ async function handle(req, res, pathname) {
       }
       if (!targetId || targetId === me.id) return fail(res, 400, '目标用户无效'), true;
       Q.delFriendPair.run(me.id, targetId, targetId, me.id);
-      return json(res, 200, { ok: true }), true;
+      Q.delFriendRemarksPair.run(me.id, targetId, targetId, me.id);
+      return json(res, 200, { ok: true, remarks: getPrivateFriendRemarksObj(me.id) }), true;
     }
     if (pathname === '/api/verify' && m === 'POST') {  // 上传校园网个人信息主页截图，等人工审核；实名材料永久加密留存于受保护目录，绝不删除且仅管理员可见
       if (!me) return fail(res, 401, '请先登录'), true;
@@ -4913,130 +5410,6 @@ async function handle(req, res, pathname) {
       return json(res, 200, { list: aliyunMod.listUserAppeals(me.id, 30) }), true;
     }
 
-    // 所有论坛版块/留言牌 + 各自的直属帖子数（未注册/未登录游客不可使用论坛）
-    if (pathname === '/api/boards' && m === 'GET') {
-      if (!me) return fail(res, 401, '未注册游客无法使用论坛，请先注册或登录'), true;
-      const n = new Map(Q.counts.all().map(r => [r.board, r.n]));
-      return json(res, 200, {
-        boards: loadBoards().map(b => ({
-          id: b.id,
-          name: b.name,
-          pathNames: b.pathNames || [b.name],
-          global: !!b.global,
-          x: b.x,
-          y: b.y,
-          n: n.get(b.id) || 0,
-        })),
-      }), true;
-    }
-    const bm = /^\/api\/boards\/([a-z0-9][a-z0-9_-]{0,47})(\/posts)?$/.exec(pathname);
-    if (bm) {
-      if (!me) return fail(res, 401, '未注册游客无法使用论坛，请先注册或登录'), true;
-      const b = boardOf(bm[1]); if (!b) return fail(res, 404, '这个论坛版块不存在'), true;
-      if (!bm[2] && m === 'GET') {  // 帖子列表：sub=1 时聚合包含全部下级子版块帖子，置顶在前，其余按最后活动时间
-        const off = Math.min(2000, Math.max(0, Math.round(+url.searchParams.get('offset')) || 0));
-        const includeSub = url.searchParams.get('sub') === '1' && Array.isArray(b.descendantIds) && b.descendantIds.length > 1;
-        let rows;
-        if (includeSub) {
-          const ids = b.descendantIds;
-          const ph = ids.map(() => '?').join(',');
-          rows = db.prepare(
-            `SELECT p.id, p.board, p.title, substr(p.text, 1, 60) excerpt, p.created, p.last, p.pinned, u.name,
-              (SELECT COUNT(*) FROM replies r WHERE r.post_id = p.id AND r.hidden = 0) rc
-             FROM posts p JOIN users u ON u.id = p.user_id
-             WHERE p.board IN (${ph}) AND p.hidden = 0
-             ORDER BY p.pinned DESC, p.last DESC, p.id DESC LIMIT ? OFFSET ?`
-          ).all(...ids, CFG.pageSize + 1, off);
-        } else {
-          rows = Q.list.all(b.id, CFG.pageSize + 1, off);
-        }
-        return json(res, 200, {
-          board: { id: b.id, name: b.name, pathNames: b.pathNames || [b.name] },
-          posts: rows.slice(0, CFG.pageSize).map(pubPost),
-          more: rows.length > CFG.pageSize,
-        }), true;
-      }
-      if (bm[2] && m === 'POST') {  // 发新帖
-        if (!me) return fail(res, 401, '请先登录'), true;
-        const body = await readBody(req), title = cleanText(body.title, CFG.titleMax).replace(/\n+/g, ' ').trim(), text = cleanText(body.text, CFG.postMax);
-        if (!title) return fail(res, 400, '写个标题吧'), true;
-        if (!text) return fail(res, 400, '写点内容吧'), true;
-        const postMod = await moderateFields([
-          { subject: '帖子标题', text: title, scope: 'comment' },
-          { subject: '帖子内容', text, scope: 'comment' },
-        ], { userId: me.id, userName: me.name });
-        if (postMod.blocked) return fail(res, 400, postMod.failed?.error || '内容里有不能发的词'), true;
-        const near = nearBoard(me.id, b);
-        if (near === null) return fail(res, 409, '还没连上在线服务，稍等几秒再发'), true;
-        if (!near) return fail(res, 400, tooFar), true;
-        const now = Date.now(), lp = Q.lastPost.get(now - 864e5, me.id);
-        if (lp.t && now - lp.t < CFG.postGapSec * 1000) return fail(res, 429, '发得太快了，' + Math.ceil((CFG.postGapSec * 1000 - (now - lp.t)) / 1000) + ' 秒后再发'), true;
-        if ((lp.n || 0) >= CFG.postPerDay) return fail(res, 429, '今天发的帖子太多了，明天再来'), true;
-        const id = Number(Q.addPost.run(b.id, me.id, title, text, now, now).lastInsertRowid);
-        analytics.recordFeature('forum_post', { userId: me.id });
-        if (b.id === 'feedback') {
-          feishu.notifyFeedbackPost({ postId: id, title, text, authorName: me.name });
-        }
-        return json(res, 200, { post: { id, board: b.id, title, created: now, last: now, pinned: 0, name: me.name, rc: 0 } }), true;
-      }
-    }
-    const pm = /^\/api\/posts\/(\d+)(\/replies|\/report|\/pin|\/restore)?$/.exec(pathname);
-    if (pm) {
-      if (!me) return fail(res, 401, '未注册游客无法使用论坛，请先注册或登录'), true;
-      const p = Q.post.get(+pm[1]), b = p && boardOf(p.board);
-      const visible = p && b && (p.hidden === 0 || (me && me.role === 'admin' && p.hidden === 1));
-      if (!visible) return fail(res, 404, '这个帖子不存在或已删除'), true;
-      if (!pm[2] && m === 'GET') {
-        return json(res, 200, { board: b, post: { id: p.id, board: p.board, title: p.title, text: p.text, created: p.created, name: p.name, pinned: p.pinned,
-          mine: !!(me && me.id === p.user_id), hidden: p.hidden }, replies: Q.replies.all(p.id) }), true;
-      }
-      if (!me) return fail(res, 401, '请先登录'), true;
-      if (pm[2] === '/replies' && m === 'POST') {
-        const body = await readBody(req), text = cleanText(body.text, CFG.replyMax);
-        if (!text) return fail(res, 400, '写点什么吧'), true;
-        const replyMod = await moderateText(text, 'comment', { subject: '回复内容', userId: me.id, userName: me.name });
-        if (replyMod.blocked) return fail(res, 400, replyMod.error || '内容里有不能发的词'), true;
-        const near = nearBoard(me.id, b);
-        if (near === null) return fail(res, 409, '还没连上在线服务，稍等几秒再发'), true;
-        if (!near) return fail(res, 400, tooFar), true;
-        const now = Date.now(), lr = Q.lastReply.get(now - 864e5, me.id);
-        if (lr.t && now - lr.t < CFG.replyGapSec * 1000) return fail(res, 429, '回复得太快了'), true;
-        if ((lr.n || 0) >= CFG.replyPerDay) return fail(res, 429, '今天回复太多了'), true;
-        const id = Number(Q.addReply.run(p.id, me.id, text, now).lastInsertRowid); Q.bump.run(now, p.id);
-        return json(res, 200, { reply: { id, text, created: now, name: me.name } }), true;
-      }
-      if (pm[2] === '/report' && m === 'POST') {
-        if (p.user_id === me.id) return fail(res, 400, '不能举报自己的帖子'), true;
-        Q.addReport.run(p.id, me.id, Date.now());
-        const n = Q.countReports.get(p.id, p.id).reports;
-        const autoHidden = n >= CFG.hideAtReports && p.hidden === 0;
-        if (autoHidden) Q.setHidden.run(1, p.id);
-        feishu.notifyPostReport({ postId: p.id, board: p.board, boardName: b.name, title: p.title, authorName: p.name, reporterName: me.name, reports: n, autoHidden: n >= CFG.hideAtReports });
-        return json(res, 200, { ok: true }), true;
-      }
-      if (!pm[2] && m === 'DELETE') {
-        if (p.user_id !== me.id && me.role !== 'admin') return fail(res, 403, '只能删除自己的帖子'), true;
-        Q.setHidden.run(2, p.id); return json(res, 200, { ok: true }), true;
-      }
-      if (pm[2] === '/pin' && m === 'POST') {  // 管理员置顶 / 取消置顶
-        if (me.role !== 'admin') {
-          recordAdminAudit({ req, me, action: 'post_pin_denied', target: String(p.id), ok: false });
-          return fail(res, 403, '只有管理员能置顶'), true;
-        }
-        const body = await readBody(req); Q.setPinned.run(body.on ? 1 : 0, p.id);
-        recordAdminAudit({ req, me, action: 'post_pin', target: String(p.id), ok: true, detail: body.on ? 'pin' : 'unpin' });
-        return json(res, 200, { ok: true }), true;
-      }
-      if (pm[2] === '/restore' && m === 'POST') {  // 管理员恢复被举报隐藏的帖子
-        if (me.role !== 'admin') {
-          recordAdminAudit({ req, me, action: 'post_restore_denied', target: String(p.id), ok: false });
-          return fail(res, 403, '只有管理员能恢复'), true;
-        }
-        Q.setHidden.run(0, p.id);
-        recordAdminAudit({ req, me, action: 'post_restore', target: String(p.id), ok: true });
-        return json(res, 200, { ok: true }), true;
-      }
-    }
     return fail(res, 404, '没有这个接口'), true;
   } catch (e) {
     if (e.code === 413 || e.code === 400) return fail(res, e.code, e.message), true;
@@ -5054,19 +5427,22 @@ const friendSearchUserMap = new Map(); // userId -> ts[]（1分钟防搜索字�
 const friendSearchIpMap = new Map();   // ip -> ts[]
 
 function checkProfileScrapeGuard(req, me, targetId) {
-  if (!me || me.role === 'admin' || Number(targetId) === Number(me.id)) return { blocked: false };
+  if (me && (me.role === 'admin' || Number(targetId) === Number(me.id))) return { blocked: false };
   const now = Date.now();
   const ip = ipOf(req) || 'unknown';
-  const uid = Number(me.id);
+  const actorKey = me ? Number(me.id) : `g:${ip}`;
+  const actorBurstCap = me ? 20 : 25;
+  const actorUniqueCap = me ? 35 : 45;
+  const actorLabel = me ? `${me.name || ''} (uid:${me.id})` : `访客 (${ip})`;
 
-  // 1) 单账号 1 分钟限 20 次；单 IP（兼容校园网多人同出口）1 分钟限 120 次
-  const uBurst = (profileBurstUserMap.get(uid) || []).filter((ts) => now - ts < 60 * 1000);
-  if (uBurst.length >= 20) {
-    profileBurstUserMap.set(uid, uBurst);
+  // 1) 单账号/访客 1 分钟限 20~25 次；单 IP（兼容校园网多人同出口）1 分钟限 120 次
+  const uBurst = (profileBurstUserMap.get(actorKey) || []).filter((ts) => now - ts < 60 * 1000);
+  if (uBurst.length >= actorBurstCap) {
+    profileBurstUserMap.set(actorKey, uBurst);
     return { blocked: true, error: '查看同学主页过于频繁，请稍后再试' };
   }
   uBurst.push(now);
-  profileBurstUserMap.set(uid, uBurst);
+  profileBurstUserMap.set(actorKey, uBurst);
   if (profileBurstUserMap.size > 4000) profileBurstUserMap.clear();
 
   const iBurst = (profileBurstIpMap.get(ip) || []).filter((ts) => now - ts < 60 * 1000);
@@ -5078,24 +5454,24 @@ function checkProfileScrapeGuard(req, me, targetId) {
   profileBurstIpMap.set(ip, iBurst);
   if (profileBurstIpMap.size > 4000) profileBurstIpMap.clear();
 
-  // 2) 10 分钟防顺序遍历：单账号查超过 35 个不同 ID 或单 IP 查超过 250 个不同 ID 立即熔断并推飞书安全红卡
-  let uRec = profileUniqueUserMap.get(uid);
+  // 2) 10 分钟防顺序遍历：单账号/访客查超过 35~45 个不同 ID 或单 IP 查超过 250 个不同 ID 立即熔断并推飞书安全红卡
+  let uRec = profileUniqueUserMap.get(actorKey);
   if (!uRec || now - uRec.t0 > 10 * 60 * 1000) {
     uRec = { t0: now, ids: new Set(), alerted: false };
-    profileUniqueUserMap.set(uid, uRec);
+    profileUniqueUserMap.set(actorKey, uRec);
   }
   uRec.ids.add(Number(targetId));
   if (profileUniqueUserMap.size > 4000) profileUniqueUserMap.clear();
-  if (uRec.ids.size > 35) {
+  if (uRec.ids.size > actorUniqueCap) {
     if (!uRec.alerted && feishu && feishu.notifySecurityAlert) {
       uRec.alerted = true;
       feishu.notifySecurityAlert({
         kind: 'profile_scrape',
-        title: '主页防遍历拦截（单账号高频枚举）',
+        title: me ? '主页防遍历拦截（单账号高频枚举）' : '主页防遍历拦截（访客高频枚举）',
         severity: 'high',
         ip,
-        actor: `${me.name || ''} (uid:${uid})`,
-        summary: `账号 10 分钟内查询超过 35 个不同用户主页，已自动拦截 429`,
+        actor: actorLabel,
+        summary: `10 分钟内查询超过 ${actorUniqueCap} 个不同用户主页，已自动拦截 429`,
         detail: `targetId=${targetId}, uniqueCount=${uRec.ids.size}`,
       });
     }
@@ -5117,7 +5493,7 @@ function checkProfileScrapeGuard(req, me, targetId) {
         title: '主页防遍历拦截（同 IP 多号枚举）',
         severity: 'high',
         ip,
-        actor: `${me.name || ''} (uid:${uid})`,
+        actor: actorLabel,
         summary: `同 IP 10 分钟内查询超过 250 个不同用户主页，已自动拦截 429`,
         detail: `targetId=${targetId}, uniqueCount=${iRec.ids.size}`,
       });
@@ -5128,14 +5504,14 @@ function checkProfileScrapeGuard(req, me, targetId) {
 }
 
 function checkFriendSearchRateLimit(req, me) {
-  if (!me || me.role === 'admin') return false;
+  if (me && me.role === 'admin') return false;
   const now = Date.now();
-  const uid = Number(me.id);
   const ip = ipOf(req) || 'unknown';
-  const uList = (friendSearchUserMap.get(uid) || []).filter((ts) => now - ts < 60 * 1000);
-  if (uList.length >= 30) { friendSearchUserMap.set(uid, uList); return true; }
+  const actorKey = me ? Number(me.id) : `g:${ip}`;
+  const uList = (friendSearchUserMap.get(actorKey) || []).filter((ts) => now - ts < 60 * 1000);
+  if (uList.length >= 30) { friendSearchUserMap.set(actorKey, uList); return true; }
   uList.push(now);
-  friendSearchUserMap.set(uid, uList);
+  friendSearchUserMap.set(actorKey, uList);
   if (friendSearchUserMap.size > 4000) friendSearchUserMap.clear();
 
   const iList = (friendSearchIpMap.get(ip) || []).filter((ts) => now - ts < 60 * 1000);
@@ -5158,7 +5534,7 @@ const findUserByTarget = (raw) => {
   }
   return null;
 };
-module.exports = { handle, userOf, getUserVStatus, getUserMuteInfo, skinOf, findUserByTarget, canJoinVcRoom, say, sayAsync, badWord, checkContent, moderateText, moderateFields, moderateImage, moderateLlmQuery, moderateLlmResponse, aliyunMod, aliyunCaptcha, hooks, CFG, db, loadBoards, analytics, flushPendingStates, recordSecurityEvent };
+module.exports = { handle, userOf, getUserVStatus, getUserMuteInfo, skinOf, findUserByTarget, canJoinVcRoom, say, sayAsync, badWord, checkContent, moderateText, moderateFields, moderateImage, moderateLlmQuery, moderateLlmResponse, aliyunMod, aliyunCaptcha, hooks, CFG, db, analytics, flushPendingStates, recordSecurityEvent };
 
 if (require.main === module) {
   const [, , cmd, name] = process.argv;
@@ -5179,7 +5555,7 @@ if (require.main === module) {
   }
   else if (cmd === 'create-admin' && name && process.argv[4] && process.argv[5]) {
     const acc = String(name).trim(), disp = String(process.argv[4]).trim(), pw = String(process.argv[5]);
-    if (!ACCOUNT_RE.test(acc)) { console.error('登录账号需为 3~20 位合法字符'); process.exit(1); }
+    if (!isValidAccount(acc)) { console.error(ACCOUNT_FORMAT_ERR); process.exit(1); }
     if (!NAME_RE.test(disp)) { console.error('昵称需为 2~12 位合法字符'); process.exit(1); }
     if (!isStrongAdminPassword(pw)) { console.error('管理员密码强度不足：须 12~64 位且包含大小写字母/数字/符号中至少 3 类'); process.exit(1); }
     hashPw(pw).then((h) => {
@@ -5229,10 +5605,10 @@ if (require.main === module) {
   else if (cmd === 'backup' && name) { db.exec("VACUUM INTO '" + name.replace(/'/g, "''") + "'"); console.log('已备份到 ' + name); }  // 运行中也能安全备份
   else if (cmd === 'feishu-ping') {
     feishu.sendWebhookCard({
-      title: '🔔 hibuaa · 飞书纯通知机器人已就绪',
+      title: '🔔 CampusSuite · 飞书纯通知机器人已就绪',
       template: 'turquoise',
-      fields: [{ content: '后续以下后台待办将自动推送提醒到本群（仅通知不含免密外链）：\n1. 📌 **校园活动投稿**\n2. 🎓 **北航在校生/校友身份认证**\n3. 🚨 **论坛帖子举报 / 高危词告警**\n4. 🐛 **BUG / 建议反馈与素材投稿**' }],
-      note: '请登录 hibuaa 管理员账号，从游戏内进入后台处理。',
+      fields: [{ content: '后续以下后台待办将自动推送提醒到本群（仅通知不含免密外链）：\n1. 📌 **校园活动投稿**\n2. 🎓 **北航在校生/校友身份认证**\n3. 🚨 **违规举报 / 高危词告警**\n4. 🐛 **BUG / 建议反馈与素材投稿**' }],
+      note: '请登录 CampusSuite 管理员账号，从游戏内进入后台处理。',
     }).then((r) => { console.log('FEISHU_PING:', JSON.stringify(r)); process.exit(r.ok ? 0 : 1); });
   }
   else console.log('用法：node tools/api.js create-admin <账号> <昵称> <12+位强密码> | set-admin-pass <账号> <强密码> | admin|demote|ban|unban <账号> | revoke-admin-tokens | backup <路径> | feishu-ping');

@@ -8,6 +8,7 @@
 // x、y 是格子坐标（整数）；f 是朝向 0下 1右 2上 3左。位置由客户端上报，服务器只做范围和频率检查（原型阶段不防作弊）。
 const crypto = require('crypto');
 const { createPatrolManager } = require('../../minigames-system/patrol-qte/server/patrol-logic');
+const { generateRandomPixelId, normalizePixelId } = require('./pixel-id');
 let patrol = null;
 const env = (k, d) => (process.env[k] !== undefined && process.env[k] !== '' ? +process.env[k] : d);
 const CFG = {
@@ -144,7 +145,7 @@ function initSnowmenStore(db) {
         id: String(r.id),
         campus: String(r.campus || 'xueyuanlu'),
         ownerKey: String(r.owner_key || 'guest'),
-        ownerName: String(r.owner_name || '访客'),
+        ownerName: '',
         x: Number(r.x) || 0,
         y: Number(r.y) || 0.08,
         z: Number(r.z) || 0,
@@ -225,7 +226,7 @@ function addOnlineSnowman(c, m, now = Date.now()) {
   const safeY = Number.isFinite(y) ? Math.max(-10, Math.min(40, +y.toFixed(2))) : 0.08;
   const variant = sanitizeSnowmanMask(m.v ?? m.variant ?? 0);
   const ownerKey = (c.user && c.user.id > 0) ? `u:${c.user.id}` : `g:${c.id}`;
-  const ownerName = String(c.name || '访客').slice(0, 24) || '访客';
+  const ownerName = '';
   const rawId = typeof m.id === 'string' && /^[a-zA-Z0-9_:-]{4,64}$/.test(m.id) ? m.id : '';
   const id = rawId || `sm_${ownerKey}_${now.toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
   const expiresAt = now + SNOWMAN_TTL_MS;
@@ -295,7 +296,7 @@ function listParkedPatrolBikes(campus, now = Date.now()) {
       continue;
     }
     if ((b.campus || 'xueyuanlu') === (campus || 'xueyuanlu')) {
-      out.push({ id: b.id, n: b.ownerName, x: b.x, y: b.y, z: b.z, yaw: b.yaw, remMs: Math.max(0, b.expiresAt - now) });
+      out.push({ id: b.id, uid: b.ownerUid || 0, n: '', x: b.x, y: b.y, z: b.z, yaw: b.yaw, remMs: Math.max(0, b.expiresAt - now) });
     }
   }
   return out;
@@ -316,14 +317,35 @@ function removeParkedPatrolBike(ownerId, broadcast = true) {
   if (broadcast) broadcastParkedBikePacket(prev.campus, { t: 'patrol_bike_unpark', id: ownerId });
   return true;
 }
+const SNOW_LIMITED_ACTIONS_ENABLED = false; // 雪天限定互动表情（堆雪人/铲雪人/搓雪球/扔雪球）已取消
+const PRESET_CHAT_PHRASES = new Set([
+  'Hi！',
+  '怀念母校！',
+  '外校来串门的！',
+  '梦校打卡！冲鸭！',
+  '这里也太好看了吧',
+  '谢谢带路！',
+  '来拍张合照吧！',
+  '跟我来，这边超好看！',
+  '上车，一起逛校园！',
+  '你的穿搭好好看！',
+  '去图书馆卷了',
+  '今天去哪干饭？',
+  '早八人，启动！',
+  '许愿不挂科',
+  '刚下课，出来放风',
+  '我迷路了，救命！',
+  '下次再一起逛！',
+  '前程似锦！',
+]);
 const dirtyVcRooms = new Set();
-const chatHistory = [];  // 内存中保留最近 50 条世界频道聊天记录（不落盘）
-const mapChatHistory = new Map(); // campus -> 最近 30 条地图频道聊天记录（按校区隔离，不落盘）
+const chatHistory = [];  // 内存中保留最近 50 条世界频道快捷短语记录（不落盘）
+const mapChatHistory = new Map(); // campus -> 最近 30 条地图频道快捷短语记录（按校区隔离，不落盘）
 const CHAT_CD_MS = {
   world: env('CHAT_CD_WORLD_MS', 10000), // 世界频道：10 秒冷却
   map: env('CHAT_CD_MAP_MS', 5000),      // 地图频道：5 秒冷却
-  nearby: 0,                              // 附近（可见范围）：无冷却
-  pm: 0,                                  // 私聊/密聊：无冷却
+  nearby: env('CHAT_CD_NEARBY_MS', 2000),// 附近（可见范围）：2 秒防刷冷却
+  pm: 0,                                  // 私聊已关闭
 };
 let nextId = 1;
 const clientsById = new Map();
@@ -347,7 +369,15 @@ function delUserClient(c) {
     if (!set.size) clientsByUserId.delete(uid);
   }
 }
-const VC_ROOM_RE = /^(plaza|club:\d{1,9}(?::r:\d{1,9})?)$/;
+const VC_ROOM_RE = /^(plaza|cabin:\d{1,9}|club:\d{1,9}(?::r:\d{1,9})?|study:pub:(?:general|kaoyan|exam):[1-9]\d?|study:priv:\d{1,9})$/;
+const isStudyCapableRoom = (r) => {
+  const s = String(r || '');
+  return s.startsWith('study:') || /^club:\d+$/.test(s);
+};
+const VALID_STUDY_TAG_RE = /^[a-z_]{2,16}$/;
+const VALID_STUDY_BUBBLES = new Set(['', 'break_next', 'break_water', 'done_today', 'need_buddy', 'fighting']);
+const STUDY_BUBBLE_TTL_MS = 15 * 60 * 1000;
+const STUDY_AWAY_GRACE_MS = 8000;
 // 客户端可自由触发的普通表情动作；smoke / fly / faint / pound / redcard 严格由服务端 patrol-logic 权威下发，严禁客户端通过 act/mv/vact 伪造！
 function loadPersistedSnowInventory(ownerKey) {
   if (!isPersistentSnowOwnerKey(ownerKey)) return null;
@@ -468,11 +498,428 @@ function listSnowHpSnapshot(campus = 'xueyuanlu') {
   return out;
 }
 
-const CLIENT_EMOTES = new Set(['', 'sit', 'perform', 'dance', 'wave', 'clap', 'cheer', 'bow', 'sleep', 'pet_cat', 'snowman', 'snowthrow', 'snowcraft', 'snowshovel', 'brushsnow', 'skate']);
+const CLIENT_EMOTES = new Set([
+  '', 'sit', 'perform', 'dance', 'wave', 'clap', 'cheer', 'bow', 'sleep', 'pet_cat',
+  'laugh', 'shrug', 'sparkler', 'call_wave', 'call_charge', 'send_heart',
+  'high_five', 'wish', 'give_flower', 'polaroid_selfie',
+  'snowman', 'snowthrow', 'snowcraft', 'snowshovel', 'brushsnow', 'skate',
+]);
+const DUO_EMOTES = new Set(['high_five', 'hand_hold', 'polaroid_selfie']);
+const DUO_SOCIAL_ACT_KINDS = new Set(['high_five', 'polaroid_selfie']);
+const DUO_MEET_KINDS = new Set(['high_five', 'hand_hold', 'give_flower', 'polaroid_selfie']);
+const SOCIAL_ACT_KINDS = new Set(['high_five', 'wish', 'give_flower', 'send_heart', 'polaroid_selfie']);
+const CALL_WAVE_CD_MS = 1100;
+const SOCIAL_ACT_CD_MS = 850;
 const CAR_DRIVER_RE = /^rc:[sumndbg]:[0-9a-f]{6}$/;
 const SCOOTER_DRIVER_RE = /^rs:[0-9a-f]{6}$/;
 const TWO_WHEEL_DRIVER_RE = /^r[bs]:[0-9a-f]{6}$/;
 const RIDE_ACT_RE = /^(?:r[bs]:[0-9a-f]{6}|rc:[sumndbg]:[0-9a-f]{6})$/;
+const BENCH_SEAT_ACT_RE = /^sb:(-?\d{1,5})_(-?\d{1,5})$/;
+const occupiedBenchSeats = new Map(); // `${campus}|${seatId}` -> client
+
+function getCampusTileOrigin(campus) {
+  const camp = campus || 'xueyuanlu';
+  if (camp === 'shahe' || camp === 'hangzhou' || camp === 'baimahu') return [600, 600];
+  return [450, 660];
+}
+
+function parseBenchSeatWorldCoord(sid) {
+  const m = BENCH_SEAT_ACT_RE.exec(String(sid || ''));
+  if (!m) return null;
+  return { sx: Number(m[1]) * 0.25, sz: Number(m[2]) * 0.25 };
+}
+
+function releaseBenchSeat(c, clearAct = true) {
+  if (!c || !c.benchSeatKey) return;
+  const holder = occupiedBenchSeats.get(c.benchSeatKey);
+  if (holder === c) occupiedBenchSeats.delete(c.benchSeatKey);
+  const prevSid = c.benchSeatId || '';
+  c.benchSeatKey = '';
+  c.benchSeatId = '';
+  if (clearAct && prevSid && c.act === prevSid) {
+    c.act = '';
+    c.ver++;
+  }
+}
+
+// ========================
+// 自由双向牵手链系统（每人最多同时牵两只手 left/right；一人移动另一人跟随；两人同时移动则松手分开）
+// ========================
+const HAND_HOLD_MAX_DIST_M = 4.8;
+const HAND_HOLD_MAX_CHAIN = 8;
+const HAND_HOLD_MOVE_EXPIRE_MS = 750;
+
+function isClientOnIce(c) {
+  return Boolean(c && c.snowMode && (c.onIce || c.act === 'skate'));
+}
+
+function ensureHands(c) {
+  if (!c) return null;
+  if (!c.hands) {
+    c.hands = { left: 0, right: 0, moving: false, lastMoveAt: 0, anchorId: 0, moverId: 0 };
+  }
+  return c.hands;
+}
+
+function getHandCount(c) {
+  if (!c || !c.hands) return 0;
+  return (c.hands.left > 0 ? 1 : 0) + (c.hands.right > 0 ? 1 : 0);
+}
+
+function getHandChain(startCli) {
+  if (!startCli || startCli.dead || !startCli.ready) return [];
+  const h0 = startCli.hands;
+  if (!h0 || (!h0.left && !h0.right)) return [startCli];
+  const camp = startCli.campus || 'xueyuanlu';
+  // 先向左找到链首
+  let cur = startCli;
+  const seenL = new Set([cur.id]);
+  while (cur.hands && cur.hands.left > 0) {
+    const prev = clientsById.get(cur.hands.left);
+    if (!prev || prev.dead || !prev.ready || (prev.campus || 'xueyuanlu') !== camp || !prev.hands || prev.hands.right !== cur.id || seenL.has(prev.id)) {
+      cur.hands.left = 0;
+      break;
+    }
+    seenL.add(prev.id);
+    cur = prev;
+  }
+  // 从链首向右收集整条有序链
+  const out = [];
+  const seenR = new Set();
+  while (cur && !seenR.has(cur.id)) {
+    seenR.add(cur.id);
+    out.push(cur);
+    if (!cur.hands || !(cur.hands.right > 0)) break;
+    const nxt = clientsById.get(cur.hands.right);
+    if (!nxt || nxt.dead || !nxt.ready || (nxt.campus || 'xueyuanlu') !== camp || !nxt.hands || nxt.hands.left !== cur.id || seenR.has(nxt.id)) {
+      cur.hands.right = 0;
+      break;
+    }
+    cur = nxt;
+  }
+  return out;
+}
+
+function reverseHandChain(chain) {
+  for (let i = 0; i < chain.length; i++) {
+    const h = ensureHands(chain[i]);
+    const tmp = h.left;
+    h.left = h.right;
+    h.right = tmp;
+  }
+}
+
+function syncHandComponent(chain, now = Date.now()) {
+  if (!chain || !chain.length) return;
+  if (chain.length === 1) {
+    const c = chain[0];
+    const h = ensureHands(c);
+    h.left = 0;
+    h.right = 0;
+    h.anchorId = 0;
+    h.moverId = 0;
+    h.moving = false;
+    c.nv++;
+    send(c, { t: 'hh_state', left: 0, right: 0, anchorId: 0, moverId: 0, chain: [], chainSnow: [] });
+    return;
+  }
+  let mover = null;
+  for (let i = 0; i < chain.length; i++) {
+    const h = ensureHands(chain[i]);
+    if (h.moving && now - h.lastMoveAt <= HAND_HOLD_MOVE_EXPIRE_MS) {
+      mover = chain[i];
+      break;
+    }
+  }
+  const chainIds = chain.map((n) => n.id);
+  const chainSnow = chain.map((n) => (n.snowMode ? 1 : 0));
+  const idSet = new Set(chainIds);
+  let anchorId = mover ? mover.id : 0;
+  if (!anchorId) {
+    for (let i = 0; i < chain.length; i++) {
+      const a = chain[i].hands?.anchorId || 0;
+      if (a && idSet.has(a)) { anchorId = a; break; }
+    }
+    if (!anchorId) anchorId = chain[0].id;
+  }
+  const moverId = mover ? mover.id : 0;
+  for (let i = 0; i < chain.length; i++) {
+    const n = chain[i];
+    const h = ensureHands(n);
+    h.anchorId = anchorId;
+    h.moverId = moverId;
+    n.nv++;
+    send(n, {
+      t: 'hh_state',
+      left: h.left,
+      right: h.right,
+      anchorId,
+      moverId,
+      chain: chainIds,
+      chainSnow,
+    });
+  }
+}
+
+function unlinkHandPair(a, b, reason = 'released', now = Date.now(), notify = true) {
+  if (!a || !b) return false;
+  const ha = a.hands;
+  const hb = b.hands;
+  let removed = false;
+  if (ha && ha.right === b.id) { ha.right = 0; removed = true; }
+  if (ha && ha.left === b.id) { ha.left = 0; removed = true; }
+  if (hb && hb.left === a.id) { hb.left = 0; removed = true; }
+  if (hb && hb.right === a.id) { hb.right = 0; removed = true; }
+  if (!removed) return false;
+  if (notify) {
+    if (!a.dead) send(a, { t: 'hh_break', reason, withId: b.id });
+    if (!b.dead) send(b, { t: 'hh_break', reason, withId: a.id });
+  }
+  if (!a.dead && a.ready) syncHandComponent(getHandChain(a), now);
+  if (!b.dead && b.ready) syncHandComponent(getHandChain(b), now);
+  return true;
+}
+
+function releaseAllHands(c, reason = 'released', now = Date.now(), targetId = 0) {
+  if (!c || !c.hands) return false;
+  const h = c.hands;
+  const lId = h.left || 0;
+  const rId = h.right || 0;
+  if (!lId && !rId) return false;
+  if (targetId > 0) {
+    const other = (lId === targetId || rId === targetId) ? clientsById.get(targetId) : null;
+    if (other) return unlinkHandPair(c, other, reason, now, true);
+    if (lId === targetId) h.left = 0;
+    if (rId === targetId) h.right = 0;
+    if (!c.dead && c.ready) syncHandComponent(getHandChain(c), now);
+    return true;
+  }
+  const neighbors = [];
+  if (lId > 0) {
+    const lCli = clientsById.get(lId);
+    if (lCli && lCli.hands && lCli.hands.right === c.id) lCli.hands.right = 0;
+    if (lCli) neighbors.push(lCli);
+  }
+  if (rId > 0) {
+    const rCli = clientsById.get(rId);
+    if (rCli && rCli.hands && rCli.hands.left === c.id) rCli.hands.left = 0;
+    if (rCli) neighbors.push(rCli);
+  }
+  h.left = 0;
+  h.right = 0;
+  h.moving = false;
+  h.anchorId = 0;
+  h.moverId = 0;
+  c.nv++;
+  if (!c.dead) {
+    send(c, { t: 'hh_break', reason, withId: 0 });
+    send(c, { t: 'hh_state', left: 0, right: 0, anchorId: 0, moverId: 0, chain: [], chainSnow: [] });
+  }
+  for (let i = 0; i < neighbors.length; i++) {
+    const nb = neighbors[i];
+    if (!nb.dead) send(nb, { t: 'hh_break', reason, withId: c.id });
+    if (!nb.dead && nb.ready) syncHandComponent(getHandChain(nb), now);
+  }
+  return true;
+}
+
+function handleHandHoldRequest(c, target, now = Date.now()) {
+  if (!c || !c.ready || c.dead) return;
+  if (c.ridingDriverId || getDriverMaxSeats(c.act, c) > 0) {
+    return send(c, { t: 'hh_err', m: '骑行或乘车时无法牵手' });
+  }
+  if (c.patrol && (c.patrol.smokingUntil > now || c.patrol.faintUntil > now || c.patrol.flyActive || c.patrol.carryPartnerId > 0 || c.patrol.carriedById > 0)) {
+    return send(c, { t: 'hh_err', m: '当前状态无法地面牵手' });
+  }
+  const hc = ensureHands(c);
+  if (getHandCount(c) >= 2) {
+    return send(c, { t: 'hh_err', m: '一个人最多同时牵两只手，请先松手' });
+  }
+  if (!target || target.dead || !target.ready) {
+    return send(c, { t: 'hh_err', m: '附近无可牵手同学' });
+  }
+  if (target === c || (target.user && c.user && target.user.id === c.user.id)) {
+    return send(c, { t: 'hh_err', m: '不能牵自己的手' });
+  }
+  if ((target.campus || 'xueyuanlu') !== (c.campus || 'xueyuanlu')) {
+    return send(c, { t: 'hh_err', m: '不在同一校区' });
+  }
+  if (target.ridingDriverId || getDriverMaxSeats(target.act, target) > 0) {
+    return send(c, { t: 'hh_err', m: '对方正在骑行中' });
+  }
+  if (target.patrol && (target.patrol.smokingUntil > now || target.patrol.faintUntil > now || target.patrol.flyActive || target.patrol.carryPartnerId > 0 || target.patrol.carriedById > 0)) {
+    return send(c, { t: 'hh_err', m: '对方当前无法牵手' });
+  }
+  const ht = ensureHands(target);
+  if (hc.left === target.id || hc.right === target.id) {
+    return send(c, { t: 'hh_err', m: '已经牵着手啦' });
+  }
+  if (getHandCount(target) >= 2) {
+    return send(c, { t: 'hh_err', m: '对方两只手都已经牵满啦' });
+  }
+  const [ox, oz] = getCampusTileOrigin(c.campus || 'xueyuanlu');
+  const dist = Math.hypot((c.x - target.x) * 1.5, (c.y - target.y) * 1.5);
+  if (dist > HAND_HOLD_MAX_DIST_M) {
+    return send(c, { t: 'hh_err', m: '距离太远，走近一点再牵手' });
+  }
+  if (Math.abs((c.patrol?.elevDm || 0) - (target.patrol?.elevDm || 0)) > 35) {
+    return send(c, { t: 'hh_err', m: '高度差太大，走近一点再牵手' });
+  }
+  const chainA = getHandChain(c);
+  const chainB = getHandChain(target);
+  if (chainA.some((n) => n.id === target.id)) {
+    return send(c, { t: 'hh_err', m: '已在同一牵手队伍中' });
+  }
+  if (chainA.length + chainB.length > HAND_HOLD_MAX_CHAIN) {
+    return send(c, { t: 'hh_err', m: `牵手队伍已达上限（最多 ${HAND_HOLD_MAX_CHAIN} 人）` });
+  }
+  // 冰面牵手校验：任一方已在冰面上时，双方（含链内成员）均须开启下雪模式才可牵手上冰
+  const anyIceInA = chainA.some(isClientOnIce);
+  const anyIceInB = chainB.some(isClientOnIce);
+  if (anyIceInA && chainB.some((n) => !n.snowMode)) {
+    return send(c, { t: 'hh_err', m: '对方未开启下雪模式，无法牵手上冰' });
+  }
+  if (anyIceInB && chainA.some((n) => !n.snowMode)) {
+    return send(c, { t: 'hh_err', m: '请先开启下雪模式，再上冰牵手' });
+  }
+
+  releaseBenchSeat(c, true);
+  releaseBenchSeat(target, true);
+
+  // 保证链中每一条边严格为 left <-> right，绝不交叉扭臂
+  if (hc.right === 0) {
+    if (ht.left !== 0) reverseHandChain(chainB);
+    hc.right = target.id;
+    ht.left = c.id;
+  } else {
+    if (ht.right !== 0) reverseHandChain(chainB);
+    hc.left = target.id;
+    ht.right = c.id;
+  }
+
+  const merged = getHandChain(c);
+  for (let i = 0; i < merged.length; i++) {
+    const hn = ensureHands(merged[i]);
+    hn.moving = false;
+    hn.anchorId = c.id;
+    hn.moverId = 0;
+  }
+  // 将被牵方同步至发起方邻近格子确保同格 AOI 可见
+  if (target.x !== c.x || target.y !== c.y) {
+    target.x = c.x;
+    target.y = c.y;
+    target.f = c.f;
+    target.ver++;
+    place(target, target.x, target.y);
+  }
+  syncHandComponent(merged, now);
+  send(c, { t: 'hh_linked', partnerId: target.id, partnerUid: target.user ? target.user.id : 0 });
+  send(target, { t: 'hh_linked', partnerId: c.id, partnerUid: c.user ? c.user.id : 0 });
+}
+
+function handleHandHoldMoveInput(c, isMoving, now = Date.now()) {
+  if (!c || !c.ready || c.dead) return;
+  const hc = ensureHands(c);
+  const prevMoving = !!hc.moving;
+  hc.moving = !!isMoving;
+  if (hc.moving) hc.lastMoveAt = now;
+  if (getHandCount(c) === 0) return;
+
+  const chain = getHandChain(c);
+  if (chain.length < 2) return;
+
+  for (let i = 0; i < chain.length; i++) {
+    const hn = ensureHands(chain[i]);
+    if (hn.moving && now - hn.lastMoveAt > HAND_HOLD_MOVE_EXPIRE_MS) {
+      hn.moving = false;
+    }
+  }
+
+  const movers = chain.filter((n) => n.hands && n.hands.moving);
+  if (movers.length >= 2) {
+    // 两人同时移动 → 牵着的手自动分开！
+    let brokeAny = false;
+    for (let i = 0; i < chain.length - 1; i++) {
+      const u = chain[i];
+      const v = chain[i + 1];
+      if (u.hands?.moving && v.hands?.moving) {
+        if (unlinkHandPair(u, v, 'both_moved', now, true)) brokeAny = true;
+      }
+    }
+    // 3+ 人链若两端同时向反方向动（中间人未动），断开新移动者与相邻者的手防止拉扯
+    if (!brokeAny) {
+      const cIdx = chain.findIndex((n) => n.id === c.id);
+      const otherMoverIdx = chain.findIndex((n) => n.id !== c.id && n.hands?.moving);
+      if (cIdx >= 0 && otherMoverIdx >= 0) {
+        const nb = otherMoverIdx > cIdx ? chain[cIdx + 1] : chain[cIdx - 1];
+        if (nb) unlinkHandPair(c, nb, 'both_moved', now, true);
+      }
+    }
+    return;
+  }
+
+  const nextMoverId = movers.length === 1 ? movers[0].id : 0;
+  if (hc.moverId !== nextMoverId || (prevMoving !== hc.moving && nextMoverId !== hc.moverId)) {
+    syncHandComponent(chain, now);
+  }
+}
+
+function propagateHandChainPosition(mover, now = Date.now()) {
+  if (!mover || getHandCount(mover) === 0) return;
+  const h = mover.hands;
+  if (!h || (h.moverId !== mover.id && h.anchorId !== mover.id)) return;
+  let chain = getHandChain(mover);
+  if (chain.length < 2) return;
+  // 携手上冰规则：领走方踏上结冰湖面时，链内所有随行者必须同样开启下雪模式；未开启下雪者松手留在岸边，绝不拖入水面！
+  if (isClientOnIce(mover)) {
+    const mIdx = chain.indexOf(mover);
+    if (mIdx >= 0) {
+      let split = false;
+      for (let i = mIdx + 1; i < chain.length; i++) {
+        if (!chain[i].snowMode) {
+          unlinkHandPair(chain[i - 1], chain[i], 'ice_no_snow', now, true);
+          split = true;
+          break;
+        }
+      }
+      for (let i = mIdx - 1; i >= 0; i--) {
+        if (!chain[i].snowMode) {
+          unlinkHandPair(chain[i], chain[i + 1], 'ice_no_snow', now, true);
+          split = true;
+          break;
+        }
+      }
+      if (split) {
+        chain = getHandChain(mover);
+        if (chain.length < 2) return;
+      }
+    }
+  }
+  for (let i = 0; i < chain.length; i++) {
+    const p = chain[i];
+    if (p === mover || p.dead) continue;
+    if (p.x !== mover.x || p.y !== mover.y || p.f !== mover.f || (p.patrol && mover.patrol && p.patrol.elevDm !== mover.patrol.elevDm)) {
+      p.x = mover.x;
+      p.y = mover.y;
+      p.f = mover.f;
+      if (p.patrol && mover.patrol) p.patrol.elevDm = mover.patrol.elevDm || 0;
+      p.ver++;
+      place(p, p.x, p.y);
+    }
+  }
+}
+
+function tickHandChains(now) {
+  for (const c of [...clients]) {
+    if (c.dead || !c.ready || !c.hands) continue;
+    if (c.hands.moving && now - c.hands.lastMoveAt > HAND_HOLD_MOVE_EXPIRE_MS) {
+      c.hands.moving = false;
+      if (getHandCount(c) > 0 && c.hands.moverId === c.id) {
+        syncHandComponent(getHandChain(c), now);
+      }
+    }
+  }
+}
 const normClientEmote = (v, { allowRide = true } = {}) => {
   const s = String(v == null ? '' : v).trim().toLowerCase();
   if (CLIENT_EMOTES.has(s)) return s;
@@ -505,11 +952,11 @@ function broadcastVehicleRoster(driver) {
   pruneDriverPassengers(driver);
   const max = getDriverMaxSeats(driver.act, driver);
   if (max <= 0) return;
-  const seats = [{ id: driver.id, n: driver.name, seat: 0 }];
+  const seats = [{ id: driver.id, uid: driver.user ? driver.user.id : 0, gid: driver.gid || '', n: '', seat: 0 }];
   for (let i = 0; i < driver.carPassengers.length; i++) {
     const p = driver.carPassengers[i];
     const cli = clientsById.get(p.id);
-    if (cli && !cli.dead) seats.push({ id: cli.id, n: cli.name, seat: p.seat });
+    if (cli && !cli.dead) seats.push({ id: cli.id, uid: cli.user ? cli.user.id : 0, gid: cli.gid || '', n: '', seat: p.seat });
   }
   const pkt = { t: 'vseats', d: driver.id, a: driver.act, max, count: seats.length, seats };
   send(driver, pkt);
@@ -590,16 +1037,39 @@ function leaveVcRoom(c) {
     else broadcastVcRoom(r);
   }
   c.vcRoom = null;
+  c.vstudy = null;
+}
+
+function packClientStudyState(st) {
+  if (!st) return null;
+  const activeBubble = st.bubbleId && (!st.bubbleAt || (Date.now() - Number(st.bubbleAt)) < STUDY_BUBBLE_TTL_MS)
+    ? String(st.bubbleId)
+    : '';
+  return {
+    p: st.phase || 'idle',
+    e: Number(st.endsAt || 0),
+    d: Number(st.durMin || 25),
+    n: Number(st.done || 0),
+    g: Number(st.goal || 4),
+    aw: st.away ? 1 : 0,
+    dc: Number(st.distractCount || 0),
+    tg: Array.isArray(st.tags) ? st.tags : [],
+    s: st.seatId || '',
+    bb: activeBubble,
+  };
 }
 
 function broadcastVcRoom(room) {
   dirtyVcRooms.delete(room);
   const set = vcRooms.get(room);
   if (!set || !set.size) return;
+  const isStudyRoom = isStudyCapableRoom(room);
   const members = [];
   for (const o of set) {
     if (!o.dead && o.user) {
-      members.push([o.id, o.user.id, o.name, o.skin || 0, o.vx || 0, o.vz || 0, o.vf || 0, o.vact || '']);
+      const row = [o.id, o.user.id, '', o.skin || 0, o.vx || 0, o.vz || 0, o.vf || 0, o.vact || '', o.pixelId || o.gid || ''];
+      if (isStudyRoom) row.push(packClientStudyState(o.vstudy));
+      members.push(row);
     }
   }
   for (const c of set) {
@@ -660,7 +1130,9 @@ function kill(c, code = 1000) {
     patrol.stopCarry(c, now, { clientsById, sendFn: send, reason: 'disconnect' });
     patrol.onDisconnect(c, now);
   }
+  releaseAllHands(c, 'disconnect', now);
   removeParkedPatrolBike(c.id, true);
+  releaseBenchSeat(c, false);
   clients.delete(c);
   clientsById.delete(c.id);
   delUserClient(c);
@@ -695,55 +1167,63 @@ function onText(c, text) {
   if (m.t === 'pm') return void onPrivateMsg(c, m, now);
   if (m.t === 'pm_check') return onPrivateCheck(c, m);
   if (m.t === 'ol') return onOnlineList(c);
-  if (m.t === 'sign') {  // 举牌：一句话（最多 20 字）一直举在身边，空字符串=放下；不存档（仅已通过北航身份认证用户可举牌）
-    if (!c.ready || !c.user || !api0) return;
+  if (m.t === 'sign') {  // 自定义举牌已关闭（仅保留空字符串放下清理兼容）
+    if (!c.ready) return;
     const raw = String(m.s == null ? '' : m.s).trim();
     if (!raw) { c.sign = ''; c.nv++; return; }
-    const vs = getClientVStatus(c);
-    if (vs !== 'student' && vs !== 'alumni') {
-      return send(c, {
-        t: 'e',
-        code: 'need_verify',
-        v: vs,
-        m: vs === 'pending'
-          ? '你的校园身份认证正在审核中，通过后即可在世界频道发言或举牌'
-          : '未认证账号不能在世界频道发言或举牌，请先完成北航校园身份认证',
-      });
+    return send(c, { t: 'e', m: '自定义举牌已关闭' });
+  }
+  if (m.t === 'skin') {
+    if (c.user && api0 && api0.skinOf) {
+      c.skin = api0.skinOf(c.user.id) || null;
+      c.nv++;
+      if (c.vcRoom) broadcastVcRoom(c.vcRoom);
+    } else if (!c.user && typeof m.o === 'string' && (
+      /^o:\d{1,2}:[0-9a-f]{0,6}:[0-9a-f]{0,6}:[0-9a-f]{0,6}$/i.test(m.o) ||
+      /^w3:[0-9a-z]{9}(?::[0-9a-f]{6}){8}$/i.test(m.o)
+    )) {
+      // 游客临时换装仅在当次联机内存中广播，不落库持久化
+      c.skin = m.o.toLowerCase();
+      c.nv++;
     }
-    if (c.sayInFlight || now - c.lastSay < api0.CFG.sayGapMs) return send(c, { t: 'e', m: '操作太快了' });
-    c.sayInFlight = true;
-    const checkPromise = api0.sayAsync
-      ? api0.sayAsync(raw.slice(0, 20), { maxLen: 20, subject: '举牌内容', userId: c.user.id, userName: c.name })
-      : Promise.resolve(api0.say(raw.slice(0, 20)));
-    checkPromise.then((r) => {
-      c.sayInFlight = false;
-      if (c.dead || !c.ready || !c.user || !r) return;
-      if (r.err) return send(c, { t: 'e', m: r.err });
-      c.lastSay = Date.now(); c.sign = r.text.slice(0, 20); c.nv++;
-      if (api0.analytics) api0.analytics.recordFeature('chat_sign', { userId: c.user.id, vid: c.vid || '', ip: c.ip || '', ua: c.ua || '' });
-    }).catch(() => { c.sayInFlight = false; });
     return;
   }
-  if (m.t === 'skin') { if (c.user && api0 && api0.skinOf) { c.skin = api0.skinOf(c.user.id) || null; c.nv++; if (c.vcRoom) broadcastVcRoom(c.vcRoom); } return; }  // 玩家换了外观：重新读库，附近的人会收到新哈希
+  if (m.t === 'pid') {
+    // 游客当次会话内临时修改/随机特殊符号像素 ID（仅内存态广播，不落库）
+    if (!c.user && typeof m.pid === 'string') {
+      const norm = normalizePixelId(m.pid);
+      if (norm.ok) {
+        c.pixelId = norm.value;
+        c.nv++;
+        send(c, { t: 'pid_sync', pid: c.pixelId });
+      }
+    }
+    return;
+  }
   if (m.t === 'patrol_arrest') {
     if (c.ready && patrol) {
       patrol.handleArrest(c, clientsById.get(Number(m.id)), now, {
-        getClientVStatus,
-        ejectAllPassengers,
-        leavePassengerSeat,
         sendFn: send,
       });
     }
     return;
   }
   if (m.t === 'patrol_smoke') {
-    if (c.ready && patrol) patrol.handleSmokeStart(c, now, send);
+    if (c.ready && patrol) {
+      releaseAllHands(c, 'busy', now);
+      releaseBenchSeat(c, true);
+      patrol.handleSmokeStart(c, now, send);
+    }
     return;
   }
   if (m.t === 'patrol_fly') {
     if (c.ready && patrol) {
+      if (m.on) {
+        releaseAllHands(c, 'fly', now);
+        releaseBenchSeat(c, true);
+      }
       patrol.handleFlyToggle(c, !!m.on, now, send);
-      if (c.patrol && c.patrol.carryPartnerId > 0 && !c.patrol.flyActive) {
+      if (c.patrol && c.patrol.carryPartnerId > 0 && !c.patrol.flyActive && c.patrol.carryMode !== 'walk') {
         patrol.stopCarry(c, now, { clientsById, sendFn: send, reason: 'buff_off' });
       }
     }
@@ -757,25 +1237,345 @@ function onText(c, text) {
   }
   if (m.t === 'patrol_faint') {
     if (c.ready && patrol) {
+      releaseAllHands(c, 'faint', now);
+      releaseBenchSeat(c, true);
       patrol.stopCarry(c, now, { clientsById, sendFn: send, reason: 'faint' });
       patrol.handleFaint(c, now, send);
     }
     return;
   }
+  if (m.t === 'hh_req') {
+    if (c.ready) handleHandHoldRequest(c, clientsById.get(Number(m.id)), now);
+    return;
+  }
+  if (m.t === 'hh_release') {
+    if (c.ready) {
+      const relReason = m.reason === 'ice_no_snow' ? 'ice_no_snow' : 'released';
+      releaseAllHands(c, relReason, now, Number(m.id) || 0);
+    }
+    return;
+  }
+  if (m.t === 'hh_mov') {
+    if (c.ready) handleHandHoldMoveInput(c, !!m.m, now);
+    return;
+  }
+  if (m.t === 'snow_mode') {
+    const nextSn = !!m.on;
+    if (nextSn !== !!c.snowMode) {
+      c.snowMode = nextSn;
+      c.nv++;
+      if (!c.snowMode) {
+        c.onIce = false;
+        if (c.act === 'skate') { c.act = ''; c.ver++; }
+        if (getHandCount(c) > 0) {
+          const ch = getHandChain(c);
+          if (ch.some((n) => n !== c && isClientOnIce(n))) {
+            releaseAllHands(c, 'ice_no_snow', now);
+          } else {
+            syncHandComponent(ch, now);
+          }
+        }
+      } else if (getHandCount(c) > 0) {
+        syncHandComponent(getHandChain(c), now);
+      }
+    }
+    return;
+  }
   if (m.t === 'patrol_carry_req') {
     if (c.ready && patrol) {
-      patrol.handleCarryRequest(c, clientsById.get(Number(m.id)), now, { clientsById, sendFn: send, placeFn: place });
+      const walkMode = m.mode === 'walk';
+      const targetCli = clientsById.get(Number(m.id));
+      if (walkMode) {
+        releaseBenchSeat(c, true);
+        if (targetCli && !targetCli.dead) releaseBenchSeat(targetCli, true);
+      }
+      patrol.handleCarryRequest(c, targetCli, now, { clientsById, sendFn: send, placeFn: place, walkMode });
     }
     return;
   }
   if (m.t === 'patrol_carry_stop') {
     if (c.ready && patrol) {
+      // 飞行牵手期间，领飞方不可主动松手，仅允许被牵方主动脱离（落地停飞后由服务端自动结束牵手）
+      if (c.patrol && c.patrol.carryPartnerId > 0 && c.patrol.flyActive && c.patrol.carryMode !== 'walk') {
+        send(c, { t: 'patrol_err', m: '飞行牵手中不可主动松手，可平稳降落或由对方主动脱离' });
+        return;
+      }
       patrol.stopCarry(c, now, { clientsById, sendFn: send, reason: 'released' });
     }
     return;
   }
+  if (m.t === 'call_wave') {
+    if (!c.ready) return;
+    if (c.patrol && (c.patrol.smokingUntil > now || c.patrol.faintUntil > now)) return;
+    if (now - (c.lastCallWaveAt || 0) < CALL_WAVE_CD_MS) return;
+    c.lastCallWaveAt = now;
+    const camp = c.campus || 'xueyuanlu';
+    const [ox, oz] = getCampusTileOrigin(camp);
+    const baseWx = c.x * 1.5 - ox;
+    const baseWz = c.y * 1.5 - oz;
+    const reqWx = Number(m.wx);
+    const reqWz = Number(m.wz);
+    const reqWy = Number(m.wy);
+    const wx = Number.isFinite(reqWx) && Math.abs(reqWx - baseWx) <= 3.0 ? +reqWx.toFixed(2) : +baseWx.toFixed(2);
+    const wz = Number.isFinite(reqWz) && Math.abs(reqWz - baseWz) <= 3.0 ? +reqWz.toFixed(2) : +baseWz.toFixed(2);
+    const wy = Number.isFinite(reqWy) ? +Math.max(-5, Math.min(80, reqWy)).toFixed(2) : +((c.patrol?.elevDm || 0) * 0.1).toFixed(2);
+    const charged = m.charge ? 1 : 0;
+    const rangeM = charged ? 120 : 28;
+    const rangeM2 = rangeM * rangeM;
+    const pktBuf = encodeFrame({
+      t: 'call_wave',
+      id: c.id,
+      uid: c.user ? c.user.id : 0,
+      gid: c.pixelId || c.gid || '',
+      wx,
+      wy,
+      wz,
+      charge: charged,
+    });
+    for (const o of clients) {
+      if (o === c || o.dead || !o.ready || (o.campus || 'xueyuanlu') !== camp) continue;
+      const owx = o.x * 1.5 - ox;
+      const owz = o.y * 1.5 - oz;
+      const dx = owx - wx;
+      const dz = owz - wz;
+      if (dx * dx + dz * dz <= rangeM2) {
+        sendRaw(o, pktBuf);
+      }
+    }
+    return;
+  }
+  if (m.t === 'jump_act') {
+    if (!c.ready) return;
+    if (c.ridingDriverId || (c.act && RIDE_ACT_RE.test(c.act))) return;
+    if (c.patrol && (c.patrol.smokingUntil > now || c.patrol.faintUntil > now || c.patrol.carriedById > 0 || c.patrol.flyActive)) return;
+    const kind = Number(m.k) === 2 ? 2 : (Number(m.k) === 3 ? 3 : 1);
+    if (kind === 2) {
+      if (now - (c.lastDoubleJumpAt || 0) < 260) return;
+      c.lastDoubleJumpAt = now;
+    } else {
+      if (now - (c.lastSingleJumpAt || 0) < 180) return;
+      c.lastSingleJumpAt = now;
+    }
+    const camp = c.campus || 'xueyuanlu';
+    const [ox, oz] = getCampusTileOrigin(camp);
+    const baseWx = c.x * 1.5 - ox;
+    const baseWz = c.y * 1.5 - oz;
+    const reqWx = Number(m.wx);
+    const reqWz = Number(m.wz);
+    const reqWy = Number(m.wy);
+    const wx = Number.isFinite(reqWx) && Math.abs(reqWx - baseWx) <= 4.5 ? +reqWx.toFixed(2) : +baseWx.toFixed(2);
+    const wz = Number.isFinite(reqWz) && Math.abs(reqWz - baseWz) <= 4.5 ? +reqWz.toFixed(2) : +baseWz.toFixed(2);
+    const wy = Number.isFinite(reqWy) ? +Math.max(-5, Math.min(55, reqWy)).toFixed(2) : +((c.patrol?.elevDm || 0) * 0.1).toFixed(2);
+    const rawVy = Number(m.vy);
+    const defaultVy = kind === 2 ? 6.4 : (kind === 3 ? 8.0 : 8.8);
+    const vy = Number.isFinite(rawVy) ? +Math.max(4, Math.min(15, rawVy)).toFixed(2) : defaultVy;
+    const rawVx = Number(m.vx);
+    const rawVz = Number(m.vz);
+    const vx = Number.isFinite(rawVx) ? +Math.max(-12, Math.min(12, rawVx)).toFixed(2) : 0;
+    const vz = Number.isFinite(rawVz) ? +Math.max(-12, Math.min(12, rawVz)).toFixed(2) : 0;
+    const lead = Number(m.lead) < 0 ? -1 : 1;
+    const reqYaw = Number(m.yaw);
+    const yaw = Number.isFinite(reqYaw) ? +reqYaw.toFixed(3) : 0;
+    if (c.patrol) {
+      const elevDm = Math.max(0, Math.min(550, Math.round(wy * 10)));
+      if (elevDm >= 4 && elevDm > (c.patrol.elevDm || 0)) {
+        c.patrol.elevDm = elevDm;
+      }
+      if (kind === 2 || elevDm >= 25) c.patrol.lastAirborneAt = now;
+    }
+    const pktObj = {
+      t: 'jump_act',
+      id: c.id,
+      k: kind,
+      lead,
+      wx,
+      wy,
+      wz,
+      yaw,
+      vy,
+    };
+    if (Math.abs(vx) > 0.04 || Math.abs(vz) > 0.04) {
+      pktObj.vx = vx;
+      pktObj.vz = vz;
+    }
+    const pktBuf = encodeFrame(pktObj);
+    const near = gather(c);
+    for (let i = 0; i < near.length; i++) {
+      sendRaw(near[i], pktBuf);
+    }
+    return;
+  }
+  if (m.t === 'duo_meet') {
+    if (!c.ready) return;
+    if (c.patrol && (c.patrol.smokingUntil > now || c.patrol.faintUntil > now || c.patrol.carriedById > 0)) return;
+    if (c.ridingDriverId || CAR_DRIVER_RE.test(c.act || '')) return;
+    if (now - (c.lastDuoMeetAt || 0) < 400) return;
+    const kind = String(m.kind || '').trim().toLowerCase();
+    if (!DUO_MEET_KINDS.has(kind)) return;
+    const toId = Number(m.to);
+    if (!Number.isInteger(toId) || toId <= 0 || toId === c.id) return;
+    const target = clientsById.get(toId);
+    const camp = c.campus || 'xueyuanlu';
+    if (
+      !target || target.dead || !target.ready ||
+      (target.campus || 'xueyuanlu') !== camp ||
+      (target.user && c.user && target.user.id === c.user.id) ||
+      target.ridingDriverId || CAR_DRIVER_RE.test(target.act || '') ||
+      (kind === 'hand_hold' && (getDriverMaxSeats(target.act, target) > 0 || getDriverMaxSeats(c.act, c) > 0)) ||
+      (target.patrol && (target.patrol.smokingUntil > now || target.patrol.faintUntil > now || target.patrol.flyActive || target.patrol.carriedById > 0))
+    ) {
+      return;
+    }
+    const [ox, oz] = getCampusTileOrigin(camp);
+    const baseAx = c.x * 1.5 - ox;
+    const baseAz = c.y * 1.5 - oz;
+    const baseBx = target.x * 1.5 - ox;
+    const baseBz = target.y * 1.5 - oz;
+    if (Math.hypot(baseBx - baseAx, baseBz - baseAz) > 8.5) return;
+    if (Math.abs((c.patrol?.elevDm || 0) - (target.patrol?.elevDm || 0)) > 35) return;
+
+    const reqAx = Number(m.ax), reqAz = Number(m.az);
+    const reqBx = Number(m.bx), reqBz = Number(m.bz);
+    if (!Number.isFinite(reqAx) || !Number.isFinite(reqAz) || !Number.isFinite(reqBx) || !Number.isFinite(reqBz)) return;
+    // 防穿墙/瞬移作弊：双方目标落点均须位于两人当前位置 4.5m 以内
+    if (Math.hypot(reqAx - baseAx, reqAz - baseAz) > 5.0) return;
+    if (Math.hypot(reqBx - baseBx, reqBz - baseBz) > 5.0) return;
+
+    c.lastDuoMeetAt = now;
+    const yawA = Number.isFinite(Number(m.yawA)) ? +Number(m.yawA).toFixed(3) : 0;
+    const yawB = Number.isFinite(Number(m.yawB)) ? +Number(m.yawB).toFixed(3) : 0;
+    const pkt = {
+      t: 'duo_meet',
+      kind,
+      from: c.id,
+      fromUid: c.user ? c.user.id : 0,
+      to: target.id,
+      toUid: target.user ? target.user.id : 0,
+      ax: +reqAx.toFixed(2),
+      az: +reqAz.toFixed(2),
+      bx: +reqBx.toFixed(2),
+      bz: +reqBz.toFixed(2),
+      yawA,
+      yawB,
+    };
+    const pktBuf = encodeFrame(pkt);
+    for (const o of clients) {
+      if (o.dead || !o.ready || (o.campus || 'xueyuanlu') !== camp) continue;
+      if (o === c || o === target || (Math.abs(o.x - c.x) <= CFG.radius && Math.abs(o.y - c.y) <= CFG.radius)) {
+        sendRaw(o, pktBuf);
+      }
+    }
+    return;
+  }
+  if (m.t === 'duo_ready') {
+    if (!c.ready) return;
+    const toId = Number(m.to);
+    if (!Number.isInteger(toId) || toId <= 0 || toId === c.id) return;
+    const initiator = clientsById.get(toId);
+    const camp = c.campus || 'xueyuanlu';
+    if (!initiator || initiator.dead || !initiator.ready || (initiator.campus || 'xueyuanlu') !== camp) return;
+    const [ox, oz] = getCampusTileOrigin(camp);
+    const baseX = c.x * 1.5 - ox;
+    const baseZ = c.y * 1.5 - oz;
+    const reqX = Number(m.x);
+    const reqZ = Number(m.z);
+    const rx = Number.isFinite(reqX) && Math.abs(reqX - baseX) <= 3.5 ? +reqX.toFixed(2) : +baseX.toFixed(2);
+    const rz = Number.isFinite(reqZ) && Math.abs(reqZ - baseZ) <= 3.5 ? +reqZ.toFixed(2) : +baseZ.toFixed(2);
+    send(initiator, {
+      t: 'duo_ready',
+      from: c.id,
+      kind: String(m.kind || '').trim().toLowerCase(),
+      x: rx,
+      z: rz,
+    });
+    return;
+  }
+  if (m.t === 'social_act') {
+    if (!c.ready) return;
+    if (c.patrol && (c.patrol.smokingUntil > now || c.patrol.faintUntil > now)) return;
+    if (c.ridingDriverId || CAR_DRIVER_RE.test(c.act || '')) return;
+    if (now - (c.lastSocialActAt || 0) < SOCIAL_ACT_CD_MS) return;
+    const kind = String(m.kind || '').trim().toLowerCase();
+    if (!SOCIAL_ACT_KINDS.has(kind)) return;
+    c.lastSocialActAt = now;
+
+    const camp = c.campus || 'xueyuanlu';
+    const [ox, oz] = getCampusTileOrigin(camp);
+    const baseFx = c.x * 1.5 - ox;
+    const baseFz = c.y * 1.5 - oz;
+    const reqFx = Number(m.fx);
+    const reqFz = Number(m.fz);
+    const reqFy = Number(m.fy);
+    const fx = Number.isFinite(reqFx) && Math.abs(reqFx - baseFx) <= 3.0 ? +reqFx.toFixed(2) : +baseFx.toFixed(2);
+    const fz = Number.isFinite(reqFz) && Math.abs(reqFz - baseFz) <= 3.0 ? +reqFz.toFixed(2) : +baseFz.toFixed(2);
+    const fy = Number.isFinite(reqFy) ? +Math.max(-5, Math.min(80, reqFy)).toFixed(2) : +((c.patrol?.elevDm || 0) * 0.1).toFixed(2);
+
+    let target = null;
+    const toId = Number(m.to);
+    if (Number.isInteger(toId) && toId > 0 && toId !== c.id) {
+      const cand = clientsById.get(toId);
+      if (
+        cand && !cand.dead && cand.ready &&
+        !(cand.user && c.user && cand.user.id === c.user.id) &&
+        (cand.campus || 'xueyuanlu') === camp &&
+        !cand.ridingDriverId && !CAR_DRIVER_RE.test(cand.act || '') &&
+        !(cand.patrol && (cand.patrol.smokingUntil > now || cand.patrol.faintUntil > now))
+      ) {
+        const tBaseX = cand.x * 1.5 - ox;
+        const tBaseZ = cand.y * 1.5 - oz;
+        const maxDist = kind === 'send_heart' ? 11.0 : 7.5;
+        if (Math.hypot(tBaseX - fx, tBaseZ - fz) <= maxDist) {
+          target = cand;
+        }
+      }
+    }
+    if (DUO_SOCIAL_ACT_KINDS.has(kind)) {
+      if (!target) {
+        return send(c, { t: 'e', m: '需要靠近或选中另一位玩家才能触发双人动作' });
+      }
+      c.duoActAllow = { kind, until: now + 3600 };
+      target.duoActAllow = { kind, until: now + 3600 };
+    }
+
+    const pkt = {
+      t: 'social_act',
+      kind,
+      from: c.id,
+      fromUid: c.user ? c.user.id : 0,
+      fromGid: c.pixelId || c.gid || '',
+      to: target ? target.id : 0,
+      toUid: (target && target.user) ? target.user.id : 0,
+      fx,
+      fy,
+      fz,
+    };
+    if (Number.isFinite(Number(m.yaw))) {
+      pkt.yaw = +Number(m.yaw).toFixed(3);
+    }
+    if (target) {
+      const tBaseX = target.x * 1.5 - ox;
+      const tBaseZ = target.y * 1.5 - oz;
+      const reqTx = Number(m.tx);
+      const reqTz = Number(m.tz);
+      const reqTy = Number(m.ty);
+      pkt.tx = Number.isFinite(reqTx) && Math.abs(reqTx - tBaseX) <= 3.0 ? +reqTx.toFixed(2) : +tBaseX.toFixed(2);
+      pkt.tz = Number.isFinite(reqTz) && Math.abs(reqTz - tBaseZ) <= 3.0 ? +reqTz.toFixed(2) : +tBaseZ.toFixed(2);
+      pkt.ty = Number.isFinite(reqTy) ? +Math.max(-5, Math.min(80, reqTy)).toFixed(2) : +((target.patrol?.elevDm || 0) * 0.1).toFixed(2);
+    }
+    const pktBuf = encodeFrame(pkt);
+    for (const o of clients) {
+      if (o.dead || !o.ready || (o.campus || 'xueyuanlu') !== camp) continue;
+      if (o === c || o === target || (Math.abs(o.x - c.x) <= CFG.radius && Math.abs(o.y - c.y) <= CFG.radius)) {
+        sendRaw(o, pktBuf);
+      }
+    }
+    return;
+  }
   if (m.t === 'patrol_pound') {
-    if (c.ready && patrol) patrol.handlePoundStart(c, now, send);
+    if (c.ready && patrol) {
+      if (m.on !== false) releaseBenchSeat(c, true);
+      patrol.handlePoundStart(c, now, send, m.on);
+    }
     return;
   }
   if (m.t === 'patrol_claim_fly') {
@@ -783,7 +1583,7 @@ function onText(c, text) {
     return;
   }
   if (m.t === 'patrol_park_bike') {
-    if (!c.ready || !c.user || !patrol || !c.patrol) return;
+    if (!c.ready || !patrol || !c.patrol) return;
     const isGuard = Math.max(c.patrol.points || 0, c.patrol.totalCatches || 0) >= 50;
     if (!isGuard) return;
     if (now - (c.lastParkBikeAt || 0) < 1500) return;
@@ -800,7 +1600,8 @@ function onText(c, text) {
     removeParkedPatrolBike(c.id, true);
     const bike = {
       id: c.id,
-      ownerName: c.name || '校园卫士',
+      ownerUid: c.user ? c.user.id : 0,
+      ownerName: '',
       campus: camp,
       x: +bx.toFixed(2),
       y: +by.toFixed(2),
@@ -811,7 +1612,7 @@ function onText(c, text) {
     parkedPatrolBikes.set(c.id, bike);
     broadcastParkedBikePacket(camp, {
       t: 'patrol_bike_park',
-      bike: { id: bike.id, n: bike.ownerName, x: bike.x, y: bike.y, z: bike.z, yaw: bike.yaw, remMs: PATROL_PARK_TTL_MS },
+      bike: { id: bike.id, uid: bike.ownerUid, n: '', x: bike.x, y: bike.y, z: bike.z, yaw: bike.yaw, remMs: PATROL_PARK_TTL_MS },
     });
     return;
   }
@@ -819,15 +1620,57 @@ function onText(c, text) {
     removeParkedPatrolBike(c.id, true);
     return;
   }
+  if (m.t === 'seat_join') {
+    if (!c.ready) return;
+    releaseAllHands(c, 'sit', now);
+    const sid = String(m.sid == null ? '' : m.sid).trim().toLowerCase();
+    const coord = parseBenchSeatWorldCoord(sid);
+    if (!coord) return send(c, { t: 'seat_res', ok: false, reason: 'invalid', sid });
+    if (
+      c.ridingDriverId ||
+      getDriverMaxSeats(c.act, c) > 0 ||
+      (c.patrol && (c.patrol.smokingUntil > now || c.patrol.faintUntil > now || c.patrol.flyActive || c.patrol.carriedById > 0 || c.patrol.carryPartnerId > 0))
+    ) {
+      return send(c, { t: 'seat_res', ok: false, reason: 'busy', sid });
+    }
+    const camp = c.campus || 'xueyuanlu';
+    const [ox, oz] = getCampusTileOrigin(camp);
+    const cwx = c.x * 1.5 - ox;
+    const cwz = c.y * 1.5 - oz;
+    if (Math.hypot(coord.sx - cwx, coord.sz - cwz) > 9.0) {
+      return send(c, { t: 'seat_res', ok: false, reason: 'too_far', sid });
+    }
+    const key = `${camp}|${sid}`;
+    const holder = occupiedBenchSeats.get(key);
+    if (holder && holder !== c && !holder.dead && holder.ready && (holder.campus || 'xueyuanlu') === camp && holder.benchSeatKey === key) {
+      return send(c, { t: 'seat_res', ok: false, reason: 'occupied', sid, by: '', byUid: holder.user ? holder.user.id : 0 });
+    }
+    if (c.benchSeatKey && c.benchSeatKey !== key) {
+      releaseBenchSeat(c, false);
+    }
+    occupiedBenchSeats.set(key, c);
+    c.benchSeatKey = key;
+    c.benchSeatId = sid;
+    const tx = Math.max(0, Math.min(CFG.maxCoord, Math.round((coord.sx + ox) / 1.5)));
+    const ty = Math.max(0, Math.min(CFG.maxCoord, Math.round((coord.sz + oz) / 1.5)));
+    if (tx !== c.x || ty !== c.y) {
+      c.x = tx;
+      c.y = ty;
+      place(c, tx, ty);
+    }
+    c.act = sid;
+    c.ver++;
+    return send(c, { t: 'seat_res', ok: true, sid });
+  }
+  if (m.t === 'seat_leave') {
+    releaseBenchSeat(c, true);
+    return;
+  }
   if (m.t === 'vjoin_veh') {
     if (!c.ready) return;
-    if (c.patrol && c.patrol.noVehUntil > now) {
-      return send(c, { t: 'vseat', ok: false, reason: 'no_veh_ban', remMs: c.patrol.noVehUntil - now });
-    }
-    if (c.patrol && (c.patrol.alarmInZone || c.patrol.alarmUntil > now)) {
-      const remMs = Math.max(1000, c.patrol.alarmInZone ? 30000 : (c.patrol.alarmUntil - now));
-      return send(c, { t: 'vseat', ok: false, reason: 'alarm_no_veh', remMs });
-    }
+    releaseAllHands(c, 'vehicle', now);
+    if (patrol) patrol.stopCarry(c, now, { clientsById, sendFn: send, reason: 'vehicle' });
+    releaseBenchSeat(c, true);
     const drvId = Number(m.d);
     if (!Number.isInteger(drvId) || drvId <= 0 || drvId === c.id) {
       return send(c, { t: 'vseat', ok: false, reason: 'invalid' });
@@ -837,7 +1680,7 @@ function onText(c, text) {
       const max0 = drv0 ? getDriverMaxSeats(drv0.act) : 0;
       if (drv0 && !drv0.dead && max0 > 0) {
         pruneDriverPassengers(drv0);
-        return send(c, { t: 'vseat', ok: true, d: drv0.id, seat: c.ridingSeat, max: max0, count: 1 + drv0.carPassengers.length, a: drv0.act, dn: drv0.name });
+        return send(c, { t: 'vseat', ok: true, d: drv0.id, duid: drv0.user ? drv0.user.id : 0, seat: c.ridingSeat, max: max0, count: 1 + drv0.carPassengers.length, a: drv0.act, dn: '' });
       }
     }
     if (getDriverMaxSeats(c.act) > 0) {
@@ -875,7 +1718,7 @@ function onText(c, text) {
     c.f = drv.f;
     c.ver++;
     place(c, c.x, c.y);
-    send(c, { t: 'vseat', ok: true, d: drv.id, seat, max: maxSeats, count: 1 + drv.carPassengers.length, a: drv.act, dn: drv.name });
+    send(c, { t: 'vseat', ok: true, d: drv.id, duid: drv.user ? drv.user.id : 0, seat, max: maxSeats, count: 1 + drv.carPassengers.length, a: drv.act, dn: '' });
     broadcastVehicleRoster(drv);
     return;
   }
@@ -889,6 +1732,7 @@ function onText(c, text) {
     return;
   }
   if (m.t === 'snow') {
+    if (!SNOW_LIMITED_ACTIONS_ENABLED) return;
     if (!c.ready) return;
     if (normalizeCampusId(c.campus) !== 'xueyuanlu' || (c.x * 1.5 - 450) > 1050) {
       if (m.k === 'craft' || m.k === 'throw') sendClientSnowState(c, now);
@@ -1048,7 +1892,8 @@ function onText(c, text) {
         t: 'snow',
         k: 'throw',
         from: c.id,
-        fn: c.name || '同学',
+        fromUid: c.user ? c.user.id : 0,
+        fn: '',
         fx, fy, fz,
         to: toId,
         tx: +Math.max(-350, Math.min(1050, tx)).toFixed(2),
@@ -1064,13 +1909,22 @@ function onText(c, text) {
     if (!c.ready) return;
     if (c.patrol && (c.patrol.smokingUntil > now || c.patrol.faintUntil > now)) return;
     const rawA = String(m.a == null ? '' : m.a).trim().toLowerCase();
-    // 仅允许客户端维持已由服务端授权的 pound/fly/redcard，绝不允许凭空伪造受控动作
+    // 仅允许客户端维持已由服务端授权的 pound/fly/redcard 与双人动作，绝不允许凭空伪造受控动作
     let nextA = normClientEmote(rawA, { allowRide: true });
+    if (nextA !== null && DUO_SOCIAL_ACT_KINDS.has(nextA)) {
+      if (!c.duoActAllow || c.duoActAllow.kind !== nextA || now > c.duoActAllow.until) {
+        return;
+      }
+    }
     if (nextA === null) {
       if (rawA === 'pound' && c.act === 'pound') nextA = 'pound';
       else if (rawA === 'fly' && c.patrol && c.patrol.flyActive) nextA = 'fly';
       else if (rawA === 'redcard' && c.patrol && c.patrol.redCardUntil > now) nextA = 'redcard';
+      else if (c.benchSeatId && rawA === c.benchSeatId) nextA = c.benchSeatId;
       else return;
+    }
+    if (c.benchSeatId && nextA !== c.benchSeatId) {
+      releaseBenchSeat(c, false);
     }
     if (c.patrol && c.patrol.flyActive && nextA !== 'fly' && !RIDE_ACT_RE.test(nextA)) {
       return;
@@ -1082,30 +1936,93 @@ function onText(c, text) {
     if (c.carPassengers && c.carPassengers.length && (nextA !== c.act || getDriverMaxSeats(nextA, c) <= 1)) {
       ejectAllPassengers(c, 'driver_left');
     }
+    if (RIDE_ACT_RE.test(nextA)) {
+      releaseAllHands(c, 'vehicle', now);
+      if (patrol) patrol.stopCarry(c, now, { clientsById, sendFn: send, reason: 'vehicle' });
+    }
     if (nextA !== c.act) {
       c.act = nextA;
       c.ver++;
-      if (patrol) {
-        const res = patrol.onMoveOrAction(c, now, send);
-        if (res && res.forceDismount) {
-          c.act = '';
-          c.ver++;
-        }
-      }
+      if (patrol) patrol.onMoveOrAction(c, now, send);
     }
     return;
   }
   if (m.t === 'vact') {
     if (!c.user || !c.vcRoom) return;
-    const nextA = normClientEmote(m.a, { allowRide: false });
+    const rawVa = String(m.a == null ? '' : m.a).trim().toLowerCase();
+    const nextA = rawVa === 'hand_hold' ? 'hand_hold' : normClientEmote(rawVa, { allowRide: false });
     if (nextA === null) return;
+    if (DUO_EMOTES.has(nextA)) {
+      const rSet = vcRooms.get(c.vcRoom);
+      let hasOther = false;
+      if (rSet) {
+        for (const o of rSet) {
+          if (o !== c && !o.dead && (!o.user || !c.user || o.user.id !== c.user.id)) {
+            hasOther = true;
+            break;
+          }
+        }
+      }
+      if (!hasOther) return;
+    }
     if (nextA !== c.vact) { c.vact = nextA; broadcastVcRoom(c.vcRoom); }
+    return;
+  }
+  if (m.t === 'vstudy') {
+    if (!c.user) return;
+    const prev = c.vstudy || { phase: 'idle', endsAt: 0, durMin: 25, done: 0, goal: 4, away: false, awayPendingAt: 0, distractCount: 0, tags: [], seatId: '', bubbleId: '', bubbleAt: 0 };
+    const phaseRaw = String(m.p ?? prev.phase ?? 'idle').trim().toLowerCase();
+    const phase = (phaseRaw === 'focus' || phaseRaw === 'break') ? phaseRaw : 'idle';
+    const endsAt = phase === 'idle' ? 0 : Math.max(0, Math.min(now + 4 * 3600 * 1000, Math.round(Number(m.e ?? prev.endsAt) || 0)));
+    const durMin = Math.max(5, Math.min(120, Math.round(Number(m.d ?? prev.durMin) || 25)));
+    const done = Math.max(0, Math.min(99, Math.round(Number(m.n ?? prev.done) || 0)));
+    const goal = Math.max(1, Math.min(12, Math.round(Number(m.g ?? prev.goal) || 4)));
+    const distractCount = Math.max(0, Math.min(99, Math.round(Number(m.dc ?? prev.distractCount) || 0)));
+    let tags = prev.tags || [];
+    if (Array.isArray(m.tg)) {
+      tags = m.tg.map((x) => String(x || '').trim().toLowerCase()).filter((x) => VALID_STUDY_TAG_RE.test(x)).slice(0, 3);
+    }
+    const seatId = m.s !== undefined ? String(m.s || '').replace(/[^a-z0-9_-]/gi, '').slice(0, 24) : (prev.seatId || '');
+    let bubbleId = prev.bubbleId || '';
+    let bubbleAt = Number(prev.bubbleAt || 0);
+    if (m.bb !== undefined) {
+      const cand = String(m.bb || '').trim().toLowerCase();
+      if (VALID_STUDY_BUBBLES.has(cand)) {
+        bubbleId = cand;
+        bubbleAt = cand ? now : 0;
+      }
+    } else if (bubbleId && bubbleAt > 0 && now - bubbleAt >= STUDY_BUBBLE_TTL_MS) {
+      bubbleId = '';
+      bubbleAt = 0;
+    }
+    let away = prev.away;
+    let awayPendingAt = prev.awayPendingAt || 0;
+    if (phase !== 'focus') {
+      away = false;
+      awayPendingAt = 0;
+    } else if (m.h === true) {
+      if (!awayPendingAt) awayPendingAt = now;
+      if (m.aw === 1 || m.aw === true) away = true;
+    } else if (m.h === false) {
+      away = false;
+      awayPendingAt = 0;
+    } else if (m.aw !== undefined) {
+      away = Boolean(m.aw);
+      if (!away) awayPendingAt = 0;
+    }
+    c.vstudy = { phase, endsAt, durMin, done, goal, away, awayPendingAt, distractCount, tags, seatId, bubbleId, bubbleAt };
+    if (c.vcRoom && isStudyCapableRoom(c.vcRoom)) {
+      broadcastVcRoom(c.vcRoom);
+    }
     return;
   }
   if (m.t === 'vleave') { c.vact = ''; leaveVcRoom(c); return; }
   if (m.t === 'vjoin' || m.t === 'vmv') {
     if (!c.user) return;
     if (m.t === 'vjoin') {
+      releaseAllHands(c, 'vc_room', now);
+      if (patrol) patrol.stopCarry(c, now, { clientsById, sendFn: send, reason: 'vc_room' });
+      releaseBenchSeat(c, true);
       leavePassengerSeat(c, true);
       ejectAllPassengers(c, 'driver_left');
     }
@@ -1135,31 +2052,8 @@ function onText(c, text) {
     return;
   }
   if (m.t === 'vsay') {
-    if (!c.user || !c.vcRoom || !api0) return;
-    const vs = getClientVStatus(c);
-    if (vs !== 'student' && vs !== 'alumni') {
-      return send(c, { t: 'e', code: 'need_verify', v: vs, m: '仅限已通过北航校园身份认证的用户发言' });
-    }
-    if (c.sayInFlight || now - c.lastSay < api0.CFG.sayGapMs) return send(c, { t: 'e', m: '说得太快了' });
-    const vcRoomSnapshot = c.vcRoom;
-    c.sayInFlight = true;
-    const checkPromise = api0.sayAsync
-      ? api0.sayAsync(m.s, { userId: c.user.id, userName: c.name })
-      : Promise.resolve(api0.say(m.s));
-    checkPromise.then((r) => {
-      c.sayInFlight = false;
-      if (c.dead || !c.user || c.vcRoom !== vcRoomSnapshot || !r) return;
-      if (r.err) return send(c, { t: 'e', m: r.err });
-      const tsNow = Date.now();
-      c.lastSay = tsNow;
-      if (api0.analytics) api0.analytics.recordFeature('vc_chat', { userId: c.user.id, vid: c.vid || '', ip: c.ip || '', ua: c.ua || '' });
-      const set = vcRooms.get(vcRoomSnapshot);
-      if (set) {
-        const pkt = { t: 'vb', r: vcRoomSnapshot, id: c.id, uid: c.user.id, n: c.name, s: r.text, ts: tsNow };
-        for (const o of set) if (!o.dead) send(o, pkt);
-      }
-    }).catch(() => { c.sayInFlight = false; });
-    return;
+    // 社区与社团内已全面关闭聊天功能
+    return send(c, { t: 'e', m: '社区内已关闭聊天功能' });
   }
   if (m.t !== 'hi' && m.t !== 'mv') return;
   if (!okCoord(m.x) || !okCoord(m.y) || ![0, 1, 2, 3].includes(m.f)) return;
@@ -1167,21 +2061,20 @@ function onText(c, text) {
     c.zone = m.z.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 24);
   }
   const nextCampus = normalizeCampusId(m.c);
-  if (m.t === 'mv' && c.ready && patrol && patrol.shouldBlockNoVehicleZoneMove(c, nextCampus, m.x, m.y, now, send)) {
-    return;
-  }
   const campusChanged = nextCampus !== (c.campus || 'xueyuanlu');
   if (campusChanged) {
     c.lastTeleportAt = now;
+    releaseAllHands(c, 'campus_changed', now);
     if (patrol) patrol.stopCarry(c, now, { clientsById, sendFn: send, reason: 'campus_changed' });
     removeParkedPatrolBike(c.id, true);
+    releaseBenchSeat(c, true);
     leavePassengerSeat(c, true);
     ejectAllPassengers(c, 'driver_left');
     c.campus = nextCampus;
     c.ver++;
     place(c, m.x, m.y);
     send(c, { t: 'patrol_bikes_sync', list: listParkedPatrolBikes(nextCampus, now) });
-    if (nextCampus === 'xueyuanlu') {
+    if (SNOW_LIMITED_ACTIONS_ENABLED && nextCampus === 'xueyuanlu') {
       send(c, { t: 'snow_sync', list: listActiveSnowmen('xueyuanlu', now), hps: listSnowHpSnapshot('xueyuanlu') });
       sendClientSnowState(c, now);
     }
@@ -1194,24 +2087,68 @@ function onText(c, text) {
       send(c, {
         t: 'w',
         id: c.id,
+        uid: c.user ? c.user.id : 0,
+        gid: c.pixelId || c.gid || '',
+        pid: c.pixelId || '',
         c: readyCount(),
-        n: c.name,
-        cd: { world: CHAT_CD_MS.world, map: CHAT_CD_MS.map, nearby: 0, pm: 0 },
+        n: '',
+        cd: { world: CHAT_CD_MS.world, map: CHAT_CD_MS.map, nearby: CHAT_CD_MS.nearby, pm: 0 },
       });
       if (patrol) send(c, patrol.buildPrivatePacket(c, now));
       send(c, { t: 'patrol_bikes_sync', list: listParkedPatrolBikes(c.campus || 'xueyuanlu', now) });
-      if ((c.campus || 'xueyuanlu') === 'xueyuanlu') {
+      if (SNOW_LIMITED_ACTIONS_ENABLED && (c.campus || 'xueyuanlu') === 'xueyuanlu') {
         send(c, { t: 'snow_sync', list: listActiveSnowmen('xueyuanlu', now), hps: listSnowHpSnapshot('xueyuanlu') });
         sendClientSnowState(c, now);
       }
-      const curMapHist = mapChatHistory.get(c.campus || 'xueyuanlu') || [];
-      const initHist = chatHistory.concat(curMapHist).sort((a, b) => (a.ts || 0) - (b.ts || 0)).slice(-30);
-      if (initHist.length) send(c, { t: 'ch', list: initHist });
       if (!wasActive && c.user && c.user.id > 0) broadcastVcPresence(c.user.id, 1);
     }
   } else if (!c.ready) return;
+  if (m.sn !== undefined) {
+    const nextSn = !!m.sn;
+    if (nextSn !== !!c.snowMode) {
+      c.snowMode = nextSn;
+      c.nv++;
+      if (!c.snowMode) {
+        c.onIce = false;
+        if (c.act === 'skate') { c.act = ''; c.ver++; }
+      }
+      if (getHandCount(c) > 0) {
+        const ch = getHandChain(c);
+        if (!c.snowMode && ch.some((n) => n !== c && isClientOnIce(n))) {
+          releaseAllHands(c, 'ice_no_snow', now);
+        } else {
+          syncHandComponent(ch, now);
+        }
+      }
+    }
+  }
+  const prevOnIce = !!c.onIce;
+  if (m.ice !== undefined) {
+    const nextIce = !!(m.ice && c.snowMode);
+    if (nextIce !== prevOnIce) {
+      c.onIce = nextIce;
+      c.nv++;
+    }
+  } else if (!c.snowMode && c.onIce) {
+    c.onIce = false;
+    c.nv++;
+  }
   if (m.t === 'mv' && !campusChanged && Math.hypot(m.x - c.x, m.y - c.y) > 20) {
     c.lastTeleportAt = now;
+    releaseAllHands(c, 'teleport', now);
+  }
+  if (m.t === 'mv' && getHandCount(c) > 0) {
+    const movedTiles = m.x !== c.x || m.y !== c.y;
+    const explicitMi = m.mi !== undefined ? !!m.mi : movedTiles;
+    if (explicitMi) {
+      handleHandHoldMoveInput(c, true, now);
+    } else if (m.mi === 0 && c.hands && c.hands.moving) {
+      handleHandHoldMoveInput(c, false, now);
+    }
+    // 若仍处于跟随状态（由链内另一位活跃移动者带动），不接受跟随者旧坐标反向覆盖
+    if (getHandCount(c) > 0 && c.hands && c.hands.moverId > 0 && c.hands.moverId !== c.id) {
+      return;
+    }
   }
   if (c.ridingDriverId) {
     // 乘客位置严格跟随司机车体（AOI 同格防脱视野），不接受客户端反向覆盖坐标或动作
@@ -1239,16 +2176,34 @@ function onText(c, text) {
   let nextAct = c.act || '';
   if (m.a !== undefined) {
     const rawA = String(m.a == null ? '' : m.a).trim().toLowerCase();
-    const parsedA = normClientEmote(rawA, { allowRide: true });
+    let parsedA = normClientEmote(rawA, { allowRide: true });
+    if (parsedA !== null && DUO_SOCIAL_ACT_KINDS.has(parsedA)) {
+      if (!c.duoActAllow || c.duoActAllow.kind !== parsedA || now > c.duoActAllow.until) {
+        parsedA = '';
+      }
+    }
     if (parsedA !== null) nextAct = parsedA;
     else if (rawA === 'pound' && c.act === 'pound') nextAct = 'pound';
     else if (rawA === 'fly' && c.patrol && c.patrol.flyActive) nextAct = 'fly';
     else if (rawA === 'redcard' && c.patrol && c.patrol.redCardUntil > now) nextAct = 'redcard';
+    else if (c.benchSeatId && rawA === c.benchSeatId) nextAct = c.benchSeatId;
   }
+  if (nextAct === 'skate' && !c.snowMode) nextAct = '';
   if (c.patrol) {
     if (c.patrol.smokingUntil > now) nextAct = 'smoke';
     else if (c.patrol.faintUntil > now) nextAct = 'faint';
     else if (c.patrol.flyActive && !RIDE_ACT_RE.test(nextAct)) nextAct = 'fly';
+  }
+  if (c.benchSeatId) {
+    const seatCoord = parseBenchSeatWorldCoord(c.benchSeatId);
+    const [ox, oz] = getCampusTileOrigin(c.campus);
+    const mvWx = m.x * 1.5 - ox;
+    const mvWz = m.y * 1.5 - oz;
+    const movedAway = !seatCoord || Math.hypot(mvWx - seatCoord.sx, mvWz - seatCoord.sz) > 4.5;
+    if (nextAct !== c.benchSeatId || movedAway) {
+      releaseBenchSeat(c, false);
+      if (BENCH_SEAT_ACT_RE.test(nextAct)) nextAct = '';
+    }
   }
   const prevElev = c.patrol ? (c.patrol.elevDm || 0) : 0;
   // 非起飞状态将海拔限制在合理建筑/弹跳高度（≤28m），防止未起飞伪造 80m 高空漫步
@@ -1262,7 +2217,7 @@ function onText(c, text) {
   if (c.carPassengers && c.carPassengers.length && (nextAct !== c.act || getDriverMaxSeats(nextAct, c) <= 1)) {
     ejectAllPassengers(c, 'driver_left');
   }
-  if (m.x !== c.x || m.y !== c.y || m.f !== c.f || nextAct !== c.act || nextElev !== prevElev) {
+  if (m.x !== c.x || m.y !== c.y || m.f !== c.f || nextAct !== c.act || nextElev !== prevElev || (!!c.onIce !== prevOnIce)) {
     c.x = m.x; c.y = m.y; c.f = m.f; c.act = nextAct;
     if (c.patrol) c.patrol.elevDm = nextElev;
     c.ver++; place(c, c.x, c.y);
@@ -1277,19 +2232,19 @@ function onText(c, text) {
     if (c.patrol && c.patrol.carryPartnerId > 0) {
       const pt = clientsById.get(c.patrol.carryPartnerId);
       if (pt && !pt.dead && pt.patrol && pt.patrol.carriedById === c.id) {
-        pt.x = c.x; pt.y = c.y; pt.f = c.f; pt.patrol.elevDm = c.patrol.elevDm || 0;
-        pt.ver++; place(pt, pt.x, pt.y);
+        if (isClientOnIce(c) && !pt.snowMode && !c.patrol.flyActive) {
+          if (patrol) patrol.stopCarry(c, now, { clientsById, sendFn: send, reason: 'ice_no_snow' });
+        } else {
+          pt.x = c.x; pt.y = c.y; pt.f = c.f; pt.patrol.elevDm = c.patrol.elevDm || 0;
+          pt.ver++; place(pt, pt.x, pt.y);
+        }
       }
     }
-  } else if (m.t === 'hi') c.ver++;
-  if (patrol) {
-    const res = patrol.onMoveOrAction(c, now, send);
-    if (res && res.forceDismount) {
-      ejectAllPassengers(c, 'arrested');
-      c.act = '';
-      c.ver++;
+    if (getHandCount(c) > 0) {
+      propagateHandChainPosition(c, now);
     }
-  }
+  } else if (m.t === 'hi') c.ver++;
+  if (patrol) patrol.onMoveOrAction(c, now, send);
 }
 // 实时核验客户端校园身份认证状态（管理员默认放行；普通用户动态读库，认证通过后无需重连即可立即生效）
 function getClientVStatus(c) {
@@ -1310,144 +2265,59 @@ function findOnlineTarget(toRaw) {
   return null;
 }
 
-// 私聊目标在线预检（选择私聊后首次输入对方 ID 时触发）
-function onPrivateCheck(c, m) {
-  if (!c.ready || !api0) return;
-  if (!c.user) return send(c, { t: 'e', m: '请先登录后再发送私聊' });
-  const toRaw = String(m.to == null ? '' : m.to).trim().slice(0, 32);
-  if (!toRaw) return send(c, { t: 'pm_check', ok: false, m: '请输入私聊对象 ID' });
-  const toLower = toRaw.toLowerCase();
-  if (String(c.name || '').toLowerCase() === toLower || (c.gid && c.gid === toRaw)) {
-    return send(c, { t: 'pm_check', ok: false, self: true, to: toRaw, m: '不能给自己发送私聊哦' });
-  }
-  const target = findOnlineTarget(toRaw);
-  if (!target) {
-    return send(c, { t: 'pm_check', ok: false, offline: true, to: toRaw, m: '用户不在线' });
-  }
-  if (target.user.id === c.user.id) {
-    return send(c, { t: 'pm_check', ok: false, self: true, to: toRaw, m: '不能给自己发送私聊哦' });
-  }
-  return send(c, { t: 'pm_check', ok: true, to: target.name, gid: target.gid || '', uid: target.user.id });
+// 私聊目标在线预检（自由聊天与私聊已关闭，统一改为预设短语）
+function onPrivateCheck(c) {
+  if (!c.ready) return;
+  return send(c, { t: 'pm_check', ok: false, m: '私聊功能已关闭，请使用预设短语互动' });
 }
 
-// 说话：支持 world（世界，10s CD）/ map（同校区地图，5s CD）/ nearby（可见范围，无 CD）；需登录且通过北航校园身份认证，双层过滤敏感词
+// 预设短语广播：严格白名单校验 18 条预设短语，仅限 nearby 附近频道（2s CD）；所有人均可发送
 async function onSay(c, m, now) {
-  if (!c.ready || !api0) return;
-  if (!c.user) return send(c, { t: 'e', m: '请先登录并完成北航校园身份认证后再在公屏发言' });
-  const vs = getClientVStatus(c);
-  if (vs !== 'student' && vs !== 'alumni') {
-    return send(c, {
-      t: 'e',
-      code: 'need_verify',
-      v: vs,
-      m: vs === 'pending'
-        ? '你的校园身份认证正在审核中，通过后即可在公屏发言'
-        : '未认证账号不能在公屏发言，请先完成北航校园身份认证',
-    });
+  if (!c.ready) return;
+  if (c.user && c.user.role !== 'admin' && api0 && typeof api0.getUserMuteInfo === 'function') {
+    const mute = api0.getUserMuteInfo(c.user.id);
+    if (mute && mute.muted) {
+      const reasonSuffix = mute.reason ? `（原因：${mute.reason}）` : '';
+      return send(c, { t: 'e', m: `你的账号已被禁言（剩余 ${mute.remLabel || '若干分钟'}）${reasonSuffix}` });
+    }
   }
-  const ch = (m.ch === 'map' || m.ch === 'nearby') ? m.ch : 'world';
-  const cdMs = CHAT_CD_MS[ch] || 0;
-  const cdUntil = (c.chatCdUntil && c.chatCdUntil[ch]) || 0;
+  const text = typeof m.s === 'string' ? m.s.trim() : '';
+  if (!PRESET_CHAT_PHRASES.has(text)) {
+    return send(c, { t: 'e', m: '当前仅支持发送预设短语' });
+  }
+  const ch = 'nearby';
+  const cdMs = CHAT_CD_MS.nearby || 0;
+  const cdUntil = (c.chatCdUntil && c.chatCdUntil.nearby) || 0;
   if (cdMs > 0 && now < cdUntil) {
     const remSec = Math.max(1, Math.ceil((cdUntil - now) / 1000));
     return send(c, { t: 'e', code: 'chat_cd', ch, remSec, m: `冷却中 ${remSec} 秒后可发出` });
   }
-  if (c.sayInFlight) return send(c, { t: 'e', m: '消息发送中，请稍候' });
-  c.sayInFlight = true;
-  let r;
-  try {
-    r = api0.sayAsync
-      ? await api0.sayAsync(m.s, { userId: c.user.id, userName: c.name })
-      : api0.say(m.s);
-  } finally {
-    c.sayInFlight = false;
-  }
-  if (c.dead || !c.ready || !r) return;
-  if (r.err) return send(c, { t: 'e', m: r.err });
   const tsNow = Date.now();
   if (cdMs > 0) {
     if (!c.chatCdUntil) c.chatCdUntil = {};
-    c.chatCdUntil[ch] = tsNow + cdMs;
+    c.chatCdUntil.nearby = tsNow + cdMs;
   }
-  if (api0.analytics) api0.analytics.recordFeature(`chat_${ch}`, { userId: c.user.id, vid: c.vid || '', ip: c.ip || '', ua: c.ua || '' });
+  if (api0 && api0.analytics) {
+    api0.analytics.recordFeature('chat_nearby', { userId: c.user ? c.user.id : 0, vid: c.vid || '', ip: c.ip || '', ua: c.ua || '' });
+  }
   const myCampus = c.campus || 'xueyuanlu';
-  const pkt = { t: 'b', ch, id: c.id, n: c.name, s: r.text, ts: tsNow };
-  if (ch === 'map') pkt.c = myCampus;
+  const senderUid = c.user ? c.user.id : 0;
+  const senderGid = c.pixelId || c.gid || '';
+  const pkt = { t: 'b', ch, id: c.id, uid: senderUid, gid: senderGid, pid: senderGid, n: '', s: text, ts: tsNow };
   const msgBuf = encodeFrame(pkt);
-  if (ch === 'world') {
-    chatHistory.push({ ch: 'world', n: c.name, s: r.text, ts: tsNow });
-    if (chatHistory.length > 50) chatHistory.splice(0, chatHistory.length - 50);
-    for (const o of clients) if (o.ready) sendRaw(o, msgBuf);
-  } else if (ch === 'map') {
-    let arr = mapChatHistory.get(myCampus);
-    if (!arr) { arr = []; mapChatHistory.set(myCampus, arr); }
-    arr.push({ ch: 'map', c: myCampus, n: c.name, s: r.text, ts: tsNow });
-    if (arr.length > 30) arr.splice(0, arr.length - 30);
-    for (const o of clients) {
-      if (o.ready && (o.campus || 'xueyuanlu') === myCampus) sendRaw(o, msgBuf);
-    }
-  } else {
-    // nearby：仅可见范围内（与 AOI CFG.radius 一致，同校区 Chebyshev 距离 ≤ radius）+ 发送者本人
-    sendRaw(c, msgBuf);
-    for (const o of clients) {
-      if (o === c || !o.ready || (o.campus || 'xueyuanlu') !== myCampus) continue;
-      if (Math.abs(o.x - c.x) <= CFG.radius && Math.abs(o.y - c.y) <= CFG.radius) {
-        sendRaw(o, msgBuf);
-      }
+  // nearby：仅可见范围内（与 AOI CFG.radius 一致，同校区 Chebyshev 距离 ≤ radius）+ 发送者本人
+  sendRaw(c, msgBuf);
+  for (const o of clients) {
+    if (o === c || !o.ready || (o.campus || 'xueyuanlu') !== myCampus) continue;
+    if (Math.abs(o.x - c.x) <= CFG.radius && Math.abs(o.y - c.y) <= CFG.radius) {
+      sendRaw(o, msgBuf);
     }
   }
 }
-// 私聊：严格点对点投递（无 CD，绝不进入全校广播与公共历史）；支持按昵称（ID）或 8 位校园号精准匹配；不在线统一返回「用户不在线」
-async function onPrivateMsg(c, m, now) {
-  if (!c.ready || !api0) return;
-  if (!c.user) return send(c, { t: 'e', m: '请先登录后再发送私聊' });
-  const toRaw = String(m.to == null ? '' : m.to).trim().slice(0, 32);
-  if (!toRaw) return send(c, { t: 'e', m: '请先输入私聊对象 ID' });
-  const toLower = toRaw.toLowerCase();
-  if (String(c.name || '').toLowerCase() === toLower || (c.gid && c.gid === toRaw)) {
-    return send(c, { t: 'e', m: '不能给自己发送私聊哦' });
-  }
-  const initialTarget = findOnlineTarget(toRaw);
-  if (!initialTarget) {
-    return send(c, { t: 'e', code: 'pm_offline', to: toRaw, m: '用户不在线' });
-  }
-  if (initialTarget.user.id === c.user.id) {
-    return send(c, { t: 'e', m: '不能给自己发送私聊哦' });
-  }
-  if (c.sayInFlight) return send(c, { t: 'e', m: '消息发送中，请稍候' });
-  c.sayInFlight = true;
-  let r;
-  try {
-    r = api0.sayAsync
-      ? await api0.sayAsync(m.s, { userId: c.user.id, userName: c.name })
-      : api0.say(m.s);
-  } finally {
-    c.sayInFlight = false;
-  }
-  if (c.dead || !c.ready || !r) return;
-  if (r.err) return send(c, { t: 'e', m: r.err });
-  const target = (!initialTarget.dead && (initialTarget.ready || initialTarget.vcRoom))
-    ? initialTarget
-    : findOnlineTarget(toRaw);
-  if (!target) {
-    return send(c, { t: 'e', code: 'pm_offline', to: toRaw, m: '用户不在线' });
-  }
-  if (target.user.id === c.user.id) return send(c, { t: 'e', m: '不能给自己发送私聊哦' });
-  const tsNow = Date.now();
-  if (api0.analytics) api0.analytics.recordFeature('chat_pm', { userId: c.user.id, vid: c.vid || '', ip: c.ip || '', ua: c.ua || '' });
-  const pkt = {
-    t: 'pm',
-    fromId: c.user.id,
-    from: c.name,
-    fromGid: c.gid || '',
-    toId: target.user.id,
-    to: target.name,
-    toGid: target.gid || '',
-    s: r.text,
-    ts: tsNow,
-  };
-  send(target, pkt);
-  if (target !== c) send(c, pkt);
+// 私聊已关闭（自由聊天已改为预设短语）
+async function onPrivateMsg(c) {
+  if (!c.ready) return;
+  return send(c, { t: 'e', m: '自由聊天与私聊已关闭，请使用预设短语互动' });
 }
 // 在线同学简表：仅供聊天输入 /ID 私聊自动补全使用（不含敏感账号与坐标，最多 40 人）
 function onOnlineList(c) {
@@ -1459,7 +2329,7 @@ function onOnlineList(c) {
     if (o.dead || !o.user || !o.user.id || o.user.id === selfUid || !(o.ready || o.vcRoom)) continue;
     if (seen.has(o.user.id)) continue;
     seen.add(o.user.id);
-    list.push({ id: o.user.id, n: o.name, g: o.gid || '' });
+    list.push({ id: o.user.id, n: '', g: o.pixelId || o.gid || '' });
     if (list.length >= 40) break;
   }
   send(c, { t: 'ol', list });
@@ -1516,7 +2386,7 @@ function tick() {
     for (const c of [...clients]) {
       if (!c.dead && c.ready) {
         patrol.tickClient(c, now, send);
-        if (c.patrol && c.patrol.carryPartnerId > 0 && !c.patrol.flyActive) {
+        if (c.patrol && c.patrol.carryPartnerId > 0 && !c.patrol.flyActive && c.patrol.carryMode !== 'walk') {
           patrol.stopCarry(c, now, { clientsById, sendFn: send, reason: 'buff_off' });
         }
         // 若执勤者失去校园卫士身份，立刻回收其原地停放的执勤车
@@ -1536,6 +2406,7 @@ function tick() {
     lastSnowSweepAt = now;
     sweepExpiredSnowmen(now, true);
   }
+  tickHandChains(now);
   for (const c of [...clients]) {
     if (now - c.lastMsg > CFG.idleMs) { kill(c, 1001); continue; }
     if (!c.ready) continue;
@@ -1543,11 +2414,20 @@ function tick() {
     for (const o of near) {
       seen.add(o.id); const k = c.known.get(o.id);
       if (!k || k[1] !== o.nv) {
-        const pt = patrol ? patrol.buildPublicBadge(o.patrol, now) : null;
+        const basePt = patrol ? patrol.buildPublicBadge(o.patrol, now) : null;
+        const hasHands = !!(o.hands && (o.hands.left > 0 || o.hands.right > 0));
+        const hasSnowFlags = !!(o.snowMode || isClientOnIce(o));
+        const pt = (hasHands || hasSnowFlags)
+          ? {
+              ...(basePt || {}),
+              ...(hasHands ? { hl: o.hands.left || 0, hr: o.hands.right || 0, ha: o.hands.anchorId || 0, hm: o.hands.moverId || 0 } : {}),
+              ...(o.snowMode ? { sn: 1 } : {}),
+              ...(isClientOnIce(o) ? { ice: 1 } : {}),
+            }
+          : basePt;
         const uid = (o.user && o.user.id) ? Number(o.user.id) : 0;
-        (n || (n = {}))[o.id] = (pt || uid > 0)
-          ? [o.name, o.skin || 0, o.sign || '', pt || null, uid]
-          : [o.name, o.skin || 0, o.sign || ''];
+        const gid = o.pixelId || o.gid || '';
+        (n || (n = {}))[o.id] = ['', o.skin || 0, '', pt || null, uid, gid];
       }
       const outAct = (o.carPassengers && o.carPassengers.length && getDriverMaxSeats(o.act, o) > 1)
         ? `${o.act}:${1 + o.carPassengers.length}`
@@ -1559,6 +2439,17 @@ function tick() {
     for (const id of c.known.keys()) if (!seen.has(id)) { g.push(id); c.known.delete(id); }
     if (u.length || g.length || n) { const m = { t: 's' }; if (u.length) m.u = u; if (n) m.n = n; if (g.length) m.g = g; send(c, m); }
     if (totalBuf) sendRaw(c, totalBuf);
+  }
+  // 服务端权威 8 秒切屏计时器：即使手机后台挂起 JS，8 秒后仍自动向全室学习搭子广播「⚠ 切屏离开中」
+  for (const [room, set] of vcRooms.entries()) {
+    if (!isStudyCapableRoom(room)) continue;
+    for (const o of set) {
+      if (o.dead || !o.vstudy) continue;
+      if (o.vstudy.phase === 'focus' && !o.vstudy.away && o.vstudy.awayPendingAt > 0 && now - o.vstudy.awayPendingAt >= STUDY_AWAY_GRACE_MS) {
+        o.vstudy.away = true;
+        dirtyVcRooms.add(room);
+      }
+    }
   }
   if (dirtyVcRooms.size) {
     for (const room of [...dirtyVcRooms]) broadcastVcRoom(room);
@@ -1584,18 +2475,6 @@ function attach(server, api) {
     if (origin) { try { if (new URL(origin).host !== req.headers.host) return sock.destroy(); } catch (e) { return sock.destroy(); } }
     const user = api ? api.userOf(req) : null;
     const ip = (CFG.trustProxy && String(req.headers['x-forwarded-for'] || '').split(',')[0].trim()) || req.socket.remoteAddress;
-    // 同一已登录账号只保留最新一条实时联机连接：先顶掉旧连接（4001），彻底杜绝登录后/弱网重连出现同 ID 幽灵重影
-    if (user && user.id) {
-      const oldSet = clientsByUserId.get(user.id);
-      if (oldSet && oldSet.size) {
-        for (const old of [...oldSet]) kill(old, 4001);
-      }
-    }
-    if (clients.size >= CFG.maxClients || (perIp.get(ip) || 0) >= CFG.maxPerIp) { sock.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n'); return; }
-    const accept = crypto.createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
-    sock.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n');
-    sock.setNoDelay(true);
-    const now = Date.now();
     let reqVid = '';
     let reqDev = '';
     try {
@@ -1603,8 +2482,28 @@ function attach(server, api) {
       reqVid = String(uq.get('vid') || '').trim().slice(0, 40);
       reqDev = String(uq.get('dev') || '').trim().slice(0, 16);
     } catch {}
+    // 同一已登录账号只保留最新一条实时联机连接：先顶掉同账号旧连接及同浏览器升级前的残留游客连接（4001），彻底杜绝幽灵重影
+    if (user && user.id) {
+      const oldSet = clientsByUserId.get(user.id);
+      if (oldSet && oldSet.size) {
+        for (const old of [...oldSet]) kill(old, 4001);
+      }
+      if (reqVid) {
+        for (const old of [...clients]) {
+          if (!old.dead && !old.user && old.vid && old.vid === reqVid) {
+            kill(old, 4001);
+          }
+        }
+      }
+    }
+    if (clients.size >= CFG.maxClients || (perIp.get(ip) || 0) >= CFG.maxPerIp) { sock.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n'); return; }
+    const accept = crypto.createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+    sock.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n');
+    sock.setNoDelay(true);
+    const now = Date.now();
     const reqUa = String(req.headers['user-agent'] || '').slice(0, 180);
-    const c = { id: nextId++, sock, ip, user, buf: Buffer.alloc(0), name: user ? user.name : '访客', gid: user ? (user.gid || '') : '', skin: user && api && api.skinOf ? api.skinOf(user.id) : null, nv: 1, x: 0, y: 0, f: 0, act: '', vact: '', campus: 'xueyuanlu', zone: '', vcRoom: null, ver: 0, ready: false, dead: false,
+    const initPixelId = (user && user.pixelId) ? String(user.pixelId) : generateRandomPixelId();
+    const c = { id: nextId++, sock, ip, user, buf: Buffer.alloc(0), name: user ? user.name : '访客', gid: user ? (user.gid || '') : '', pixelId: initPixelId, skin: user && api && api.skinOf ? api.skinOf(user.id) : null, nv: 1, x: 0, y: 0, f: 0, act: '', vact: '', campus: 'xueyuanlu', zone: '', vcRoom: null, ver: 0, ready: false, dead: false,
       vid: reqVid, device: reqDev, ua: reqUa, connectedAt: now, lastAccruedAt: now, lastTeleportAt: now, lastParkBikeAt: 0,
       carPassengers: [], ridingDriverId: 0, ridingSeat: 0,
       cellKey: null, lastSay: 0, chatCdUntil: { world: 0, map: 0 }, known: new Map(), lastMsg: now, tokens: CFG.maxMsgPerSec, lastRefill: now };
@@ -1614,7 +2513,9 @@ function attach(server, api) {
       api.analytics.recordWsConnect({ userId: user ? user.id : 0, vid: reqVid, ip, ua: reqUa, device: reqDev, ts: now });
     }
     sock.on('data', d => parseFrames(c, d));
-    sock.on('close', () => kill(c)); sock.on('error', () => kill(c));
+    sock.on('end', () => kill(c));
+    sock.on('close', () => kill(c));
+    sock.on('error', () => kill(c));
     if (head && head.length) parseFrames(c, head);
   });
   setInterval(tick, CFG.tickMs);
@@ -1627,12 +2528,127 @@ function attach(server, api) {
       for (const c of set) if (!c.dead && c.ready) { conn = true; if (Math.abs(c.x - x) <= r && Math.abs(c.y - y) <= r) return true; }
       return conn ? false : null;
     };
+    api.hooks.areUsersNear = (uidA, uidB, maxMeters = 8.5) => {
+      const setA = clientsByUserId.get(uidA);
+      const setB = clientsByUserId.get(uidB);
+      if (!setA || !setA.size || !setB || !setB.size) return false;
+      const limit = Math.max(1, Number(maxMeters) || 8.5);
+      for (const ca of setA) {
+        if (ca.dead || !ca.ready) continue;
+        const campA = ca.campus || 'xueyuanlu';
+        for (const cb of setB) {
+          if (cb.dead || !cb.ready) continue;
+          if ((cb.campus || 'xueyuanlu') !== campA) continue;
+          if (Math.hypot((ca.x - cb.x) * 1.5, (ca.y - cb.y) * 1.5) <= limit) return true;
+        }
+      }
+      return false;
+    };
     api.hooks.broadcastVcChannel = (channelId, clubId, msg) => {
       const targetRoom = clubId > 0 ? `club:${clubId}` : 'plaza';
       const set = vcRooms.get(targetRoom);
       if (!set || !set.size) return;
       const buf = encodeFrame({ t: 'vch', cid: channelId, clubId, msg });
       for (const o of set) if (!o.dead && o.user) sendRaw(o, buf);
+    };
+    api.hooks.getStudyLiveSnapshot = () => {
+      const members = [];
+      const seenUids = new Set();
+      const nowSnap = Date.now();
+      const mapStudy = (st) => (st ? {
+        phase: st.phase || 'idle',
+        endsAt: Number(st.endsAt || 0),
+        durMin: Number(st.durMin || 25),
+        done: Number(st.done || 0),
+        goal: Number(st.goal || 4),
+        away: Boolean(st.away),
+        distractCount: Number(st.distractCount || 0),
+        tags: Array.isArray(st.tags) ? st.tags : [],
+        seatId: st.seatId || '',
+        bubbleId: (st.bubbleId && (!st.bubbleAt || nowSnap - Number(st.bubbleAt) < STUDY_BUBBLE_TTL_MS)) ? st.bubbleId : '',
+      } : null);
+      for (const [room, set] of vcRooms.entries()) {
+        if (!isStudyCapableRoom(room)) continue;
+        for (const o of set) {
+          if (o.dead || !o.user) continue;
+          seenUids.add(Number(o.user.id));
+          members.push({
+            wsId: o.id,
+            userId: o.user.id,
+            room,
+            isPrivateCabin: false,
+            study: mapStudy(o.vstudy),
+          });
+        }
+      }
+      // 同步采集在个人小屋或逛校园悬浮番茄中专注/休息的好友（严格打标 isPrivateCabin，仅对已互加好友可见）
+      for (const [uid, set] of clientsByUserId.entries()) {
+        if (seenUids.has(Number(uid)) || !set || !set.size) continue;
+        for (const o of set) {
+          if (o.dead || !o.user || !o.vstudy) continue;
+          if (o.vstudy.phase !== 'focus' && o.vstudy.phase !== 'break') continue;
+          seenUids.add(Number(uid));
+          members.push({
+            wsId: o.id,
+            userId: o.user.id,
+            room: 'home:focus',
+            isPrivateCabin: true,
+            study: mapStudy(o.vstudy),
+          });
+          break;
+        }
+      }
+      return { members };
+    };
+    api.hooks.syncUserStudyTags = (uid, tags) => {
+      const set = clientsByUserId.get(Number(uid));
+      if (!set || !set.size) return;
+      const cleanTags = Array.isArray(tags) ? tags.slice(0, 3) : [];
+      for (const c of set) {
+        if (c.dead || !c.vcRoom || !isStudyCapableRoom(c.vcRoom)) continue;
+        if (!c.vstudy) {
+          c.vstudy = { phase: 'idle', endsAt: 0, durMin: 25, done: 0, goal: 4, away: false, awayPendingAt: 0, distractCount: 0, tags: cleanTags, seatId: '', bubbleId: '', bubbleAt: 0 };
+        } else {
+          c.vstudy.tags = cleanTags;
+        }
+        broadcastVcRoom(c.vcRoom);
+      }
+    };
+    api.hooks.broadcastStudyCheer = ({ fromUserId, toUserId, roomKey, at, fromLabel, fromTag, fromStreak, fromIsFriend }) => {
+      const targetSet = clientsByUserId.get(Number(toUserId));
+      let room = String(roomKey || '');
+      if (targetSet) {
+        for (const tc of targetSet) {
+          if (!tc.dead && tc.vcRoom && isStudyCapableRoom(tc.vcRoom)) {
+            room = tc.vcRoom;
+            break;
+          }
+        }
+      }
+      const pkt = {
+        t: 'vcheer',
+        from: Number(fromUserId),
+        to: Number(toUserId),
+        r: room,
+        at: Number(at || Date.now()),
+        fn: String(fromLabel || '').slice(0, 32),
+        ft: String(fromTag || '').slice(0, 20),
+        fs: Math.max(0, Number(fromStreak || 0)),
+        fr: fromIsFriend ? 1 : 0,
+      };
+      let deliveredToTarget = false;
+      if (room && vcRooms.has(room)) {
+        const buf = encodeFrame(pkt);
+        for (const o of vcRooms.get(room)) {
+          if (!o.dead && o.user) {
+            sendRaw(o, buf);
+            if (Number(o.user.id) === Number(toUserId)) deliveredToTarget = true;
+          }
+        }
+      }
+      if (!deliveredToTarget && targetSet) {
+        for (const tc of targetSet) if (!tc.dead) send(tc, pkt);
+      }
     };
     api.hooks.getUserPresence = (uid) => {
       const set = clientsByUserId.get(uid);
@@ -1657,6 +2673,19 @@ function attach(server, api) {
       }
       return null;
     };
+    api.hooks.updateUserPixelId = (uid, nextPixelId) => {
+      const set = clientsByUserId.get(uid);
+      if (!set || !set.size) return;
+      for (const c of set) {
+        if (!c.dead) {
+          c.pixelId = String(nextPixelId || '');
+          if (c.user) c.user.pixelId = c.pixelId;
+          c.nv++;
+          if (c.vcRoom) broadcastVcRoom(c.vcRoom);
+          send(c, { t: 'pid_sync', pid: c.pixelId });
+        }
+      }
+    };
     api.hooks.updateUserName = (uid, nextName, opts = null) => {
       const set = clientsByUserId.get(uid);
       if (!set || !set.size) return;
@@ -1669,7 +2698,7 @@ function attach(server, api) {
           if (opts && opts.forced) {
             send(c, { t: 'renamed', n: nextName, m: `你的 ID（昵称）已被管理员重置为「${nextName}」` });
           } else if (opts && opts.approved) {
-            send(c, { t: 'renamed', n: nextName, approved: true, m: `✅ 你的改名申请已审核通过，新 ID「${nextName}」已生效！` });
+            send(c, { t: 'renamed', n: nextName, approved: true, m: `你的改名申请已审核通过，新 ID「${nextName}」已生效！` });
           }
         }
       }

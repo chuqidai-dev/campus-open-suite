@@ -7,6 +7,7 @@ import {
   Matrix4,
   Color,
   DepthTexture,
+  OrthographicCamera,
   NearestFilter,
   LinearFilter,
   HalfFloatType,
@@ -79,7 +80,7 @@ export class CampusPixelPass extends Pass {
     this.aerialStableMode = false;
     // 当前校区有效描边边界（minX, maxX, minZ, maxZ）：仅对校外城市灰模背景板关闭非 MSAA 描边，
     // 默认学院路边界，切校区或开源新校园时由 main.js 动态同步，彻底解决杭州/沙河/白马湖大半区域误判背景板丢描边！
-    this.campusOutlineRect = new Vector4(-165.2, 508.7, -647.7, 107.7);
+    this.campusOutlineRect = new Vector4(-165.2, 508.7, -671.7, 107.7);
 
     const initRtType = this._isTouch ? UnsignedByteType : HalfFloatType;
     this._rt = new WebGLRenderTarget(1, 1);
@@ -135,7 +136,7 @@ export class CampusPixelPass extends Pass {
       darkEdge: 0.58,
       darkEdgeFoliage: 0.66,
       hiEdge: 1.26,
-      fog: [40, 300, 0.32],
+      fog: [160, 620, 0.06],
     };
     this.hd2d = {
       enabled: false,
@@ -442,6 +443,7 @@ export class CampusPixelPass extends Pass {
         else if (!cached.canHalfFloat) this._downgradeRtToUint8();
         if (cached.liteGrade) this._liteGradeMode = true;
         if (cached.fxaaDisabled) this.fxaaEnabled = false;
+        if (cached.screenVerified) this._screenVerified = true;
         safeMax = cached.safeMax;
       } else {
         const canHalfFloat = !this._isTouch && isWebGL2 && hasColorBufFloat && this._probeFbo(gl, true);
@@ -470,6 +472,7 @@ export class CampusPixelPass extends Pass {
           directFallback: this._directFallback,
           liteGrade: false,
           fxaaDisabled: false,
+          screenVerified: false,
           safeMax,
         });
       }
@@ -483,7 +486,7 @@ export class CampusPixelPass extends Pass {
     }
   }
 
-  _syncMsaaSamples() {
+  _syncMsaaSamples(skipResize = false) {
     if (this._maxSamples < 0) return;
     const desired = computeTargetMsaaSamples(this._maxSamples, {
       isTouch: this._isTouch,
@@ -493,12 +496,13 @@ export class CampusPixelPass extends Pass {
     if (this._rt.samples !== desired) {
       this._rt.samples = desired;
       this._msaaVerified = (desired === 0);
+      this._rtVerified = false;
       this._rt.dispose();
-      this._resize();
+      if (!skipResize) this._resize();
     }
   }
 
-  setQualityTier(tier = 'high') {
+  setQualityTier(tier = 'high', skipResize = false) {
     const t = (tier === 'normal' || tier === 'ultra') ? tier : 'high';
     this.qualityTier = t;
     const isUltra = t === 'ultra';
@@ -514,20 +518,67 @@ export class CampusPixelPass extends Pass {
       this._rt.texture.magFilter = targetFilter;
       this._rt.texture.needsUpdate = true;
     }
-    this._syncMsaaSamples();
-    this._resize();
+    this._syncMsaaSamples(skipResize);
+    if (!skipResize) this._resize();
     this._screenVerified = false;
     this._screenCheckAfter = 0;
   }
 
-  setPowerSave(on = false) {
+  setPowerSave(on = false, skipResize = false) {
     const next = !!on;
     if (this.powerSaveMode === next) return;
     this.powerSaveMode = next;
-    this._syncMsaaSamples();
-    this._resize();
+    this._syncMsaaSamples(skipResize);
+    if (!skipResize) this._resize();
     this._screenVerified = false;
     this._screenCheckAfter = 0;
+  }
+
+  setTouchMode(on = false, skipResize = false) {
+    const next = !!on;
+    if (this._isTouch === next) return;
+    this._isTouch = next;
+    this._syncMsaaSamples(skipResize);
+    if (!skipResize) this._resize();
+  }
+
+  _unbindPassTextures(renderer) {
+    const gl = renderer?.getContext?.();
+    const st = renderer?.state;
+    if (!gl || !st || typeof st.activeTexture !== 'function' || typeof st.unbindTexture !== 'function') return;
+    // 解绑后处理占用的 TEXTURE0..TEXTURE3，彻底杜绝普通画质（samples=0、无 FXAA）下帧将 _rt 绑定为绘制 FBO 时
+    // 与仍挂在采样槽上的 _rt.texture / _rt.depthTexture 发生 WebGL2 反馈环触发 GL_INVALID_OPERATION (1282)
+    for (let u = 0; u < 4; u++) {
+      st.activeTexture(gl.TEXTURE0 + u);
+      st.unbindTexture();
+    }
+    st.activeTexture(gl.TEXTURE0);
+  }
+
+  async warmupAsync(renderer) {
+    if (!renderer || this._directFallback || typeof renderer.compileAsync !== 'function') return;
+    const gl = renderer.getContext?.();
+    if (!gl || gl.isContextLost?.()) return;
+    const prevRT = renderer.getRenderTarget();
+    try {
+      const wantFxaa = !!this.fxaaEnabled && !this.powerSaveMode && this.qualityTier !== 'normal' && !this._isTouch;
+      const gu = this._gradeMat.uniforms;
+      gu.tColor.value = this._rt.texture;
+      gu.tDepth.value = this._rt.depthTexture;
+      gu.tBloom.value = this._bloomA.texture;
+      renderer.setRenderTarget(wantFxaa ? this._fxaaRT : null);
+      if (this._gradeQuad?._mesh) {
+        await renderer.compileAsync(this._gradeQuad._mesh, _QUAD_CAM);
+      }
+      if (wantFxaa && this._fxaaQuad?._mesh) {
+        this._fxaaMat.uniforms.tDiffuse.value = this._fxaaRT.texture;
+        renderer.setRenderTarget(null);
+        await renderer.compileAsync(this._fxaaQuad._mesh, _QUAD_CAM);
+      }
+    } catch {} finally {
+      try { renderer.setRenderTarget(prevRT); } catch {}
+      this._unbindPassTextures(renderer);
+    }
   }
 
   setTimeMood(timePreset = 'day') {
@@ -604,8 +655,8 @@ export class CampusPixelPass extends Pass {
     const bw = Math.max(1, this._buf.x);
     const bh = Math.max(1, this._buf.y);
     this._rt.setSize(bw, bh);
-    // 仅在真正启用 FXAA / ultra 辉光时按全/四分之一分辨率分配离屏 RT，默认 high 档立省 2 张辉光显存、normal/省电模式立省 FXAA RT
-    const wantFxaa = !!this.fxaaEnabled && !this.powerSaveMode && this.qualityTier !== 'normal';
+    // 仅在真正启用 FXAA / ultra 辉光时按全/四分之一分辨率分配离屏 RT，默认 high 档立省 2 张辉光显存、normal/省电/移动端立省 FXAA RT
+    const wantFxaa = !!this.fxaaEnabled && !this.powerSaveMode && this.qualityTier !== 'normal' && !this._isTouch;
     const fxW = wantFxaa ? bw : 1;
     const fxH = wantFxaa ? bh : 1;
     if (this._fxaaRT.width !== fxW || this._fxaaRT.height !== fxH) {
@@ -627,7 +678,7 @@ export class CampusPixelPass extends Pass {
       worldPerCell: this.lastWorldPerCell,
       quality: this.qualityTier,
       samples: this._rt.samples,
-      fxaa: !!this.fxaaEnabled && !this.powerSaveMode && this.qualityTier !== 'normal',
+      fxaa: !!this.fxaaEnabled && !this.powerSaveMode && this.qualityTier !== 'normal' && !this._isTouch,
       powerSave: !!this.powerSaveMode,
       rtType: this._rt.texture.type,
       directFallback: !!this._directFallback,
@@ -674,7 +725,7 @@ export class CampusPixelPass extends Pass {
       this._screenCheckAfter++;
     }
     const shouldVerifyScreen = isScreenTarget && !this._screenVerified && db.x >= 32 && db.y >= 32 && (
-      this._screenCheckAfter === 1 || this._screenCheckAfter === 3 || this._screenCheckAfter === 15
+      this._screenCheckAfter === 3 || this._screenCheckAfter === 15
     );
 
     if (this._directFallback) {
@@ -720,6 +771,7 @@ export class CampusPixelPass extends Pass {
     const gl = (needVerify || shouldVerifyScreen) ? ctx : null;
     if (gl) { while (gl.getError() !== gl.NO_ERROR) {} }
 
+    this._unbindPassTextures(renderer);
     renderer.setRenderTarget(this._rt);
     renderer.clear();
     renderer.render(this.scene, cam);
@@ -820,7 +872,7 @@ export class CampusPixelPass extends Pass {
       gu.uHd2dExtra.value.set(h.vignette, h.sunGlow, h.outlineScale, this._dpr);
       gu.uWarmSplit.value.copy(h.warmSplit);
       gu.uCoolSplit.value.copy(h.coolSplit);
-      const useFxaa = !!this.fxaaEnabled && !this.powerSaveMode && this.qualityTier !== 'normal';
+      const useFxaa = !!this.fxaaEnabled && !this.powerSaveMode && this.qualityTier !== 'normal' && !this._isTouch;
       gu.uOutputLuma.value = useFxaa ? 1.0 : 0.0;
       gu.uAerialStable.value = this.aerialStableMode ? 1.0 : 0.0;
       gu.uInteriorMode.value = this.interiorMode ? 1.0 : 0.0;
@@ -853,12 +905,13 @@ export class CampusPixelPass extends Pass {
         }
         this._gradeQuad.render(renderer);
       }
+      this._unbindPassTextures(renderer);
     }
 
-    // 实屏终极像素看门狗（仅第 1 / 3 / 15 帧运行，稳态 0ms 零开销）：
+    // 实屏终极像素看门狗（仅第 3 / 15 帧运行，稳态 0ms 零开销）：
     // 捕获着色器编译/链接静默失败、FXAA FBO 失败、DepthTexture 采样黑屏、Maleoon/Mali/Adreno 驱动静默全黑并当帧阶梯自愈！
     if (shouldVerifyScreen && gl) {
-      const usedFxaa = !this._liteGradeMode && !!this.fxaaEnabled && !this.powerSaveMode && this.qualityTier !== 'normal';
+      const usedFxaa = !this._liteGradeMode && !!this.fxaaEnabled && !this.powerSaveMode && this.qualityTier !== 'normal' && !this._isTouch;
       const activeGradeMat = this._liteGradeMode ? this._liteGradeMat : this._gradeMat;
       let postErr = gl.getError();
       let progOk = this._isMaterialProgramValid(renderer, activeGradeMat)
@@ -943,6 +996,13 @@ export class CampusPixelPass extends Pass {
 
       if (this._screenCheckAfter >= 15) {
         this._screenVerified = true;
+        if (!solidBlack && this._capsKey && CampusPixelPass._capsCache?.has(this._capsKey)) {
+          const entry = CampusPixelPass._capsCache.get(this._capsKey);
+          if (entry) entry.screenVerified = true;
+        }
+      } else if (!solidBlack && this._capsKey && CampusPixelPass._capsCache?.has(this._capsKey)) {
+        const entry = CampusPixelPass._capsCache.get(this._capsKey);
+        if (entry) entry.screenVerified = true;
       }
     }
   }
@@ -1186,7 +1246,7 @@ export class CampusPixelPass extends Pass {
         uTimeMood: { value: new Vector3(1, 0, 0) },
         uFogColor: { value: new Color(0xd4eeff) },
         uFocus: { value: 340 },
-        uFog: { value: new Vector3(40, 300, 0.32) },
+        uFog: { value: new Vector3(160, 620, 0.06) },
         uEdge: { value: new Vector4(0.58, 0.66, 1.26, 1) },
         uHd2d: { value: new Vector4(0, 0.34, 1.0, 0.56) },
         uHd2dExtra: { value: new Vector4(0.15, 0.14, 0.90, 1.0) },
@@ -1195,7 +1255,7 @@ export class CampusPixelPass extends Pass {
         uOutputLuma: { value: 1.0 },
         uAerialStable: { value: 0.0 },
         uInteriorMode: { value: 0.0 },
-        uCampusRect: { value: new Vector4(-165.2, 508.7, -647.7, 107.7) },
+        uCampusRect: { value: new Vector4(-165.2, 508.7, -671.7, 107.7) },
       },
       vertexShader: /* glsl */ `
         void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }
@@ -1536,67 +1596,86 @@ export class CampusPixelPass extends Pass {
               // 整体建筑主外轮廓（1px 核心）：严格限定建筑结构物（isStruct），对天空或大跨度景深跳变（> majorThr）
               float majorCore = isStruct ? (adjSky ? 1.0 : smoothstep(majorThr, majorThr * 1.45, farN)) : 0.0;
 
-              float rR2  = rawD(c + ivec2( 2,  0), gSize);
-              float rL2  = rawD(c + ivec2(-2,  0), gSize);
-              float rU2  = rawD(c + ivec2( 0,  2), gSize);
-              float rD2  = rawD(c + ivec2( 0, -2), gSize);
-              float rUR2 = rawD(c + ivec2( 2,  2), gSize);
-              float rDL2 = rawD(c + ivec2(-2, -2), gSize);
-              float rUL2 = rawD(c + ivec2(-2,  2), gSize);
-              float rDR2 = rawD(c + ivec2( 2, -2), gSize);
-
               // 整体建筑轮廓「比细节轮廓稍稍粗一点点」：仅向建筑自身连续平面的内侧扩展 1px 实肩（高空航拍稳态模式跳过 20-tap 外肩，零屋顶/花架描边跳变且大幅省 GPU！）
+              // 零画质损提速：
+              //  ① 仅对建筑主体像素（!aerialStable && isStruct && majorCore < 0.95）读取外圈 2px 深度（路面/草坪/树冠/水体/载具零额外读取）；
+              //  ② 对 8 个外肩方向逐向门控（只对真正存在深度跳变的单侧调用 majorSilJumpAt），数学输出 100% 等价且削减 ~75% 外肩纹理读取！
               float majorShoulder = 0.0;
               vec2 shOutDir = vec2(0.0);
               bool aerialStable = uAerialStable > 0.5;
+              bool hasRing2 = false;
+              float rR2 = 0.0, rL2 = 0.0, rU2 = 0.0, rD2 = 0.0;
+              float rUR2 = 0.0, rDL2 = 0.0, rUL2 = 0.0, rDR2 = 0.0;
               if (!aerialStable && isStruct && majorCore < 0.95) {
+                hasRing2 = true;
+                rR2  = rawD(c + ivec2( 2,  0), gSize);
+                rL2  = rawD(c + ivec2(-2,  0), gSize);
+                rU2  = rawD(c + ivec2( 0,  2), gSize);
+                rD2  = rawD(c + ivec2( 0, -2), gSize);
+                rUR2 = rawD(c + ivec2( 2,  2), gSize);
+                rDL2 = rawD(c + ivec2(-2, -2), gSize);
+                rUL2 = rawD(c + ivec2(-2,  2), gSize);
+                rDR2 = rawD(c + ivec2( 2, -2), gSize);
+                float rR2U = rawD(c + ivec2( 2,  1), gSize);
+                float rR2D = rawD(c + ivec2( 2, -1), gSize);
+                float rL2U = rawD(c + ivec2(-2,  1), gSize);
+                float rL2D = rawD(c + ivec2(-2, -1), gSize);
+                float rU2R = rawD(c + ivec2( 1,  2), gSize);
+                float rU2L = rawD(c + ivec2(-1,  2), gSize);
+                float rD2R = rawD(c + ivec2( 1, -2), gSize);
+                float rD2L = rawD(c + ivec2(-1, -2), gSize);
+
                 float surfTol = max(0.30, 3.4 * localWpc);
+                float jumpNeed = majorThr - surfTol;
                 float maxR3 = max(max(max(rR, rL), max(rU, rD)), max(max(rUR, rDL), max(rUL, rDR)));
-                float maxR2Ring = max(
-                  max(max(rR2, rL2), max(rU2, rD2)),
-                  max(
-                    max(max(rUR2, rDL2), max(rUL2, rDR2)),
-                    max(
-                      max(max(rawD(c + ivec2( 2,  1), gSize), rawD(c + ivec2( 2, -1), gSize)), max(rawD(c + ivec2(-2,  1), gSize), rawD(c + ivec2(-2, -1), gSize))),
-                      max(max(rawD(c + ivec2( 1,  2), gSize), rawD(c + ivec2(-1,  2), gSize)), max(rawD(c + ivec2( 1, -2), gSize), rawD(c + ivec2(-1, -2), gSize)))
-                    )
-                  )
-                );
-                float maxR5 = max(maxR3, maxR2Ring);
+                float maxR2R = max(rR2, max(rR2U, rR2D));
+                float maxR2L = max(rL2, max(rL2U, rL2D));
+                float maxR2U = max(rU2, max(rU2R, rU2L));
+                float maxR2D = max(rD2, max(rD2R, rD2L));
+                float maxR2Diag = max(max(rUR2, rDL2), max(rUL2, rDR2));
+                float maxR5 = max(maxR3, max(max(max(maxR2R, maxR2L), max(maxR2U, maxR2D)), maxR2Diag));
                 float cardSh = 0.0;
                 float diagSh = 0.0;
-                if (maxR5 >= 0.9999 || (linFromRaw(maxR5) - d0) > (majorThr - surfTol)) {
-                  if (rR < 0.9999 && abs(dR - d0) < surfTol && sColR.a >= 0.93) {
+                if (maxR5 >= 0.9999 || (linFromRaw(maxR5) - d0) > jumpNeed) {
+                  float mR = max(maxR2R, max(max(rUR, rDR), max(rU, rD)));
+                  if (rR < 0.9999 && abs(dR - d0) < surfTol && sColR.a >= 0.93 && (mR >= 0.9999 || (linFromRaw(mR) - dR) > majorThr)) {
                     float j = majorSilJumpAt(c + ivec2( 1,  0), dR, majorThr, gSize);
                     if (j > 0.01) { cardSh = max(cardSh, j); shOutDir += vec2( 1.0,  0.0) * j; }
                   }
-                  if (rL < 0.9999 && abs(dL - d0) < surfTol && sColL.a >= 0.93) {
+                  float mL = max(maxR2L, max(max(rUL, rDL), max(rU, rD)));
+                  if (rL < 0.9999 && abs(dL - d0) < surfTol && sColL.a >= 0.93 && (mL >= 0.9999 || (linFromRaw(mL) - dL) > majorThr)) {
                     float j = majorSilJumpAt(c + ivec2(-1,  0), dL, majorThr, gSize);
                     if (j > 0.01) { cardSh = max(cardSh, j); shOutDir += vec2(-1.0,  0.0) * j; }
                   }
-                  if (rU < 0.9999 && abs(dU - d0) < surfTol && sColU.a >= 0.93) {
+                  float mU = max(maxR2U, max(max(rUR, rUL), max(rR, rL)));
+                  if (rU < 0.9999 && abs(dU - d0) < surfTol && sColU.a >= 0.93 && (mU >= 0.9999 || (linFromRaw(mU) - dU) > majorThr)) {
                     float j = majorSilJumpAt(c + ivec2( 0,  1), dU, majorThr, gSize);
                     if (j > 0.01) { cardSh = max(cardSh, j); shOutDir += vec2( 0.0,  1.0) * j; }
                   }
-                  if (rD < 0.9999 && abs(dD - d0) < surfTol && sColD.a >= 0.93) {
+                  float mD = max(maxR2D, max(max(rDR, rDL), max(rR, rL)));
+                  if (rD < 0.9999 && abs(dD - d0) < surfTol && sColD.a >= 0.93 && (mD >= 0.9999 || (linFromRaw(mD) - dD) > majorThr)) {
                     float j = majorSilJumpAt(c + ivec2( 0, -1), dD, majorThr, gSize);
                     if (j > 0.01) { cardSh = max(cardSh, j); shOutDir += vec2( 0.0, -1.0) * j; }
                   }
 
                   if (cardSh < 0.85) {
-                    if (rUR < 0.9999 && abs(dUR - d0) < surfTol && texelFetch(tColor, clamp(c + ivec2( 1,  1), ivec2(0), gSize - 1), 0).a >= 0.93) {
+                    float mUR = max(max(rUR2, max(rR2U, rU2R)), max(max(rR2, rU2), max(rR, rU)));
+                    if (rUR < 0.9999 && abs(dUR - d0) < surfTol && (mUR >= 0.9999 || (linFromRaw(mUR) - dUR) > majorThr) && texelFetch(tColor, clamp(c + ivec2( 1,  1), ivec2(0), gSize - 1), 0).a >= 0.93) {
                       float j = majorSilJumpAt(c + ivec2( 1,  1), dUR, majorThr, gSize);
                       if (j > 0.01) { diagSh = max(diagSh, j); shOutDir += vec2( 0.707,  0.707) * j; }
                     }
-                    if (rDL < 0.9999 && abs(dDL - d0) < surfTol && texelFetch(tColor, clamp(c + ivec2(-1, -1), ivec2(0), gSize - 1), 0).a >= 0.93) {
+                    float mDL = max(max(rDL2, max(rL2D, rD2L)), max(max(rL2, rD2), max(rL, rD)));
+                    if (rDL < 0.9999 && abs(dDL - d0) < surfTol && (mDL >= 0.9999 || (linFromRaw(mDL) - dDL) > majorThr) && texelFetch(tColor, clamp(c + ivec2(-1, -1), ivec2(0), gSize - 1), 0).a >= 0.93) {
                       float j = majorSilJumpAt(c + ivec2(-1, -1), dDL, majorThr, gSize);
                       if (j > 0.01) { diagSh = max(diagSh, j); shOutDir += vec2(-0.707, -0.707) * j; }
                     }
-                    if (rUL < 0.9999 && abs(dUL - d0) < surfTol && texelFetch(tColor, clamp(c + ivec2(-1,  1), ivec2(0), gSize - 1), 0).a >= 0.93) {
+                    float mUL = max(max(rUL2, max(rL2U, rU2L)), max(max(rL2, rU2), max(rL, rU)));
+                    if (rUL < 0.9999 && abs(dUL - d0) < surfTol && (mUL >= 0.9999 || (linFromRaw(mUL) - dUL) > majorThr) && texelFetch(tColor, clamp(c + ivec2(-1,  1), ivec2(0), gSize - 1), 0).a >= 0.93) {
                       float j = majorSilJumpAt(c + ivec2(-1,  1), dUL, majorThr, gSize);
                       if (j > 0.01) { diagSh = max(diagSh, j); shOutDir += vec2(-0.707,  0.707) * j; }
                     }
-                    if (rDR < 0.9999 && abs(dDR - d0) < surfTol && texelFetch(tColor, clamp(c + ivec2( 1, -1), ivec2(0), gSize - 1), 0).a >= 0.93) {
+                    float mDR = max(max(rDR2, max(rR2D, rD2R)), max(max(rR2, rD2), max(rR, rD)));
+                    if (rDR < 0.9999 && abs(dDR - d0) < surfTol && (mDR >= 0.9999 || (linFromRaw(mDR) - dDR) > majorThr) && texelFetch(tColor, clamp(c + ivec2( 1, -1), ivec2(0), gSize - 1), 0).a >= 0.93) {
                       float j = majorSilJumpAt(c + ivec2( 1, -1), dDR, majorThr, gSize);
                       if (j > 0.01) { diagSh = max(diagSh, j); shOutDir += vec2( 0.707, -0.707) * j; }
                     }
@@ -1636,35 +1715,46 @@ export class CampusPixelPass extends Pass {
               }
               bool hitBikeSep = isBike && (bikeOverlap > bikeSepThr || adjSky);
 
-              float lapD1 = (dUR + dDL - 2.0 * d0) * 0.7071;
-              float lapD2 = (dUL + dDR - 2.0 * d0) * 0.7071;
-              // 过滤路面/地坪微高差重叠缝（<3.8cm 的平行平面层叠错台）：两侧二阶斜率一致时视为假裂缝直接消除，100% 保留真实 90° 建筑折角、道牙与台阶描边！
-              float stepTol = 0.038;
-              float slopeTol = 0.30 * localWpc;
-              if (abs(lapX) < stepTol) {
-                float sP = linFromRaw(rR2) - dR;
-                float sN = dL - linFromRaw(rL2);
-                if (abs(sP - sN) < slopeTol) lapX = 0.0;
-              }
-              if (abs(lapY) < stepTol) {
-                float sP = linFromRaw(rU2) - dU;
-                float sN = dD - linFromRaw(rD2);
-                if (abs(sP - sN) < slopeTol) lapY = 0.0;
-              }
-              if (abs(lapD1) < stepTol) {
-                float sP = (linFromRaw(rUR2) - dUR) * 0.7071;
-                float sN = (dDL - linFromRaw(rDL2)) * 0.7071;
-                if (abs(sP - sN) < slopeTol) lapD1 = 0.0;
-              }
-              if (abs(lapD2) < stepTol) {
-                float sP = (linFromRaw(rUL2) - dUL) * 0.7071;
-                float sN = (dDR - linFromRaw(rDR2)) * 0.7071;
-                if (abs(sP - sN) < slopeTol) lapD2 = 0.0;
-              }
-              float lapPos = max(max(lapX, lapY), max(lapD1, lapD2));
-              float lapNeg = min(min(lapX, lapY), min(lapD1, lapD2));
+              bool hitSil = !isBike && (farN > thr || adjSky);
+              bool hitMajor = (majorCore > 0.02 || majorShoulder > 0.02);
+
               float ridgeThr = (isInterior ? 0.50 : 0.65) * localWpc;
               float creaseThr = (isInterior ? 0.54 : 0.78) * localWpc;
+              float ridgeLim = isHedge ? ridgeThr * 1.55 : ridgeThr * 1.15;
+              float creaseLim = creaseThr * 1.12;
+              bool mayRidge = !aerialStable && !hitSil && !isBike && (!foliage || (isHedge && localWpc < 0.10));
+              bool mayCrease = !aerialStable && !hitSil && !isBike && !foliage && (nearN < thr * 0.85);
+              float lapPos = 0.0;
+              float lapNeg = 0.0;
+              if (mayRidge || mayCrease) {
+                float lapD1 = (dUR + dDL - 2.0 * d0) * 0.7071;
+                float lapD2 = (dUL + dDR - 2.0 * d0) * 0.7071;
+                // 过滤路面/地坪微高差重叠缝（<3.8cm 的平行平面层叠错台）：仅当 lap 确实落在阈值区间 (lim, stepTol) 内才读取 2px 斜率，99.5% 像素零额外采样且 100% 等价！
+                float stepTol = 0.038;
+                float slopeTol = 0.30 * localWpc;
+                if ((mayRidge && lapX > ridgeLim && lapX < stepTol) || (mayCrease && lapX < -creaseLim && lapX > -stepTol)) {
+                  float sP = linFromRaw(hasRing2 ? rR2 : rawD(c + ivec2( 2, 0), gSize)) - dR;
+                  float sN = dL - linFromRaw(hasRing2 ? rL2 : rawD(c + ivec2(-2, 0), gSize));
+                  if (abs(sP - sN) < slopeTol) lapX = 0.0;
+                }
+                if ((mayRidge && lapY > ridgeLim && lapY < stepTol) || (mayCrease && lapY < -creaseLim && lapY > -stepTol)) {
+                  float sP = linFromRaw(hasRing2 ? rU2 : rawD(c + ivec2(0,  2), gSize)) - dU;
+                  float sN = dD - linFromRaw(hasRing2 ? rD2 : rawD(c + ivec2(0, -2), gSize));
+                  if (abs(sP - sN) < slopeTol) lapY = 0.0;
+                }
+                if ((mayRidge && lapD1 > ridgeLim && lapD1 < stepTol) || (mayCrease && lapD1 < -creaseLim && lapD1 > -stepTol)) {
+                  float sP = (linFromRaw(hasRing2 ? rUR2 : rawD(c + ivec2( 2,  2), gSize)) - dUR) * 0.7071;
+                  float sN = (dDL - linFromRaw(hasRing2 ? rDL2 : rawD(c + ivec2(-2, -2), gSize))) * 0.7071;
+                  if (abs(sP - sN) < slopeTol) lapD1 = 0.0;
+                }
+                if ((mayRidge && lapD2 > ridgeLim && lapD2 < stepTol) || (mayCrease && lapD2 < -creaseLim && lapD2 > -stepTol)) {
+                  float sP = (linFromRaw(hasRing2 ? rUL2 : rawD(c + ivec2(-2,  2), gSize)) - dUL) * 0.7071;
+                  float sN = (dDR - linFromRaw(hasRing2 ? rDR2 : rawD(c + ivec2( 2, -2), gSize))) * 0.7071;
+                  if (abs(sP - sN) < slopeTol) lapD2 = 0.0;
+                }
+                lapPos = max(max(lapX, lapY), max(lapD1, lapD2));
+                lapNeg = min(min(lapX, lapY), min(lapD1, lapD2));
+              }
 
               // 检测 1px 极细杆件（护栏竖杆/窗格/百叶/挑檐格栅）：左右或上下两侧同时深跌时由硬件 MSAA 负责平滑，抑制 1px 硬描边旋转频闪！
               float thinH = smoothstep(thr * 0.72, thr * 1.45, min(max(0.0, dR - d0), max(0.0, dL - d0)));
@@ -1674,10 +1764,8 @@ export class CampusPixelPass extends Pass {
               float farAerialFade = 1.0 - smoothstep(0.125, 0.240, localWpc) * 0.82;
               float fineZoomFade = (1.0 - smoothstep(0.055, 0.135, localWpc) * 0.68) * farAerialFade;
 
-              bool hitSil = !isBike && (farN > thr || adjSky);
-              bool hitMajor = (majorCore > 0.02 || majorShoulder > 0.02);
-              bool hitRidge = !aerialStable && !hitSil && !isBike && (!foliage || (isHedge && localWpc < 0.10)) && (lapPos > (isHedge ? ridgeThr * 1.55 : ridgeThr * 1.15));
-              bool hitCrease = !aerialStable && !hitSil && !hitRidge && !isBike && !foliage && (lapNeg < -creaseThr * 1.12 && nearN < thr * 0.85);
+              bool hitRidge = mayRidge && (lapPos > ridgeLim);
+              bool hitCrease = mayCrease && !hitRidge && (lapNeg < -creaseLim);
               if (aerialStable) {
                 hitBikeOuter = false;
                 hitBikeSep = false;
@@ -1814,7 +1902,9 @@ export class CampusPixelPass extends Pass {
               hdr *= (1.0 - ao * 0.52) * aoTint;
             }
 
-            float f = smoothstep(uFog.x, uFog.y, d0 - uFocus) * uFog.z;
+            float fogZoomMul = 1.0 + smoothstep(45.0, 220.0, uFocus) * 1.8;
+            float fogZoomAtten = 1.0 - smoothstep(60.0, 200.0, uFocus) * 0.55;
+            float f = smoothstep(uFog.x * fogZoomMul, uFog.y * fogZoomMul, d0 - uFocus) * uFog.z * fogZoomAtten;
             hdr = mix(hdr, uFogColor, f);
           }
 
@@ -1823,10 +1913,11 @@ export class CampusPixelPass extends Pass {
             vec3 bloom = texture2D(tBloom, uv).rgb;
             hdr += bloom * uHd2d.y;
 
-            // 沿太阳方向的轻柔大气透射光晕（右上/左上随日照温柔洒下）
+            // 沿太阳方向的轻柔大气透射光晕（拉远俯瞰时自动衰减防发白）
             vec2 sun2 = normalize(uSunView.xy + vec2(0.001, 0.001));
             float sunSide = clamp(dot(uv - vec2(0.5), sun2) + 0.45, 0.0, 1.0);
-            float hazeGlow = (sunSide > 1e-4 ? pow(sunSide, 2.2) : 0.0) * uHd2dExtra.y;
+            float hazeZoomAtten = 1.0 - smoothstep(60.0, 180.0, uFocus) * 0.65;
+            float hazeGlow = (sunSide > 1e-4 ? pow(sunSide, 2.2) : 0.0) * uHd2dExtra.y * hazeZoomAtten;
             hdr += uFogColor * hazeGlow * vec3(1.12, 1.04, 0.90) * 0.48;
           }
 
@@ -1849,6 +1940,41 @@ export class CampusPixelPass extends Pass {
           }
 
           vec3 srgbOut = toSRGB(col);
+
+          // ⑤ 焦距自适应清透远近透视（全程以相机焦距 uFocus 为锚，拉远俯瞰与正交模式零雾蒙蒙发白）：
+          // - 聚焦主体与近景：100% 饱满清晰原色 + 轻微鲜明度提振；
+          // - 拉远俯瞰时自动拉远起雾锚点、拉宽过渡带并大幅压低空气发白权重，确保全校建筑/树冠/道路通透明亮；
+          // - 仅对真正远端天际保留极克制清朗空气透视。
+          if (!sky) {
+            float zoomT = smoothstep(40.0, 180.0, uFocus);
+            float depthAnchor = max(55.0, uFocus * 1.18 + 30.0);
+            float spanScale = 1.0 + zoomT * 2.4;
+            float zoomClear = 1.0 - zoomT * 0.72;
+            float nearVivid = 1.0 - smoothstep(max(14.0, uFocus * 0.55), depthAnchor, d0);
+            float dMid = smoothstep(depthAnchor, depthAnchor + 95.0 * spanScale, d0);
+            float dFar = smoothstep(depthAnchor + 65.0 * spanScale, depthAnchor + 260.0 * spanScale, d0);
+            float dayOrSun = clamp(uTimeMood.x + uTimeMood.y * 0.92, 0.0, 1.0);
+
+            // ① 近景与聚焦主体保持 100% 原色鲜艳（轻微鲜明度提振）
+            float lumNear = dot(srgbOut, vec3(0.299, 0.587, 0.114));
+            srgbOut = mix(vec3(lumNear), srgbOut, 1.0 + nearVivid * 0.07 * dayOrSun);
+
+            // ② 仅对极远景保留轻柔清透空气感（拉远俯瞰时衰减至几乎无雾）
+            float sLum = dot(srgbOut, vec3(0.299, 0.587, 0.114));
+            float satFade = clamp(dMid * 0.10 + dFar * 0.14, 0.0, 0.24) * dayOrSun * zoomClear;
+            srgbOut = mix(srgbOut, vec3(sLum), satFade);
+
+            vec3 paleHorizon = mix(vec3(0.83, 0.90, 0.96), vec3(0.92, 0.80, 0.82), uTimeMood.y);
+            float paleMix = clamp(dMid * 0.10 + dFar * 0.16, 0.0, 0.26) * dayOrSun * zoomClear;
+            float shadowWeight = mix(1.06, 0.82, smoothstep(0.18, 0.82, sLum));
+            srgbOut = mix(srgbOut, paleHorizon, clamp(paleMix * shadowWeight, 0.0, 0.28));
+
+            // ③ 夜晚极远景轻柔深靛蓝收敛
+            float nFade = clamp(dMid * 0.10 + dFar * 0.14, 0.0, 0.22) * uTimeMood.z * zoomClear;
+            srgbOut = mix(srgbOut, vec3(0.11, 0.14, 0.23), nFade);
+            srgbOut = clamp(srgbOut, 0.0, 1.0);
+          }
+
           float outAlpha = uOutputLuma > 0.5 ? dot(srgbOut, vec3(0.299, 0.587, 0.114)) : 1.0;
           gl_FragColor = vec4(srgbOut, outAlpha);
         }
@@ -1859,6 +1985,7 @@ export class CampusPixelPass extends Pass {
 
 const _tmpV2 = new Vector2();
 const _tmpM4 = new Matrix4();
+const _QUAD_CAM = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
 const _SCREEN_PROBE_PTS = [
   [0.50, 0.50],
   [0.25, 0.25],

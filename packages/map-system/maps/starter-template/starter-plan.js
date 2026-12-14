@@ -28,6 +28,14 @@ export const PLAN = {
     },
   },
 
+  // Machine-readable campus redline polygon (used by Gate 2B OFF_CAMPUS_DETAIL_VIOLATION hard gate)
+  redlinePoly: [
+    [-98, -68],
+    [ 98, -68],
+    [ 98,  86],
+    [-98,  86],
+  ],
+
   // 1. Buildings (zero-clipping footprints with >= 2m perimeter aprons)
   buildings: [
     { id: 'main_hall',     name: 'Academic Library',  minX: -22, maxX: 22, minZ: -34, maxZ: -10, height: 18.0 },

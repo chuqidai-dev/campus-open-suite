@@ -3,12 +3,16 @@ import {
   createPixelHuman3D,
   applyPixelHumanOutfit,
   applyStridePose,
+  applyAirbornePose,
+  applyLandSquashPose,
+  updateBounceFootFx,
   applyActionPose,
   applyRidePose,
   applyPillionPose,
   applyHandHoldOverlay,
   applyHoldNoSmokeSignOverlay,
   applyNoseCoverOverlay,
+  applyCallReactOverlay,
   applySnowHitOverlay,
   setIceSkatesVisible,
   updateSmokeSmellWisps,
@@ -28,13 +32,29 @@ import {
 } from '../../avatar-studio/src/character.js';
 import { createRideableVehicleMesh } from '../../world-kits/src/campus-bikes.js';
 import { createDrivableCarMesh, CAR_CODE_TO_KIND, getCarKindMeta } from '../../world-kits/src/campus-cars.js';
+import { isBenchSeatAction, getBenchSeatById } from '../../world-kits/src/campus-benches.js';
 import { applyCampusPixelShading } from '../../art-engine/src/pixel-shading.js';
-import { FORUM_BUILDING_TREE } from './forum-config.js';
 // 虚拟社区改为点击时按需动态 import('./community-ui.js')，避免首屏打包/解析 800KB 社区代码
 import { getLang, setLang, tr, onLangChange, LANG_META, normalizeLang } from './i18n.js';
 import { initCampusAnalytics, trackFeature, getVisitorId, getDeviceType } from '../../art-engine/src/campus-analytics.js';
 import { initCampusXiaoxiaoUI } from './campus-xiaoxiao-ui.js';
+import { createXhsMeetController } from './campus-xhs-meet-ui.js';
 import { setAliyunCaptchaConfig, runWithAliyunCaptcha } from './campus-captcha.js';
+import { renderCampusWardrobeModal } from '../../avatar-studio/src/campus-wardrobe-ui.js';
+import {
+  wardrobeFromLegacyOutfit,
+  resolveCharacterCfgFromWardrobe,
+  writeWardrobeV3ToCanvas,
+  readWardrobeV3FromCanvas,
+  encodeCompactWardrobeCode,
+  decodeCompactWardrobeCode,
+} from '../../avatar-studio/src/wardrobe-catalog.js';
+import {
+  STUDY_TAG_GROUPS,
+  STUDY_TAG_MAX,
+  getStudyTagMeta,
+  normalizeStudyTags,
+} from './study-catalog.js';
 import {
   createCampusPatrolClient,
   formatPatrolTime,
@@ -43,6 +63,12 @@ import {
   POUND_GRANT_COUNT,
   SMOKE_SMELL_RADIUS_M,
 } from '../../minigames-system/patrol-qte/campus-patrol.js';
+import {
+  createCampusEmoteFxSystem,
+  playEmoteSfx,
+  setCallChargeAudio,
+  playCallChargeReadyPing,
+} from '../../avatar-studio/src/campus-emote-fx.js';
 import {
   DEFAULT_KEYBINDS,
   KEYBIND_SCHEMA,
@@ -68,9 +94,28 @@ import {
   openTouchLayoutEditor,
   isTouchLayoutEditorOpen,
 } from '../../art-engine/src/campus-touch-layout.js';
+import {
+  UNIA_GLYPHS,
+  UNIA_FAMILIES,
+  PIXEL_ID_MIN_LEN,
+  PIXEL_ID_MAX_LEN,
+  PIXEL_ID_DEFAULT_LEN,
+  generateRandomGlyphIds,
+  generateRandomPixelId,
+  isValidPixelId,
+  resolvePixelIdGlyphIds,
+  resolvePixelIdText,
+  encodeGlyphKey,
+  renderSingleGlyphSvg,
+  createPixelCodeSlotEl,
+  createIdentityEl,
+  formatClubNo,
+  formatClubLabel,
+  copyTextToClipboard,
+} from '../../avatar-studio/src/pixel-identity.js';
 
 /**
- * hibuaa · 原版游戏 UI、账号学生卡、3D 换装槽、实时天气时钟、底部聊天举牌与 3D 多人联机模块
+ * CampusSuite · 原版游戏 UI、账号学生卡、3D 换装槽、实时天气时钟、底部聊天举牌与 3D 多人联机模块
  * 100% 对接现有后端 tools/api.js 与 tools/online.js（无需修改任何后端或旧主工程代码）：
  * - 坐标映射：1 联机格 = 1.5m 真实世界（gx = round((wx + 450) / 1.5), gy = round((wz + 660) / 1.5)），视野半径 40 格 = 60m；
  * - 3D 换装云端同步：将 3D 角色配置编码为标准 64×128 PNG（含左上隐形魔数色带）存入 /api/skin，学生卡与联机好友实时同步
@@ -119,8 +164,22 @@ const BUAA_COLLEGES = [
   '宇航学院', '飞行学院', '仪器科学与光电工程学院', '软件学院', '物理学院', '法学院',
   '新媒体艺术与设计学院', '化学学院', '马克思主义学院', '前沿科学技术创新研究院',
   '集成电路科学与工程学院', '人工智能研究院', '网络空间安全学院', '中法工程师学院',
-  '北航学院', '未来空天技术学院', '国家卓越工程师学院',
+  '北航学院', '未来空天技术学院', '国家卓越工程师学院', '其他学院',
 ];
+const ACCOUNT_NAME_CLIENT_RE = /^[A-Za-z0-9_.-]{3,64}$/;
+const ACCOUNT_EMAIL_CLIENT_RE = /^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,120}\.[A-Za-z]{2,18}$/i;
+function isValidAccountInput(raw) {
+  const s = String(raw || '').trim();
+  if (!s || s.length > 100) return false;
+  return ACCOUNT_NAME_CLIENT_RE.test(s) || ACCOUNT_EMAIL_CLIENT_RE.test(s);
+}
+function getUserSchoolShort(u) {
+  if (!u) return '';
+  if (u.schoolShort) return String(u.schoolShort).trim();
+  const v = u.v || u.vstatus || 'none';
+  if (v === 'student' || v === 'alumni') return '北航';
+  return '';
+}
 const GRAD_YEAR_PRESETS = [
   '2026级', '2025级', '2024级', '2023级', '2022级', '2021级', '2020级', '2019级', '硕博研究生', '已毕业校友',
 ];
@@ -296,16 +355,44 @@ function drawPixelMiniCell(ctx, ox, oy, dir, frame, cfg) {
     fill(11, 6 + bob, 2, 3, hairDk);
     if (dir === 2) fill(4, 6 + bob, 8, 6, hair);
   }
+  // 独立头饰叠加绘制（支持 2D 精灵与套装缩略图）
+  const hw = cfg.headwearStyle || '';
+  const hwCol = cfg.headwearColor || cfg.capColor || '#2d68c4';
+  if (hw === 'cap' && cfg.hairStyle !== 'cap') {
+    fill(3, 3 + bob, 10, 4, hwCol);
+    if (dir === 0) fill(6, 4 + bob, 4, 2, '#f4f6fa');
+    fill(dir === 3 ? 1 : dir === 1 ? 7 : 3, 6 + bob, dir === 0 || dir === 2 ? 10 : 8, 2, shadeHex(hwCol, 0.76));
+  } else if (hw === 'bucket' && cfg.hairStyle !== 'bucket') {
+    fill(4, 3 + bob, 8, 4, hwCol);
+    fill(2, 6 + bob, 12, 2, shadeHex(hwCol, 0.84));
+  } else if (hw === 'beanie' && cfg.hairStyle !== 'beanie') {
+    fill(4, 3 + bob, 8, 4, hwCol);
+    fill(3, 6 + bob, 10, 2, shadeHex(hwCol, 0.78));
+    fill(7, 2 + bob, 2, 2, '#f5f5f2');
+  } else if (hw === 'beret') {
+    fill(3, 3 + bob, 10, 3, hwCol);
+    fill(7, 2 + bob, 2, 1, shadeHex(hwCol, 0.75));
+  } else if (hw === 'grad_cap') {
+    fill(2, 3 + bob, 12, 2, hwCol);
+    fill(4, 5 + bob, 8, 2, shadeHex(hwCol, 0.8));
+    fill(12, 5 + bob, 1, 4, '#ecc434');
+  } else if (hw === 'headphone') {
+    fill(3, 3 + bob, 10, 1, hwCol);
+    fill(2, 6 + bob, 2, 4, hwCol);
+    fill(12, 6 + bob, 2, 4, hwCol);
+  } else if (hw === 'tomato_crown') {
+    fill(6, 2 + bob, 4, 3, hwCol);
+    fill(7, 1 + bob, 2, 1, '#58b468');
+  } else if (hw === 'sport_band' && cfg.hairStyle !== 'bob_band') {
+    fill(3, 6 + bob, 10, 2, hwCol);
+  } else if (hw === 'hair_clip' && cfg.hairStyle !== 'bob_clip' && dir === 0) {
+    fill(10, 6 + bob, 2, 1, hwCol);
+  }
 }
 
 export function encodeOutfitToSkinCanvas(outfit) {
-  const cfg = typeof outfit?.hdCharId === 'number'
-    ? buildCampusOutfit(outfit.hdCharId, {
-        customHairColor: outfit.customHairColor || '',
-        customShirtColor: outfit.customShirtColor || '',
-        customPantsColor: outfit.customPantsColor || '',
-      })
-    : { ...DEFAULT_OUTFIT, ...(outfit || {}) };
+  const w = wardrobeFromLegacyOutfit(outfit);
+  const cfg = resolveCharacterCfgFromWardrobe(w);
   const cv = mkCanvas(64, 128);
   const ctx = cv.getContext('2d', { willReadFrequently: true });
   ctx.imageSmoothingEnabled = false;
@@ -330,7 +417,7 @@ export function encodeOutfitToSkinCanvas(outfit) {
   put(4, pr, pg, pb);
   put(5, kr, kg, kb);
   ctx.putImageData(img, 0, 0);
-  // 在底行空白角 (59..63, 127) 写入不透明无损 v2 穿搭色块（hdCharId + 头发/上衣/下装自定义 RGB，100% 避开 premultiplied-alpha 量化误差）
+  // 在底行空白角 (59..63, 127) 写入不透明无损 v2 穿搭色块（兼容旧版客户端）
   if (typeof cfg.hdCharId === 'number' && cfg.hdCharId >= 0 && cfg.hdCharId < CAMPUS_13_OUTFITS.length) {
     const foot = ctx.createImageData(5, 1);
     const fd = foot.data;
@@ -349,6 +436,8 @@ export function encodeOutfitToSkinCanvas(outfit) {
     setPx(4, 0x5D, cfg.hdCharId, flags);
     ctx.putImageData(foot, 59, 127);
   }
+  // 在底行 (44..58, 127) 写入不透明无损 v3 分部位衣橱元数据（8 部位单品 + 眼型 + 8 色 100% 全站同步）
+  writeWardrobeV3ToCanvas(ctx, w);
   return cv;
 }
 
@@ -357,6 +446,10 @@ export function decodeSkinToOutfit(img) {
     const cv = mkCanvas(64, 128);
     const ctx = cv.getContext('2d', { willReadFrequently: true });
     ctx.drawImage(img, 0, 0, 64, 128);
+    // 优先读取 v3 分部位衣橱无损元数据（全 8 部位配件 + 8 色完整同步）
+    const w3 = readWardrobeV3FromCanvas(ctx);
+    if (w3) return resolveCharacterCfgFromWardrobe(w3);
+
     const foot = ctx.getImageData(59, 127, 5, 1).data;
     // v2 无损标签：带 13 套编号 + 头发/上衣/下装自定义色
     if (
@@ -365,15 +458,15 @@ export function decodeSkinToOutfit(img) {
       (foot[18] & 0xF8) === 0xA0
     ) {
       const flags = foot[18];
-      return buildCampusOutfit(foot[17], {
+      return resolveCharacterCfgFromWardrobe(wardrobeFromLegacyOutfit(buildCampusOutfit(foot[17], {
         customHairColor: (flags & 1) ? rgbToHex(foot[12], foot[13], foot[14]) : '',
         customShirtColor: (flags & 2) ? rgbToHex(foot[8], foot[9], foot[10]) : '',
         customPantsColor: (flags & 4) ? rgbToHex(foot[4], foot[5], foot[6]) : '',
-      });
+      })));
     }
     // 兼容 v1 标签
     if (foot[19] === 255 && foot[16] === 0x5C && foot[18] === 0xA5 && foot[17] < CAMPUS_13_OUTFITS.length) {
-      return getCampusOutfitById(foot[17]);
+      return resolveCharacterCfgFromWardrobe(wardrobeFromLegacyOutfit(getCampusOutfitById(foot[17])));
     }
     const d = ctx.getImageData(0, 0, 8, 1).data;
     if (d[0] === 0xB0 && d[1] === 0xAA && d[2] === 0x3D && d[4] === 1) {
@@ -573,6 +666,10 @@ export function initCampusGameUI(opts) {
     player,
     getCamera,
     getGroundY,
+    getRoofSupportY,
+    isBlocked,
+    isOnFrozenIce,
+    rescueToDryShore,
     getArtStyle,
     setArtStyle,
     getProjection,
@@ -618,6 +715,7 @@ export function initCampusGameUI(opts) {
   } = opts;
 
   let activeCampusId = typeof getActiveCampus === 'function' ? getActiveCampus() : 'xueyuanlu';
+  const emoteFx = createCampusEmoteFxSystem({ scene, getGroundY });
 
   const uiOverlay = document.getElementById('post_ui');
   const uiCard = uiOverlay.querySelector('.card');
@@ -630,12 +728,6 @@ export function initCampusGameUI(opts) {
   const btnBugReport = document.getElementById('btn-bug-report');
   const btnForum = document.getElementById('btn-forum');
   const btnXiaoxiao = document.getElementById('btn-xiaoxiao');
-  const forumDrawer = document.getElementById('forum-drawer');
-  const fdRefreshBtn = document.getElementById('fd-refresh');
-  const fdCloseBtn = document.getElementById('fd-close');
-  const fdCrumbEl = document.getElementById('fd-crumb');
-  const fdToolbarEl = document.getElementById('fd-toolbar');
-  const fdBodyEl = document.getElementById('fd-body');
   let xiaoxiaoUI = null;
   const openXiaoxiaoChat = () => xiaoxiaoUI?.open();
   const closeXiaoxiaoChat = () => xiaoxiaoUI?.close();
@@ -671,6 +763,7 @@ export function initCampusGameUI(opts) {
   const pillViewMode = document.getElementById('pill-viewmode');
   const pillProjection = document.getElementById('pill-projection');
   const pillClickMove = document.getElementById('pill-clickmove');
+  const pillPowerSave = document.getElementById('pill-powersave');
   const pillUiVisible = document.getElementById('pill-ui-visible');
   const btnPhotoDockEl = document.getElementById('btn-photo-dock');
   let photoModeActive = false;
@@ -713,6 +806,7 @@ export function initCampusGameUI(opts) {
       if (act === 'stop-fly') patrolCtrl.toggleFly(player.isRiding && player.isRiding());
       else if (act === 'stop-bounce') patrolCtrl.toggleBounce(player.isRiding && player.isRiding());
       else if (act === 'stop-carry') patrolCtrl.stopCarry();
+      else if (act === 'stop-handhold') releaseHands(0);
     });
     _bannerTrackEl = track;
     _bannerTxtEl = txt;
@@ -846,12 +940,13 @@ export function initCampusGameUI(opts) {
     projection: 'persp',
     viewMode: 'free',
     clickMove: false,
-    snowMode: true,
+    snowMode: false,
     timePreset: 'day',
     speed: 'std',
     follow: true,
     _default3dV2: true,
     _default3dPerspV3: true,
+    _defaultSunnyV4: true,
   };
   let _migratedDefault3dPersp = false;
   const settings = { ...DEFAULT_SET };
@@ -878,23 +973,8 @@ export function initCampusGameUI(opts) {
     const vs = me.v || me.vstatus || 'none';
     return vs === 'student' || vs === 'alumni';
   };
-  let chatChannel = 'world';
-  let prevPublicChannel = 'world';
-  let pmTarget = '';
-  const getChatInputPlaceholder = () => {
-    if (chatChannel === 'pm') {
-      if (isGuestMode()) return '登录后即可发送私聊…';
-      return pmTarget ? `密聊 ${pmTarget}…` : '输入私聊对象 ID 后按回车…';
-    }
-    if (isGuestMode()) return '登录并认证后可在公屏发言…';
-    if (!isVerifiedUser()) {
-      const vs = me.v || me.vstatus || 'none';
-      return vs === 'pending' ? '认证审核中，可切换私聊发言…' : '完成北航认证后可公屏发言，或切私聊…';
-    }
-    if (chatChannel === 'map') return '在当前地图发言…';
-    if (chatChannel === 'nearby') return '向附近可见范围发言（无冷却）…';
-    return '在世界频道发言…';
-  };
+  let chatChannel = 'nearby';
+  const getChatInputPlaceholder = () => '选择快捷短语发送…';
   const userStorageSuffix = () => (!isGuestMode() && (me.gid || me.id) ? String(me.gid || me.id) : '');
   const scopedGetItem = (baseKey) => {
     if (isGuestMode()) return null;
@@ -962,11 +1042,35 @@ export function initCampusGameUI(opts) {
   }
 
   const btnProfileTip = btnProfile ? btnProfile.querySelector('.dock-lbl, .dock-tip') : null;
+  let guestPixelId = generateRandomPixelId();
+  function getSelfPixelId() {
+    if (hasServerSession && me && !me.isGuest) {
+      return resolvePixelIdText(me.pixelId || me.pixelCodeSeed || (me.id ? String(me.id) : ''));
+    }
+    return guestPixelId;
+  }
+  function notifySelfPixelIdUpdated(nextPid) {
+    const clean = resolvePixelIdText(nextPid);
+    if (!clean) return;
+    if (hasServerSession && me && !me.isGuest) {
+      me = { ...me, pixelId: clean, pixelCodeSeed: clean };
+    } else {
+      guestPixelId = clean;
+      if (ws && ws.readyState === 1) {
+        try { ws.send(JSON.stringify({ t: 'pid', pid: clean })); } catch {}
+      }
+    }
+    if (virtualCommunity && typeof virtualCommunity.onPixelIdChanged === 'function') {
+      virtualCommunity.onPixelIdChanged(clean);
+    }
+    if (isBladeOpen('profile') && profileBladeMode === 'self-view') {
+      renderProfileBladeSelf(false);
+    }
+  }
   function syncProfileBtnTip() {
     if (btnProfileTip) {
-      setI18nText(btnProfileTip, hasServerSession && me && !me.isGuest ? '个人' : '登录');
+      setI18nText(btnProfileTip, '个人');
     }
-    setI18nAttr(document.getElementById('chat-input'), 'placeholder', getChatInputPlaceholder());
   }
   syncProfileBtnTip();
   // ---- 轻量级前端黑匣子诊断缓冲（零日常开销，仅在真正发生 JS 报错或 /api/* 异常时写入，严禁记录密码/Token/请求体） ----
@@ -1105,7 +1209,7 @@ export function initCampusGameUI(opts) {
         const j = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(j.error || `提交失败（${res.status}）`);
         close();
-        showBanner(j.duplicate ? '已提交过人工审核，请等待管理员处理' : '✅ 已提交人工审核，管理员通过后即可生效');
+        showBanner(j.duplicate ? '已提交过人工审核，请等待管理员处理' : '已提交人工审核，管理员通过后即可生效');
       } catch (e) {
         submitBtn.disabled = false;
         submitBtn.textContent = tr('提交人工审核');
@@ -1360,7 +1464,7 @@ export function initCampusGameUI(opts) {
           else if (bid === 'friends') openFriendsPanel();
           else if (bid === 'community') {
             closeAllBlades();
-            if (!isForumOpen()) openForumDrawerSafe();
+            if (!isForumOpen()) openForumDrawerSafe({ mode: 'study' });
           }
         };
       });
@@ -1397,6 +1501,7 @@ export function initCampusGameUI(opts) {
     const curVm = getViewMode ? getViewMode() : settings.viewMode;
     const curPr = getProjection ? getProjection() : settings.projection;
     const curCm = getClickMove ? !!getClickMove() : !!settings.clickMove;
+    const curPwr = getPowerSave ? !!getPowerSave() : !!settings.powerSave;
     if (pillViewMode) {
       pillViewMode.dataset.state = curVm === 'free' ? 'right' : 'left';
     }
@@ -1405,6 +1510,9 @@ export function initCampusGameUI(opts) {
     }
     if (pillClickMove) {
       pillClickMove.dataset.state = curCm ? 'right' : 'left';
+    }
+    if (pillPowerSave) {
+      pillPowerSave.dataset.state = curPwr ? 'right' : 'left';
     }
     if (pillUiVisible) {
       pillUiVisible.dataset.state = photoModeActive ? 'right' : 'left';
@@ -1695,13 +1803,7 @@ export function initCampusGameUI(opts) {
 
     const studio = getIdPhotoStudio();
     if (studio) {
-      const fullCfg = typeof outfit?.hdCharId === 'number'
-        ? buildCampusOutfit(outfit.hdCharId, {
-            customHairColor: outfit.customHairColor || '',
-            customShirtColor: outfit.customShirtColor || '',
-            customPantsColor: outfit.customPantsColor || '',
-          })
-        : { ...DEFAULT_OUTFIT, ...(outfit || {}) };
+      const fullCfg = resolveCharacterCfgFromWardrobe(wardrobeFromLegacyOutfit(outfit));
       applyPixelHumanOutfit(studio.human, fullCfg);
       resetNeutralPose(studio.human.userData.limbs);
       studio.human.rotation.set(0, 0, 0);
@@ -1809,16 +1911,58 @@ export function initCampusGameUI(opts) {
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(syncSize) : null;
     if (ro) ro.observe(container);
 
+    const interactiveRotate = Boolean(opts.interactiveRotate);
+    let userYaw = startYaw;
+    let targetYaw = startYaw;
+    let walkEnabled = true;
+    let dragging = false;
+    let lastX = 0;
+
+    const onPtrDown = (e) => {
+      if (!interactiveRotate) return;
+      dragging = true;
+      lastX = e.clientX;
+      try { renderer.domElement.setPointerCapture(e.pointerId); } catch {}
+    };
+    const onPtrMove = (e) => {
+      if (!dragging) return;
+      const dx = e.clientX - lastX;
+      lastX = e.clientX;
+      userYaw += dx * 0.015;
+      targetYaw = userYaw;
+    };
+    const onPtrUp = (e) => {
+      if (!dragging) return;
+      dragging = false;
+      try { renderer.domElement.releasePointerCapture(e.pointerId); } catch {}
+    };
+    if (interactiveRotate) {
+      renderer.domElement.addEventListener('pointerdown', onPtrDown);
+      renderer.domElement.addEventListener('pointermove', onPtrMove);
+      renderer.domElement.addEventListener('pointerup', onPtrUp);
+      renderer.domElement.addEventListener('pointercancel', onPtrUp);
+    }
+
     const t0 = performance.now();
     let rafId = 0;
     const renderFrame = (now) => {
       if (disposed) return;
       const sec = (now - t0) * 0.001;
-      human.rotation.y = startYaw + sec * rotSpeed;
+      if (interactiveRotate) {
+        userYaw += (targetYaw - userYaw) * 0.22;
+        human.rotation.y = userYaw;
+      } else {
+        human.rotation.y = startYaw + sec * rotSpeed;
+      }
       const limbs = human.userData.limbs;
       if (limbs) {
-        applyStridePose(limbs, sec * walkSpeed, walkAmp, false);
-        limbs.bodyRoot.position.y = Math.abs(Math.sin(sec * walkSpeed)) * (walkAmp > 0.25 ? 0.030 : 0.018);
+        if (walkEnabled) {
+          applyStridePose(limbs, sec * walkSpeed, walkAmp, false);
+          limbs.bodyRoot.position.y = Math.abs(Math.sin(sec * walkSpeed)) * (walkAmp > 0.25 ? 0.030 : 0.018);
+        } else {
+          resetNeutralPose(limbs);
+          limbs.bodyRoot.position.y = 0;
+        }
       }
       renderer.render(pvScene, cam);
       rafId = requestAnimationFrame(renderFrame);
@@ -1828,6 +1972,12 @@ export function initCampusGameUI(opts) {
     registerCleanup(() => {
       disposed = true;
       cancelAnimationFrame(rafId);
+      if (interactiveRotate) {
+        renderer.domElement.removeEventListener('pointerdown', onPtrDown);
+        renderer.domElement.removeEventListener('pointermove', onPtrMove);
+        renderer.domElement.removeEventListener('pointerup', onPtrUp);
+        renderer.domElement.removeEventListener('pointercancel', onPtrUp);
+      }
       if (ro) ro.disconnect();
       padGeo.dispose();
       padMat.dispose();
@@ -1850,28 +2000,53 @@ export function initCampusGameUI(opts) {
 
     return {
       setOutfit(next) {
-        outfitRef = { ...DEFAULT_OUTFIT, ...(next || {}) };
+        outfitRef = resolveCharacterCfgFromWardrobe(wardrobeFromLegacyOutfit(next));
         applyOutfitToPreviewHuman(human, outfitRef);
         if (!disposed) renderer.render(pvScene, cam);
+      },
+      setYaw(yaw) {
+        targetYaw = Number(yaw) || 0;
+        if (!interactiveRotate) userYaw = targetYaw;
+      },
+      setWalk(on) {
+        walkEnabled = Boolean(on);
       },
     };
   }
 
-  // ---- 保存/同步 3D 外观到服务器 + 同步 2D 热血大运动会 1:1 对应角色与自定义配色， ----
-  async function saveAndSyncOutfit(newOutfit) {
-    currentOutfit = typeof newOutfit?.hdCharId === 'number'
-      ? buildCampusOutfit(newOutfit.hdCharId, {
-          customHairColor: newOutfit.customHairColor || '',
-          customShirtColor: newOutfit.customShirtColor || '',
-          customPantsColor: newOutfit.customPantsColor || '',
-        })
-      : { ...DEFAULT_OUTFIT, ...newOutfit };
-    player.setOutfit(currentOutfit);
-    saveOutfitLocal();
-    if (typeof nekketsuHub?.syncCampusOutfit === 'function') {
-      nekketsuHub.syncCampusOutfit(currentOutfit);
+  function encodeCompactGuestOutfit(outfit) {
+    return encodeCompactWardrobeCode(wardrobeFromLegacyOutfit(outfit));
+  }
+
+  function decodeCompactGuestOutfit(code) {
+    const s = String(code || '').trim();
+    if (s.startsWith('w3:')) {
+      const w3 = decodeCompactWardrobeCode(s);
+      if (w3) return resolveCharacterCfgFromWardrobe(w3);
     }
+    const m = /^o:(\d{1,2}):([0-9a-f]{0,6}):([0-9a-f]{0,6}):([0-9a-f]{0,6})$/i.exec(s);
+    if (!m) return null;
+    const id = Math.max(0, Math.min(CAMPUS_13_OUTFITS.length - 1, Number(m[1]) || 0));
+    return resolveCharacterCfgFromWardrobe(wardrobeFromLegacyOutfit(buildCampusOutfit(id, {
+      customHairColor: m[2] ? `#${m[2].toLowerCase()}` : '',
+      customShirtColor: m[3] ? `#${m[3].toLowerCase()}` : '',
+      customPantsColor: m[4] ? `#${m[4].toLowerCase()}` : '',
+    })));
+  }
+
+  // ---- 保存/同步 3D 分部位着装到服务器（逐槽校验所有权 + PNG v3 全站同步 + 证件照刷新） ----
+  async function saveAndSyncOutfit(newOutfit) {
+    const w = wardrobeFromLegacyOutfit(newOutfit);
+    const nextCfg = resolveCharacterCfgFromWardrobe(w);
     if (hasServerSession && apiAvailable) {
+      // 先经由服务端 /api/wardrobe/outfit 逐槽核验拥有权并持久化 JSON
+      await api('/api/wardrobe/outfit', { wardrobe: w });
+      currentOutfit = nextCfg;
+      player.setOutfit(currentOutfit);
+      if (typeof nekketsuHub?.syncCampusOutfit === 'function') {
+        nekketsuHub.syncCampusOutfit(currentOutfit);
+      }
+      saveOutfitLocal();
       const png = encodeOutfitToSkinCanvas(currentOutfit).toDataURL('image/png');
       const r = await api('/api/skin', { skin: png });
       if (r.user) me = { ...r.user };
@@ -1881,6 +2056,13 @@ export function initCampusGameUI(opts) {
         if (ar && ar.user) me = { ...ar.user };
       } catch {}
       online.skinChanged();
+    } else {
+      currentOutfit = nextCfg;
+      player.setOutfit(currentOutfit);
+      if (typeof nekketsuHub?.syncCampusOutfit === 'function') {
+        nekketsuHub.syncCampusOutfit(currentOutfit);
+      }
+      online.skinChanged(encodeCompactGuestOutfit(currentOutfit));
     }
   }
 
@@ -1914,7 +2096,7 @@ export function initCampusGameUI(opts) {
   function stateSignature(st) {
     if (!st) return '';
     const off = Array.isArray(st.camOff) ? st.camOff.map((v) => Math.round(v * 20)).join(',') : '';
-    const campusTag = (st.campus === 'shahe' || st.campus === 'hangzhou' || st.campus === 'baimahu') ? st.campus : 'xueyuanlu';
+    const campusTag = (st.campus === 'shahe' || st.campus === 'hangzhou' || st.campus === 'baimahu' || st.campus === 'dayuncun') ? st.campus : 'xueyuanlu';
     return [
       campusTag,
       Math.round((st.x || 0) * 4),
@@ -2003,6 +2185,7 @@ export function initCampusGameUI(opts) {
   async function finalizeAuthSuccess(userObj, toastMsg, onAuthSuccess, opts = {}) {
     hasServerSession = true;
     me = { ...userObj };
+    syncFriendRemarksFromObj(me.friendRemarks);
     applyAccountLang(me);
     syncProfileBtnTip();
     syncChatInputPlaceholder();
@@ -2018,10 +2201,6 @@ export function initCampusGameUI(opts) {
     online.reconnect();
     refreshFriendsState();
     if (toastMsg) showBanner(toastMsg);
-    if (opts && opts.promptLegacyReset && me && me.canLegacyReset) {
-      showLegacyAccountResetModal(onAuthSuccess);
-      return;
-    }
     if (typeof onAuthSuccess === 'function') {
       closeModal();
       onAuthSuccess();
@@ -2060,9 +2239,9 @@ export function initCampusGameUI(opts) {
       fAcc.appendChild(el('label', null, '新登录账号'));
       const inpAcc = el('input');
       inpAcc.type = 'text';
-      inpAcc.maxLength = 20;
+      inpAcc.maxLength = 100;
       inpAcc.value = curAcc;
-      inpAcc.placeholder = '3～20 位字母/数字/下划线/点/短横线，仅用于登录';
+      inpAcc.placeholder = '支持邮箱或 3～64 位字母/数字/下划线/点/短横线';
       inpAcc.autocomplete = 'username';
       fAcc.appendChild(inpAcc);
 
@@ -2114,9 +2293,9 @@ export function initCampusGameUI(opts) {
             online.reconnect();
             refreshFriendsState();
             if (r.namePending) {
-              showBanner(`✅ 登录账号已重置为 ${me.account}，新 ID「${r.pendingName}」已提交审核，通过后自动生效`);
+              showBanner(`登录账号已重置为 ${me.account}，新 ID「${r.pendingName}」已提交审核，通过后自动生效`);
             } else {
-              showBanner(`✅ 重置成功！登录账号：${me.account} · ID（昵称）：${me.name}`);
+              showBanner(`重置成功！登录账号：${me.account} · ID（昵称）：${me.name}`);
             }
             if (typeof onDone === 'function') {
               closeModal();
@@ -2189,8 +2368,8 @@ export function initCampusGameUI(opts) {
         );
         msgEl.style.color = '#8af5c0';
         msgEl.textContent = r?.isBuaa
-          ? '✅ 验证码已发往你的北航邮箱（10 分钟内有效，验证通过将自动点亮认证）'
-          : '✅ 验证码已发送，请查收邮件（若未收到请看垃圾箱，10 分钟内有效）';
+          ? '验证码已发往你的北航邮箱（10 分钟内有效，验证通过将自动点亮认证）'
+          : '验证码已发送，请查收邮件（若未收到请看垃圾箱，10 分钟内有效）';
         startCooldown(Number(r?.cooldown) || 60, '后重发', '重新获取');
       } catch (e) {
         msgEl.style.color = e?.cancelled ? '#98cde2' : '#ff8b85';
@@ -2217,25 +2396,15 @@ export function initCampusGameUI(opts) {
     openModal((c) => {
       c.classList.add('login-minimal-card');
 
-      // 1) 登录账号输入框（用于密码登录、账号注册、首次邮箱登录设置账号）
+      // 1) 登录账号输入框（支持邮箱地址或常规账号，≤100位；人物不再设置自定义昵称）
       const fAccount = el('div', 'field login-field');
       const lblAccount = el('label', null, '登录账号');
       const inpAccount = el('input');
       inpAccount.type = 'text';
-      inpAccount.maxLength = 20;
-      inpAccount.placeholder = '输入登录账号（老账号可直接填原用户名）';
+      inpAccount.maxLength = 100;
+      inpAccount.placeholder = '输入登录账号或邮箱';
       inpAccount.autocomplete = 'username';
       fAccount.append(lblAccount, inpAccount);
-
-      // 1B) ID（昵称）输入框（用于账号注册、首次邮箱登录起昵称，在校园内展示给其他同学）
-      const fName = el('div', 'field login-field');
-      const lblName = el('label', null, 'ID（昵称）');
-      const inpName = el('input');
-      inpName.type = 'text';
-      inpName.maxLength = 12;
-      inpName.placeholder = '输入校园 ID 昵称（2～12 个字，中文/字母/数字/下划线）';
-      inpName.autocomplete = 'nickname';
-      fName.append(lblName, inpName);
 
       // 2) 邮箱输入框（用于邮箱验证码登录、密码找回）
       const fEmail = el('div', 'field login-field');
@@ -2243,7 +2412,7 @@ export function initCampusGameUI(opts) {
       const inpEmail = el('input');
       inpEmail.type = 'email';
       inpEmail.maxLength = 100;
-      inpEmail.placeholder = '输入 QQ / 163 / @example.edu 等邮箱';
+      inpEmail.placeholder = '输入 QQ / 163 / @edu.example.org 等邮箱';
       inpEmail.autocomplete = 'email';
       inpEmail.addEventListener('input', () => {
         if (emailNeedsNick) {
@@ -2323,12 +2492,11 @@ export function initCampusGameUI(opts) {
 
       const actions = el('div', 'login-main-actions');
       actions.appendChild(btnMain);
-      c.append(fEmail, fCode, fAccount, fName, fPw, actions, subLinks, tinyRow, msg);
+      c.append(fEmail, fCode, fAccount, fPw, actions, subLinks, tinyRow, msg);
 
       const syncModeUI = () => {
         if (mode === 'reg') {
           c.insertBefore(fAccount, actions);
-          c.insertBefore(fName, actions);
           c.insertBefore(fPw, actions);
           c.insertBefore(fEmail, actions);
           c.insertBefore(fCode, actions);
@@ -2336,17 +2504,15 @@ export function initCampusGameUI(opts) {
           c.insertBefore(fEmail, actions);
           c.insertBefore(fCode, actions);
           c.insertBefore(fAccount, actions);
-          c.insertBefore(fName, actions);
           c.insertBefore(fPw, actions);
         }
         if (mode === 'pw') {
           fEmail.style.display = 'none';
           fCode.style.display = 'none';
           fAccount.style.display = '';
-          fName.style.display = 'none';
           fPw.style.display = '';
           lblAccount.textContent = '登录账号';
-          inpAccount.placeholder = '输入登录账号（老账号可直接填原用户名）';
+          inpAccount.placeholder = '输入登录账号或邮箱';
           lblPw.textContent = '密码';
           inpPw.placeholder = '输入密码（6～64 位）';
           btnMain.textContent = '登录';
@@ -2355,18 +2521,15 @@ export function initCampusGameUI(opts) {
           lnkForgot.textContent = '忘记密码';
         } else if (mode === 'reg') {
           fAccount.style.display = '';
-          fName.style.display = '';
           fPw.style.display = '';
           fEmail.style.display = '';
           fCode.style.display = inpEmail.value.trim() ? '' : 'none';
           lblAccount.textContent = '登录账号';
-          inpAccount.placeholder = '3～20 位字母/数字/下划线/点/短横线，仅用于登录';
-          lblName.textContent = 'ID（昵称）';
-          inpName.placeholder = '2～12 字，校园内展示（中/英/数字/下划线）';
+          inpAccount.placeholder = '支持邮箱或 3～64 位字母/数字/下划线/点/短横线';
           lblPw.textContent = '密码';
           inpPw.placeholder = '设置密码（6～32 位，不限格式）';
           lblEmail.textContent = '安全邮箱（选填，用于忘记密码找回）';
-          inpEmail.placeholder = '选填：QQ/163/@example.edu（可留空）';
+          inpEmail.placeholder = '选填：QQ/163/@edu.example.org（可留空）';
           btnMain.textContent = '注册并登录';
           lnkCode.textContent = '邮箱验证码';
           lnkReg.textContent = '返回密码登录';
@@ -2375,21 +2538,17 @@ export function initCampusGameUI(opts) {
           fEmail.style.display = '';
           fCode.style.display = '';
           lblEmail.textContent = '邮箱';
-          inpEmail.placeholder = '输入 QQ / 163 / @example.edu 等邮箱';
+          inpEmail.placeholder = '输入 QQ / 163 / @edu.example.org 等邮箱';
           if (emailNeedsNick) {
             fAccount.style.display = '';
             lblAccount.textContent = '设置登录账号';
-            inpAccount.placeholder = '3～20 位字母/数字/下划线/点/短横线，仅用于登录';
-            fName.style.display = '';
-            lblName.textContent = '起一个 ID（昵称）';
-            inpName.placeholder = '2～12 字，校园内展示（中/英/数字/下划线）';
+            inpAccount.placeholder = '支持邮箱或 3～64 位字母/数字/下划线/点/短横线';
             fPw.style.display = '';
             lblPw.textContent = '设置密码（选填，下次可免验证码登录）';
             inpPw.placeholder = '选填：6～32 位密码（可留空）';
             btnMain.textContent = '创建账号并进入校园';
           } else {
             fAccount.style.display = 'none';
-            fName.style.display = 'none';
             fPw.style.display = 'none';
             btnMain.textContent = '验证并登录';
           }
@@ -2400,7 +2559,6 @@ export function initCampusGameUI(opts) {
           fEmail.style.display = '';
           fCode.style.display = '';
           fAccount.style.display = 'none';
-          fName.style.display = 'none';
           fPw.style.display = '';
           lblEmail.textContent = '已绑定的邮箱';
           inpEmail.placeholder = '输入账号绑定的邮箱地址';
@@ -2417,47 +2575,45 @@ export function initCampusGameUI(opts) {
         emailNeedsNick = false;
         mode = mode === 'email' ? 'pw' : 'email';
         msg.style.color = '#98cde2';
-        msg.textContent = mode === 'email' ? '未注册邮箱验证后可直接创建账号；使用 @example.edu 自动点亮认证。' : '';
+        msg.textContent = mode === 'email' ? '未注册邮箱验证后可直接创建账号；使用 @edu.example.org 自动点亮认证。' : '';
         syncModeUI();
       };
       lnkReg.onclick = () => {
         emailNeedsNick = false;
         mode = mode === 'reg' ? 'pw' : (mode === 'pw' ? 'reg' : 'pw');
         msg.style.color = '#98cde2';
-        msg.textContent = mode === 'reg' ? '登录账号仅用于登录，ID（昵称）展示给校园内的大家；安全邮箱选填（@example.edu 可秒过认证）。' : '';
+        msg.textContent = mode === 'reg' ? '登录账号仅用于登录，校园内默认无名，互加好友后可设置私密备注；安全邮箱选填（@edu.example.org 可秒过认证）。' : '';
         syncModeUI();
       };
       lnkForgot.onclick = () => {
         emailNeedsNick = false;
         mode = mode === 'reset' ? 'pw' : 'reset';
         msg.style.color = '#98cde2';
-        msg.textContent = mode === 'reset' ? '通过已绑定邮箱接收验证码即可重置密码并找回原账号与 ID；若未绑邮箱请联系管理员协助重置。' : '';
+        msg.textContent = mode === 'reset' ? '通过已绑定邮箱接收验证码即可重置密码并找回原账号；若未绑邮箱请联系管理员协助重置。' : '';
         syncModeUI();
       };
       lnkRecover.onclick = () => {
         emailNeedsNick = false;
         mode = 'reset';
         msg.style.color = '#98cde2';
-        msg.textContent = '输入绑定过的邮箱获取验证码即可重置密码并找回原账号与 ID；未绑邮箱请联系管理员协助重置。';
+        msg.textContent = '输入绑定过的邮箱获取验证码即可重置密码并找回原账号；未绑邮箱请联系管理员协助重置。';
         syncModeUI();
       };
 
       const submitAuth = async () => {
         if (mode === 'pw' || mode === 'reg') {
           const account = inpAccount.value.trim();
-          const name = mode === 'reg' ? inpName.value.trim() : '';
           const password = inpPw.value;
           const email = mode === 'reg' ? inpEmail.value.trim() : '';
           const code = mode === 'reg' ? inpCode.value.trim() : '';
           if (!account) { msg.style.color = '#ff8b85'; msg.textContent = '请先输入登录账号'; inpAccount.focus(); return; }
           if (mode === 'reg') {
-            if (!/^[A-Za-z0-9_.-]{3,20}$/.test(account)) {
+            if (!isValidAccountInput(account)) {
               msg.style.color = '#ff8b85';
-              msg.textContent = '登录账号需为 3～20 位字母、数字、下划线、点或短横线';
+              msg.textContent = '登录账号支持邮箱（100 位以内），或 3～64 位字母、数字、下划线、点或短横线';
               inpAccount.focus();
               return;
             }
-            if (!name) { msg.style.color = '#ff8b85'; msg.textContent = '请先输入 ID（昵称）'; inpName.focus(); return; }
           }
           if (mode === 'pw') {
             if (password.length < 6 || password.length > 64) { msg.style.color = '#ff8b85'; msg.textContent = '密码需为 6～64 位'; inpPw.focus(); return; }
@@ -2473,7 +2629,7 @@ export function initCampusGameUI(opts) {
           msg.textContent = mode === 'reg' ? '正在注册…' : '正在登录…';
           try {
             const payload = mode === 'reg'
-              ? (email ? { account, name, password, email, code, lang: getLang() } : { account, name, password, lang: getLang() })
+              ? (email ? { account, password, email, code, lang: getLang() } : { account, password, lang: getLang() })
               : { account, password };
             const r = await runWithAliyunCaptcha(
               (captchaVerifyParam) => api(mode === 'reg' ? '/api/register' : '/api/login', captchaVerifyParam ? { ...payload, captchaVerifyParam } : payload),
@@ -2483,9 +2639,8 @@ export function initCampusGameUI(opts) {
               const vTip = r.autoVerified ? '（已自动点亮北航身份认证）' : '';
               await finalizeAuthSuccess(
                 r.user,
-                mode === 'reg' ? `🎉 注册成功，欢迎来到北航，${r.user.name}！${vTip}` : `👋 欢迎回来，${r.user.name}！`,
-                onAuthSuccess,
-                { promptLegacyReset: mode === 'pw' && !!(r.needLegacyReset || r.user.canLegacyReset) }
+                mode === 'reg' ? `注册成功，欢迎来到北航！${vTip}` : `欢迎回来！`,
+                onAuthSuccess
               );
             }
           } catch (e) {
@@ -2500,18 +2655,16 @@ export function initCampusGameUI(opts) {
           const email = inpEmail.value.trim();
           const code = inpCode.value.trim();
           const account = emailNeedsNick ? inpAccount.value.trim() : '';
-          const name = emailNeedsNick ? inpName.value.trim() : '';
           const password = emailNeedsNick ? inpPw.value : '';
           if (!email || !email.includes('@')) { msg.style.color = '#ff8b85'; msg.textContent = '请先输入有效的邮箱地址'; inpEmail.focus(); return; }
           if (!/^\d{6}$/.test(code)) { msg.style.color = '#ff8b85'; msg.textContent = '请输入 6 位数字邮箱验证码'; inpCode.focus(); return; }
           if (emailNeedsNick) {
-            if (!account || !/^[A-Za-z0-9_.-]{3,20}$/.test(account)) {
+            if (!account || !isValidAccountInput(account)) {
               msg.style.color = '#ff8b85';
-              msg.textContent = '请设置 3～20 位登录账号（字母/数字/下划线/点/短横线）';
+              msg.textContent = '请设置登录账号（支持邮箱，或 3～64 位字母/数字/下划线/点/短横线）';
               inpAccount.focus();
               return;
             }
-            if (!name) { msg.style.color = '#ff8b85'; msg.textContent = '请起一个 2～12 个字的 ID（昵称）'; inpName.focus(); return; }
             if (password && (password.length < 6 || password.length > 32)) {
               msg.style.color = '#ff8b85';
               msg.textContent = '选填密码需为 6～32 位（或直接留空）';
@@ -2523,24 +2676,24 @@ export function initCampusGameUI(opts) {
           msg.style.color = '#98cde2';
           msg.textContent = '正在核验验证码…';
           try {
-            const r = await api('/api/email/login', { email, code, account, name, password, lang: getLang() });
+            const r = await api('/api/email/login', { email, code, account, password, lang: getLang() });
             if (r && r.needRegister) {
               emailNeedsNick = true;
+              if (!inpAccount.value.trim()) inpAccount.value = email;
               btnMain.disabled = false;
               syncModeUI();
               msg.style.color = '#8af5c0';
               msg.textContent = r.isBuaa
-                ? '🎓 验证码正确！检测到北航邮箱，请设置登录账号与 ID（昵称）（创建后自动点亮已认证）'
-                : '✨ 验证码正确！该邮箱首次登录，请设置登录账号与 ID（昵称）完成创建';
+                ? '验证码正确！检测到北航邮箱，请设置登录账号（创建后自动点亮已认证）'
+                : '验证码正确！该邮箱首次登录，请设置登录账号完成创建';
               return;
             }
             if (r && r.user) {
               const vTip = r.autoVerified ? '（已自动点亮北航身份认证）' : '';
               await finalizeAuthSuccess(
                 r.user,
-                r.registered ? `🎉 欢迎来到北航，${r.user.name}！${vTip}` : `👋 欢迎回来，${r.user.name}！${vTip}`,
-                onAuthSuccess,
-                { promptLegacyReset: !r.registered && !!(r.needLegacyReset || r.user.canLegacyReset) }
+                r.registered ? `欢迎来到北航！${vTip}` : `欢迎回来！${vTip}`,
+                onAuthSuccess
               );
             }
           } catch (e) {
@@ -2564,12 +2717,11 @@ export function initCampusGameUI(opts) {
           try {
             const r = await api('/api/email/reset', { email, code, password });
             if (r && r.user) {
-              const accTxt = r.user.account || r.user.name;
+              const accTxt = r.user.account || '原账号';
               await finalizeAuthSuccess(
                 r.user,
-                `🔑 已找回账号「${accTxt}」（ID：${r.user.name}）并更新密码！`,
-                onAuthSuccess,
-                { promptLegacyReset: !!(r.needLegacyReset || r.user.canLegacyReset) }
+                `已找回账号「${accTxt}」并更新密码！`,
+                onAuthSuccess
               );
             }
           } catch (e) {
@@ -2581,7 +2733,7 @@ export function initCampusGameUI(opts) {
       };
 
       btnMain.onclick = () => submitAuth();
-      for (const inp of [inpEmail, inpCode, inpAccount, inpName, inpPw]) {
+      for (const inp of [inpEmail, inpCode, inpAccount, inpPw]) {
         inp.addEventListener('keydown', (e) => {
           e.stopPropagation();
           if (e.key === 'Enter') { e.preventDefault(); submitAuth(); }
@@ -2613,7 +2765,7 @@ export function initCampusGameUI(opts) {
       c.appendChild(headerEl(me.emailBound ? '更换绑定邮箱' : '绑定安全邮箱'));
       c.appendChild(el('div', 'meta',
         (me.email ? `当前已绑定：${me.email}。` : '绑定邮箱后可使用「邮箱验证码」快捷登录，忘记密码时也可随时通过邮箱找回。')
-        + '若填写 @example.edu 北航邮箱还将自动点亮校园卡「已认证」标志！'
+        + '若填写 @edu.example.org 北航邮箱还将自动点亮校园卡「已认证」标志！'
       ));
 
       const fEmail = el('div', 'field login-field');
@@ -2621,7 +2773,7 @@ export function initCampusGameUI(opts) {
       const inpEmail = el('input');
       inpEmail.type = 'email';
       inpEmail.maxLength = 100;
-      inpEmail.placeholder = '输入 QQ / 163 / @example.edu 等邮箱';
+      inpEmail.placeholder = '输入 QQ / 163 / @edu.example.org 等邮箱';
       fEmail.appendChild(inpEmail);
 
       const fCode = el('div', 'field login-field');
@@ -2668,7 +2820,7 @@ export function initCampusGameUI(opts) {
           const r = await api('/api/email/bind', { email, code });
           if (r && r.user) me = { ...r.user };
           syncChatInputPlaceholder();
-          showBanner(r?.autoVerified ? '🎓 邮箱绑定成功，已自动点亮北航身份认证！' : '✅ 安全邮箱绑定成功！');
+          showBanner(r?.autoVerified ? '邮箱绑定成功，已自动点亮北航身份认证！' : '安全邮箱绑定成功！');
           if (fromSettings) showSettings(false);
           else showProfile();
         } catch (e) {
@@ -2715,13 +2867,13 @@ export function initCampusGameUI(opts) {
       const paneImg = el('div');
       paneImg.style.display = 'none';
 
-      // 通道 1：@example.edu 邮箱验证码秒过认证
-      paneBuaa.appendChild(el('div', 'meta', '填写你的 @example.edu（或 @alumni.example.edu）邮箱，接收 6 位验证码验证通过后立即点亮「已认证」，无需等待人工审核。'));
+      // 通道 1：@edu.example.org 邮箱验证码秒过认证
+      paneBuaa.appendChild(el('div', 'meta', '填写你的 @edu.example.org（或 @alumni.edu.example.org）邮箱，接收 6 位验证码验证通过后立即点亮「已认证」，无需等待人工审核。'));
       const fEmail = el('div', 'field login-field');
       const inpEmail = el('input');
       inpEmail.type = 'email';
       inpEmail.maxLength = 100;
-      inpEmail.placeholder = '例如 student@example.edu';
+      inpEmail.placeholder = '例如 xxxxxx@edu.example.org';
       fEmail.appendChild(inpEmail);
 
       const fCode = el('div', 'field login-field');
@@ -2744,7 +2896,7 @@ export function initCampusGameUI(opts) {
       const msgBuaa = el('div', 'msg');
       const fallbackRow = el('div', '');
       fallbackRow.style.cssText = 'margin-top:6px;display:none;';
-      const btnSwitchImg = el('button', 'btn', '📷 发信拥堵？改用截图人工审核');
+      const btnSwitchImg = el('button', 'btn', '发信拥堵？改用截图人工审核');
       btnSwitchImg.type = 'button';
       btnSwitchImg.style.cssText = 'font-size:12px;padding:4px 10px;';
       btnSwitchImg.onclick = () => tabImg.click();
@@ -2753,9 +2905,9 @@ export function initCampusGameUI(opts) {
       createCodeSendHelper(btnSendBuaa, () => {
         fallbackRow.style.display = 'none';
         const email = inpEmail.value.trim().toLowerCase();
-        if (!email.endsWith('example.edu') || !email.includes('@')) {
+        if (!email.endsWith('edu.example.org') || !email.includes('@')) {
           msgBuaa.style.color = '#ff8b85';
-          msgBuaa.textContent = '请填写以 @example.edu 结尾的北航邮箱';
+          msgBuaa.textContent = '请填写以 @edu.example.org 结尾的北航邮箱';
           inpEmail.focus();
           return null;
         }
@@ -2773,9 +2925,9 @@ export function initCampusGameUI(opts) {
       btnGoBuaa.onclick = async () => {
         const email = inpEmail.value.trim().toLowerCase();
         const code = inpCode.value.trim();
-        if (!email.endsWith('example.edu') || !email.includes('@')) {
+        if (!email.endsWith('edu.example.org') || !email.includes('@')) {
           msgBuaa.style.color = '#ff8b85';
-          msgBuaa.textContent = '请填写以 @example.edu 结尾的北航邮箱';
+          msgBuaa.textContent = '请填写以 @edu.example.org 结尾的北航邮箱';
           return;
         }
         if (!/^\d{6}$/.test(code)) {
@@ -2790,7 +2942,7 @@ export function initCampusGameUI(opts) {
           const r = await api('/api/email/bind', { email, code, requireBuaa: true });
           if (r && r.user) me = { ...r.user };
           syncChatInputPlaceholder();
-          showBanner('🎓 北航身份认证已点亮！');
+          showBanner('北航身份认证已点亮！');
           showProfile();
         } catch (e) {
           msgBuaa.style.color = '#ff8b85';
@@ -2874,13 +3026,68 @@ export function initCampusGameUI(opts) {
     closeForumDrawer();
     closeXiaoxiaoChat();
     closeAllBlades();
-    friendsState = { loaded: false, loading: false, friends: [], incoming: [], outgoing: [], onlineFriendCount: 0, totalFriendCount: 0, pendingCount: 0 };
+    friendRemarksMap.clear();
+    friendIdSet.clear();
+    friendsState = { loaded: false, loading: false, friends: [], incoming: [], outgoing: [], onlineFriendCount: 0, totalFriendCount: 0, pendingCount: 0, xhsMeets: [], unreadXhsCount: 0 };
+    xhsMeetCtrl.closeModal();
     syncFriendBadges();
     resetGuestLocalState();
     nekketsuHub?.syncAuthState?.();
     online.reconnect();
     closeModal();
     showBanner('已退出登录，当前为游客模式');
+  }
+
+  // ---- 好友集合与私密备注映射（存本人给已互加好友及本人自己设置的备注，严格仅本人可见） ----
+  const GUEST_SELF_REMARK_KEY = 'hibuaa_guest_self_remark';
+  const friendIdSet = new Set();
+  const friendRemarksMap = new Map();
+  let guestSelfRemark = '';
+  try { guestSelfRemark = String(localStorage.getItem(GUEST_SELF_REMARK_KEY) || '').trim().slice(0, 20); } catch {}
+
+  function syncFriendRemarksFromObj(obj) {
+    friendRemarksMap.clear();
+    if (obj && typeof obj === 'object') {
+      for (const [k, v] of Object.entries(obj)) {
+        const uid = Number(k);
+        const txt = String(v || '').trim();
+        if (uid > 0 && txt) friendRemarksMap.set(uid, txt);
+      }
+    }
+  }
+  function isFriendUserId(userId) {
+    const uid = Number(userId || 0);
+    if (!uid || isGuestMode() || !hasServerSession) return false;
+    return friendIdSet.has(uid);
+  }
+  function getSelfRemark() {
+    if (isGuestMode() || !hasServerSession || !me?.id) return guestSelfRemark;
+    return friendRemarksMap.get(Number(me.id)) || '';
+  }
+  function setGuestSelfRemark(val) {
+    guestSelfRemark = String(val || '').replace(/\n+/g, ' ').trim().slice(0, 20);
+    try {
+      if (guestSelfRemark) localStorage.setItem(GUEST_SELF_REMARK_KEY, guestSelfRemark);
+      else localStorage.removeItem(GUEST_SELF_REMARK_KEY);
+    } catch {}
+    return guestSelfRemark;
+  }
+  function getFriendRemark(userId) {
+    const uid = Number(userId || 0);
+    if (!uid || isGuestMode() || !hasServerSession) return '';
+    return friendRemarksMap.get(uid) || '';
+  }
+  function getFriendDisplayText(userObj, fallback = '这位同学') {
+    const uid = Number(userObj?.id || userObj?.userId || 0);
+    const rm = (uid > 0 ? getFriendRemark(uid) : '') || String(userObj?.remark || '').trim();
+    return rm || fallback;
+  }
+  function onFriendRemarksUpdated() {
+    if (isBladeOpen('friends')) renderFriendsBladeBody(false);
+    renderCampusChatHistory(false);
+    if (virtualCommunity && typeof virtualCommunity.onRemarksChanged === 'function') {
+      virtualCommunity.onRemarksChanged();
+    }
   }
 
   // ---- 好友系统与实时位置状态 + 独立悬浮「好友在线列表」 + 合并版个人主页（学生卡 + 资料 + 好友） ----
@@ -2893,10 +3100,89 @@ export function initCampusGameUI(opts) {
     onlineFriendCount: 0,
     totalFriendCount: 0,
     pendingCount: 0,
+    xhsMeets: [],
+    unreadXhsCount: 0,
   };
   let friendsPanelEl = null;
   let friendsPanelOpen = false;
   let friendsPanelTimer = null;
+
+  const _xhsDecodedOutfitCache = new Map();
+  async function resolveXhsUserOutfit(u) {
+    if (!u) return null;
+    if (me && !me.isGuest && Number(u.id) === Number(me.id)) {
+      return currentOutfit;
+    }
+    const skinHash = (u.skin && /^[a-f0-9]{10,32}$/i.test(String(u.skin))) ? String(u.skin) : '';
+    if (skinHash) {
+      if (_xhsDecodedOutfitCache.has(skinHash)) return _xhsDecodedOutfitCache.get(skinHash);
+      try {
+        const res = await fetch(`/api/skin/${skinHash}`);
+        if (res.ok) {
+          const j = await res.json();
+          if (j && j.skin) {
+            const skImg = await loadImg(j.skin);
+            const decoded = decodeSkinToOutfit(skImg);
+            if (decoded) {
+              const full = { ...DEFAULT_OUTFIT, ...decoded };
+              _xhsDecodedOutfitCache.set(skinHash, full);
+              return full;
+            }
+          }
+        }
+      } catch {}
+    }
+    const uidNum = Math.abs(Number(u.id || 0)) || 0;
+    return buildCampusOutfit(uidNum % OUTFIT_PRESETS.length);
+  }
+
+  const xhsMeetCtrl = createXhsMeetController({
+    resolveUserOutfit: resolveXhsUserOutfit,
+    getFriendRemark,
+    showBanner,
+    onMarkRead: async (meetId) => {
+      try {
+        const r = await api(`/api/friends/xhs-meet/${encodeURIComponent(meetId)}/read`, {});
+        const unreadCount = Number(r?.unreadCount ?? Math.max(0, Number(friendsState.unreadXhsCount || 0) - 1));
+        friendsState.unreadXhsCount = unreadCount;
+        friendsState.xhsMeets = (friendsState.xhsMeets || []).map((it) => (
+          Number(it.id) === Number(meetId) ? { ...it, unread: false, readAt: Date.now() } : it
+        ));
+        if (me) me.unreadXhsMeets = unreadCount;
+        syncFriendBadges();
+        if (isBladeOpen('friends') && friendsSubTab === 'list') renderFriendsBladeBody(false);
+      } catch {}
+    },
+  });
+
+  async function triggerFriendXhsMeet(friendObj, triggerBtn = null) {
+    if (!friendObj || !friendObj.id) return;
+    if (isGuestMode() || !hasServerSession) {
+      showBanner('请先登录后使用更多交流');
+      return;
+    }
+    const prevTxt = triggerBtn ? triggerBtn.textContent : '';
+    if (triggerBtn) {
+      triggerBtn.disabled = true;
+      triggerBtn.textContent = tr('生成中…');
+    }
+    try {
+      const r = await api('/api/friends/xhs-meet', { friendId: friendObj.id });
+      const meet = r && r.meet ? r.meet : null;
+      if (!meet) throw new Error('未能生成合照，请稍后重试');
+      const rest = (friendsState.xhsMeets || []).filter((it) => Number(it.id) !== Number(meet.id));
+      friendsState.xhsMeets = [meet, ...rest].slice(0, 30);
+      if (isBladeOpen('friends') && friendsSubTab === 'list') renderFriendsBladeBody(false);
+      await xhsMeetCtrl.openModal(meet);
+    } catch (e) {
+      showBanner(e.message || '生成合照失败，请稍后重试');
+    } finally {
+      if (triggerBtn && triggerBtn.isConnected) {
+        triggerBtn.disabled = false;
+        triggerBtn.textContent = prevTxt || tr('更多交流');
+      }
+    }
+  }
 
   function stopFieldKeyLeak(node) {
     if (!node) return;
@@ -2905,7 +3191,9 @@ export function initCampusGameUI(opts) {
   }
 
   function syncFriendBadges() {
-    const pend = Number(friendsState.pendingCount || me?.pendingFriendRequests || 0);
+    const pendReq = Number(friendsState.pendingCount || me?.pendingFriendRequests || 0);
+    const unreadXhs = Number(friendsState.unreadXhsCount || me?.unreadXhsMeets || 0);
+    const pend = pendReq + unreadXhs;
     for (const btn of [btnProfile, hudOnlineEl]) {
       if (!btn) continue;
       let dot = btn.querySelector('.hud-req-badge');
@@ -2936,13 +3224,18 @@ export function initCampusGameUI(opts) {
 
   async function refreshFriendsState() {
     if (isGuestMode() || !hasServerSession || !apiAvailable) {
-      friendsState = { loaded: false, loading: false, friends: [], incoming: [], outgoing: [], onlineFriendCount: 0, aiFriendCount: 0, totalFriendCount: 0, pendingCount: 0 };
+      friendRemarksMap.clear();
+      friendIdSet.clear();
+      friendsState = { loaded: false, loading: false, friends: [], incoming: [], outgoing: [], onlineFriendCount: 0, aiFriendCount: 0, totalFriendCount: 0, pendingCount: 0, xhsMeets: [], unreadXhsCount: 0 };
       syncFriendBadges();
       return friendsState;
     }
     friendsState.loading = true;
     try {
       const r = await api('/api/friends');
+      if (r && r.remarks && typeof r.remarks === 'object') {
+        syncFriendRemarksFromObj(r.remarks);
+      }
       friendsState = {
         loaded: true,
         loading: false,
@@ -2953,8 +3246,22 @@ export function initCampusGameUI(opts) {
         aiFriendCount: Number(r.aiFriendCount || 0),
         totalFriendCount: Number(r.totalFriendCount || 0),
         pendingCount: Number(r.pendingCount || 0),
+        xhsMeets: Array.isArray(r.xhsMeets) ? r.xhsMeets : [],
+        unreadXhsCount: Number(r.unreadXhsCount || 0),
       };
-      if (me) me.pendingFriendRequests = friendsState.pendingCount;
+      friendIdSet.clear();
+      for (const fr of friendsState.friends) {
+        const fid = Number(fr?.id || fr?.userId || 0);
+        if (fid > 0) friendIdSet.add(fid);
+      }
+      if (me) {
+        me.pendingFriendRequests = friendsState.pendingCount;
+        me.unreadXhsMeets = friendsState.unreadXhsCount;
+      }
+      renderCampusChatHistory(false);
+      if (virtualCommunity && typeof virtualCommunity.onRemarksChanged === 'function') {
+        virtualCommunity.onRemarksChanged();
+      }
     } catch {
       friendsState.loading = false;
     }
@@ -2962,30 +3269,307 @@ export function initCampusGameUI(opts) {
     return friendsState;
   }
 
+  // ---- 加好友后自动弹出的「设置对方备注」弹窗（备注随时可在好友列表/主页修改） ----
+  let _friendRemarkModalEl = null;
+  let _friendRemarkActiveUid = 0;
+
+  function closeFriendRemarkModal() {
+    if (_friendRemarkModalEl) {
+      _friendRemarkModalEl.hidden = true;
+      _friendRemarkModalEl.textContent = '';
+    }
+    _friendRemarkActiveUid = 0;
+  }
+
+  function resolvePeerObjForUi(targetUserId, hintObj = null) {
+    const uid = Number(targetUserId || 0);
+    if (hintObj && (hintObj.skin || hintObj.avatar || hintObj.id)) {
+      return { id: uid || Number(hintObj.id || 0), skin: hintObj.skin || null, avatar: hintObj.avatar || null, presence: hintObj.presence || null };
+    }
+    const fromFriends = (friendsState.friends || []).find((f) => Number(f?.id) === uid);
+    if (fromFriends) return fromFriends;
+    for (const o of others.values()) {
+      if (o && Number(o.userId) === uid) {
+        return { id: uid, skin: o.skinHash || null, avatar: null, presence: { status: 'online', online: true } };
+      }
+    }
+    return { id: uid, skin: null, avatar: null, presence: null };
+  }
+
+  function openFriendRemarkModal(targetUserId, peerObj = null, { force = false } = {}) {
+    const uid = Number(targetUserId || 0);
+    if (!uid || isGuestMode() || !hasServerSession || !me?.id || uid === Number(me.id)) return;
+    if (!force && getFriendRemark(uid)) return;
+    if (_friendRemarkActiveUid === uid && _friendRemarkModalEl && !_friendRemarkModalEl.hidden) return;
+    closeInteractionAddFriendPrompt();
+    if (!_friendRemarkModalEl) {
+      _friendRemarkModalEl = el('div', 'friend-remark-overlay');
+      _friendRemarkModalEl.id = 'friend-remark-modal';
+      _friendRemarkModalEl.setAttribute('role', 'dialog');
+      _friendRemarkModalEl.setAttribute('aria-modal', 'true');
+      _friendRemarkModalEl.hidden = true;
+      _friendRemarkModalEl.addEventListener('click', (e) => {
+        if (e.target === _friendRemarkModalEl) closeFriendRemarkModal();
+      });
+      document.body.appendChild(_friendRemarkModalEl);
+    }
+    _friendRemarkActiveUid = uid;
+    _friendRemarkModalEl.textContent = '';
+    const card = el('div', 'friend-remark-card');
+    const head = el('div', 'frm-head');
+    head.appendChild(el('div', 'frm-title', tr('已成为好友 · 设置对方备注')));
+    const btnX = el('button', 'frm-close', '×');
+    btnX.type = 'button';
+    btnX.setAttribute('aria-label', tr('关闭'));
+    btnX.onclick = () => closeFriendRemarkModal();
+    head.appendChild(btnX);
+
+    const peer = resolvePeerObjForUi(uid, peerObj);
+    const peerBox = el('div', 'frm-peer');
+    peerBox.appendChild(makeMiniAvatarEl(peer, 36));
+    peerBox.appendChild(el('div', 'frm-sub', tr('仅自己可见，之后随时可在好友列表或主页修改')));
+
+    const inp = el('input', 'frm-inp');
+    inp.type = 'text';
+    inp.maxLength = 20;
+    inp.value = getFriendRemark(uid) || '';
+    inp.placeholder = tr('给这位好友起个备注名…');
+    stopFieldKeyLeak(inp);
+
+    const acts = el('div', 'frm-acts');
+    const btnSkip = el('button', 'fr-act-btn', tr('暂不设置'));
+    btnSkip.type = 'button';
+    btnSkip.onclick = () => closeFriendRemarkModal();
+
+    const btnSave = el('button', 'fr-act-btn primary', tr('保存备注'));
+    btnSave.type = 'button';
+    const doSave = async () => {
+      const val = inp.value.replace(/\n+/g, ' ').trim().slice(0, 20);
+      if (!val) {
+        closeFriendRemarkModal();
+        return;
+      }
+      btnSave.disabled = true;
+      try {
+        const rr = await api('/api/friends/remark', { targetUserId: uid, remark: val });
+        if (rr && rr.remarks && typeof rr.remarks === 'object') {
+          syncFriendRemarksFromObj(rr.remarks);
+        } else {
+          friendRemarksMap.set(uid, val);
+        }
+        for (const fr of (friendsState.friends || [])) {
+          if (Number(fr.id) === uid) {
+            fr.remark = val;
+            fr.name = val;
+          }
+        }
+        onFriendRemarksUpdated();
+        showBanner(tr(`已保存好友备注「${val}」`));
+        closeFriendRemarkModal();
+      } catch (e) {
+        showBanner(e.message || tr('保存备注失败'));
+        btnSave.disabled = false;
+      }
+    };
+    btnSave.onclick = doSave;
+    inp.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') { e.preventDefault(); doSave(); }
+      else if (e.key === 'Escape') { e.preventDefault(); closeFriendRemarkModal(); }
+    });
+
+    acts.append(btnSkip, btnSave);
+    card.append(head, peerBox, inp, acts);
+    _friendRemarkModalEl.appendChild(card);
+    _friendRemarkModalEl.hidden = false;
+    requestAnimationFrame(() => {
+      if (document.body.contains(inp)) { inp.focus(); inp.select(); }
+    });
+  }
+
+  // ---- 多次互动后提示「要加对方为好友吗？」（拒绝后需再经历很多次互动才再次提示） ----
+  const INTERACT_FRIEND_FIRST_AT = 3;
+  const INTERACT_FRIEND_DECLINE_STEPS = [8, 12, 16];
+  const INTERACT_FRIEND_DEBOUNCE_MS = 1200;
+  let _interactTrackerOwner = 0;
+  let _interactTrackerMap = new Map(); // targetUid -> { count, nextPromptAt, declines, lastAt }
+  let _interactPromptEl = null;
+  let _interactPromptUid = 0;
+  let _interactPromptTimer = null;
+
+  function loadInteractFriendTracker() {
+    const uid = Number(me?.id || 0);
+    if (!uid) {
+      _interactTrackerOwner = 0;
+      _interactTrackerMap = new Map();
+      return _interactTrackerMap;
+    }
+    if (_interactTrackerOwner === uid) return _interactTrackerMap;
+    _interactTrackerOwner = uid;
+    _interactTrackerMap = new Map();
+    try {
+      const raw = sessionStorage.getItem(`hibuaa_interact_fr_${uid}`);
+      if (raw) {
+        const obj = JSON.parse(raw);
+        if (obj && typeof obj === 'object') {
+          for (const [k, v] of Object.entries(obj)) {
+            const tid = Number(k);
+            if (tid > 0 && v && typeof v === 'object') {
+              _interactTrackerMap.set(tid, {
+                count: Math.max(0, Number(v.count) || 0),
+                nextPromptAt: Math.max(INTERACT_FRIEND_FIRST_AT, Number(v.nextPromptAt) || INTERACT_FRIEND_FIRST_AT),
+                declines: Math.max(0, Number(v.declines) || 0),
+                lastAt: 0,
+              });
+            }
+          }
+        }
+      }
+    } catch {}
+    return _interactTrackerMap;
+  }
+
+  function saveInteractFriendTracker() {
+    if (!_interactTrackerOwner) return;
+    try {
+      const out = {};
+      for (const [k, v] of _interactTrackerMap.entries()) {
+        out[k] = { count: v.count, nextPromptAt: v.nextPromptAt, declines: v.declines };
+      }
+      sessionStorage.setItem(`hibuaa_interact_fr_${_interactTrackerOwner}`, JSON.stringify(out));
+    } catch {}
+  }
+
+  function closeInteractionAddFriendPrompt() {
+    if (_interactPromptTimer) { clearTimeout(_interactPromptTimer); _interactPromptTimer = null; }
+    if (_interactPromptEl) {
+      _interactPromptEl.hidden = true;
+      _interactPromptEl.textContent = '';
+    }
+    _interactPromptUid = 0;
+  }
+
+  function markInteractionFriendDeclined(targetUserId) {
+    const uid = Number(targetUserId || 0);
+    if (!uid) return;
+    const map = loadInteractFriendTracker();
+    const rec = map.get(uid) || { count: INTERACT_FRIEND_FIRST_AT, nextPromptAt: INTERACT_FRIEND_FIRST_AT, declines: 0, lastAt: 0 };
+    const step = INTERACT_FRIEND_DECLINE_STEPS[Math.min(rec.declines, INTERACT_FRIEND_DECLINE_STEPS.length - 1)];
+    rec.declines += 1;
+    rec.nextPromptAt = rec.count + step;
+    map.set(uid, rec);
+    saveInteractFriendTracker();
+  }
+
+  function showInteractionAddFriendPrompt(targetUserId, peerObj = null) {
+    const uid = Number(targetUserId || 0);
+    if (!uid || isFriendUserId(uid)) return;
+    if (_friendRemarkModalEl && !_friendRemarkModalEl.hidden) return;
+    const incomingReq = (friendsState.incoming || []).find((r) => Number(r?.user?.id) === uid) || null;
+    if (!_interactPromptEl) {
+      _interactPromptEl = el('div', 'interact-friend-prompt');
+      _interactPromptEl.id = 'interact-friend-prompt';
+      _interactPromptEl.setAttribute('role', 'status');
+      _interactPromptEl.hidden = true;
+      document.body.appendChild(_interactPromptEl);
+    }
+    _interactPromptUid = uid;
+    _interactPromptEl.textContent = '';
+
+    const peer = resolvePeerObjForUi(uid, peerObj || incomingReq?.user || null);
+    _interactPromptEl.appendChild(makeMiniAvatarEl(peer, 30));
+    const msg = el('div', 'ifp-body', tr(incomingReq
+      ? '和这位同学互动好几次啦，TA 已发来好友申请，要通过吗？'
+      : '和这位同学互动好几次啦，要加对方为好友吗？'));
+    const acts = el('div', 'ifp-acts');
+
+    const btnYes = el('button', 'fr-act-btn primary', tr(incomingReq ? '同意加好友' : '加为好友'));
+    btnYes.type = 'button';
+    btnYes.onclick = async () => {
+      btnYes.disabled = true;
+      try {
+        if (incomingReq) {
+          const r = await api('/api/friends/respond', { requestId: incomingReq.requestId, action: 'accept' });
+          closeInteractionAddFriendPrompt();
+          await refreshFriendsState();
+          if (isBladeOpen('friends')) renderFriendsBladeBody(false);
+          openFriendRemarkModal(uid, r?.friend || peer);
+        } else {
+          const r = await api('/api/friends/request', { targetUserId: uid, note: '' });
+          closeInteractionAddFriendPrompt();
+          await refreshFriendsState();
+          if (isBladeOpen('friends')) renderFriendsBladeBody(false);
+          if (r?.autoAccepted) {
+            openFriendRemarkModal(uid, r?.friend || peer);
+          } else {
+            showBanner(tr('已发送好友申请'));
+          }
+        }
+      } catch (e) {
+        showBanner(e.message || tr('发送失败'));
+        btnYes.disabled = false;
+      }
+    };
+
+    const btnNo = el('button', 'fr-act-btn', tr('暂不'));
+    btnNo.type = 'button';
+    btnNo.onclick = () => {
+      markInteractionFriendDeclined(uid);
+      closeInteractionAddFriendPrompt();
+    };
+
+    acts.append(btnYes, btnNo);
+    _interactPromptEl.append(msg, acts);
+    _interactPromptEl.hidden = false;
+
+    if (_interactPromptTimer) clearTimeout(_interactPromptTimer);
+    _interactPromptTimer = setTimeout(() => {
+      if (_interactPromptUid === uid) {
+        markInteractionFriendDeclined(uid);
+        closeInteractionAddFriendPrompt();
+      }
+    }, 15000);
+  }
+
+  function recordPlayerInteraction(targetUserId, peerObj = null, { bypassDebounce = false } = {}) {
+    const uid = Number(targetUserId || 0);
+    if (!uid || isGuestMode() || !hasServerSession || !me?.id || uid === Number(me.id)) return false;
+    if (isFriendUserId(uid)) return false;
+    if ((friendsState.outgoing || []).some((r) => Number(r?.user?.id) === uid)) return false;
+    const map = loadInteractFriendTracker();
+    const now = performance.now();
+    const rec = map.get(uid) || { count: 0, nextPromptAt: INTERACT_FRIEND_FIRST_AT, declines: 0, lastAt: 0 };
+    if (!bypassDebounce && rec.lastAt > 0 && now - rec.lastAt < INTERACT_FRIEND_DEBOUNCE_MS) return false;
+    rec.lastAt = now;
+    rec.count += 1;
+    map.set(uid, rec);
+    saveInteractFriendTracker();
+    if (rec.count >= rec.nextPromptAt && _interactPromptUid !== uid) {
+      showInteractionAddFriendPrompt(uid, peerObj);
+      return true;
+    }
+    return false;
+  }
+
   // 三态在线灯判定：本人在线(绿 online) / AI 托管(蓝 ai) / 彻底不在线(灰 offline)，互斥唯一
   function getPresenceState(presence) {
     if (!presence) return 'offline';
     if (presence.status === 'online' || presence.online) return 'online';
-    if (presence.status === 'ai' || presence.isAiHosted) return 'ai';
     return 'offline';
   }
 
   function formatShortPresenceText(presence, { includeLampPrefix = false } = {}) {
     const st = getPresenceState(presence);
-    if (st === 'offline') return '离线';
+    if (st === 'offline') return '不在线';
     const raw = String(presence?.location || '').trim();
-    if (st === 'ai') {
-      const place = raw.replace(/^AI\s*托管\s*[·・]?\s*/i, '').replace(/^虚拟社区\s*[·・]?\s*/, '').trim();
-      return place ? `AI · ${place}` : 'AI 托管';
-    }
     const place = raw.replace(/^虚拟社区\s*[·・]?\s*/, '').trim();
-    if (includeLampPrefix) return place ? `在线 · ${place}` : '本人在线';
+    if (includeLampPrefix) return place ? `在线 · ${place}` : '在线';
     return place || '在线';
   }
 
   function makePresenceLocLine(presence, { prefixSelf = true, showLamp = true } = {}) {
     const st = getPresenceState(presence);
-    const cls = st === 'online' ? 'on' : (st === 'ai' ? 'ai' : 'off');
+    const cls = st === 'online' ? 'on' : 'off';
     const line = el('div', `fr-loc-line ${cls}`);
     if (showLamp) {
       const lamp = el('span', `st-lamp ${cls}`);
@@ -2997,23 +3581,66 @@ export function initCampusGameUI(opts) {
     return line;
   }
 
-  function makeMiniAvatarEl(userObj, size = 34) {
-    const wrap = el('div', 'pf-av-circle');
-    wrap.style.width = `${size}px`;
-    wrap.style.height = `${size}px`;
+  // 全站统一像素方块小人证件照缓存（按预设或皮肤哈希缓存 dataURL，永不回退为文字圆圈）
+  const _pixelIdPhotoCache = new Map();
+  function getDefaultPixelIdPhotoUrl(userObj) {
     if (userObj?.avatar && String(userObj.avatar).startsWith('data:image/')) {
-      const im = document.createElement('img');
-      im.src = userObj.avatar;
-      im.alt = userObj.name || '';
-      wrap.appendChild(im);
-    } else {
-      wrap.textContent = String(userObj?.name || '友').slice(0, 1).toUpperCase();
+      return userObj.avatar;
     }
-    const st = getPresenceState(userObj?.presence);
-    const dotCls = st === 'online' ? 'on' : (st === 'ai' ? 'ai' : 'off');
-    const dot = el('span', `pf-av-dot ${dotCls}`);
-    dot.title = st === 'online' ? '本人在线（绿灯）' : (st === 'ai' ? 'AI 托管中（蓝灯）' : '离线（灰灯）');
-    wrap.appendChild(dot);
+    const isSelfUser = Boolean(me && userObj && Number(userObj.id || userObj.userId) === Number(me.id));
+    if (isSelfUser) {
+      const avPreset = getSelectedAvatarPreset();
+      const selfKey = `self_${currentOutfit.hdCharId || 0}_${currentOutfit.customHairColor || ''}_${currentOutfit.customShirtColor || ''}_${currentOutfit.customPantsColor || ''}_${avPreset?.id || 'idbg_blue'}`;
+      if (_pixelIdPhotoCache.has(selfKey)) return _pixelIdPhotoCache.get(selfKey);
+      const url = renderAvatarPresetCanvas(avPreset, currentOutfit, 96, 128).toDataURL('image/png');
+      _pixelIdPhotoCache.set(selfKey, url);
+      return url;
+    }
+    const skinKey = userObj?.skin ? `skin_${userObj.skin}` : '';
+    if (skinKey && _pixelIdPhotoCache.has(skinKey)) {
+      return _pixelIdPhotoCache.get(skinKey);
+    }
+    const uidNum = Math.abs(Number(userObj?.id || userObj?.userId || 0)) || 0;
+    const presetIdx = uidNum % OUTFIT_PRESETS.length;
+    const defKey = `preset_${presetIdx}`;
+    if (!_pixelIdPhotoCache.has(defKey)) {
+      const url = renderAvatarPresetCanvas(AVATAR_PRESETS[0], buildCampusOutfit(presetIdx), 96, 128).toDataURL('image/png');
+      _pixelIdPhotoCache.set(defKey, url);
+    }
+    return _pixelIdPhotoCache.get(defKey);
+  }
+
+  function makeMiniAvatarEl(userObj, size = 34, opts = {}) {
+    const isPortrait = Boolean(opts.portrait);
+    const wrap = el('div', `pf-av-circle pf-av-idphoto${isPortrait ? ' is-portrait' : ''}`);
+    const wPx = Number(opts.width) || size;
+    const hPx = Number(opts.height) || (isPortrait ? Math.round(size * 1.28) : size);
+    wrap.style.width = `${wPx}px`;
+    wrap.style.height = `${hPx}px`;
+    const im = document.createElement('img');
+    im.className = 'pf-idphoto-img';
+    im.alt = '';
+    im.src = getDefaultPixelIdPhotoUrl(userObj);
+    wrap.appendChild(im);
+    // 若该用户无预存头像但有服务端皮肤哈希，异步按真实着装渲染 3D 像素方块小人证件照并缓存
+    const skinHash = (!userObj?.avatar && userObj?.skin && /^[a-f0-9]{10,32}$/i.test(String(userObj.skin))) ? String(userObj.skin) : '';
+    if (skinHash && !_pixelIdPhotoCache.has(`skin_${skinHash}`)) {
+      fetch(`/api/skin/${skinHash}`).then((r) => r.json()).then(async (j) => {
+        if (!j?.skin) return;
+        const skImg = await loadImg(j.skin);
+        const outfit = decodeSkinToOutfit(skImg);
+        const url = renderAvatarPresetCanvas(AVATAR_PRESETS[0], { ...DEFAULT_OUTFIT, ...outfit }, 96, 128).toDataURL('image/png');
+        _pixelIdPhotoCache.set(`skin_${skinHash}`, url);
+        if (im.isConnected) im.src = url;
+      }).catch(() => {});
+    }
+    if (opts.showDot !== false) {
+      const st = getPresenceState(userObj?.presence);
+      const dotCls = st === 'online' ? 'on' : 'off';
+      const dot = el('span', `pf-av-dot ${dotCls}`);
+      dot.title = st === 'online' ? '在线' : '不在线';
+      wrap.appendChild(dot);
+    }
     return wrap;
   }
 
@@ -3044,6 +3671,69 @@ export function initCampusGameUI(opts) {
     }, 180);
   }
 
+  async function openStudyRoomFromProfile(roomKey = '') {
+    closeModal();
+    if (isSinglePageBladeMode()) closeAllBlades();
+    try {
+      await openForumDrawer({ mode: 'study', roomKey: roomKey || '' });
+    } catch {}
+  }
+
+  function buildProfileStudyCard(rawTags, studyStats, { isSelf = false } = {}) {
+    const tags = normalizeStudyTags(rawTags);
+    const card = el('div', 'pf-sec-card pf-study-card');
+    const head = el('div', 'pf-sec-head');
+    head.appendChild(el('span', 'pf-sec-title', `自习身份标签 (${tags.length}/${STUDY_TAG_MAX})`));
+    if (isSelf) {
+      const actWrap = el('div', 'pf-study-head-acts');
+      const btnEditTags = el('button', 'pf-study-link', tags.length ? '编辑' : '去设置');
+      btnEditTags.type = 'button';
+      btnEditTags.onclick = () => renderProfileBladeSelf(true);
+      const btnGoStudy = el('button', 'pf-study-link accent', '进自习室');
+      btnGoStudy.type = 'button';
+      btnGoStudy.onclick = () => openStudyRoomFromProfile('');
+      actWrap.append(btnEditTags, btnGoStudy);
+      head.appendChild(actWrap);
+    }
+    card.appendChild(head);
+    if (tags.length) {
+      const row = el('div', 'pf-study-tags');
+      tags.forEach((tid, idx) => {
+        const meta = getStudyTagMeta(tid);
+        if (!meta) return;
+        const chip = el('span', `pf-study-tag${idx === 0 ? ' is-primary' : ''}`);
+        chip.style.setProperty('--st-accent', meta.color);
+        if (idx === 0) chip.title = '主自习标签（显示在自习室头顶）';
+        chip.textContent = meta.label;
+        row.appendChild(chip);
+      });
+      card.appendChild(row);
+    } else {
+      card.appendChild(el('div', 'pf-muted-note', isSelf ? '尚未设置自习身份标签，最多可选 3 个方便寻找同目标学习搭子' : '暂未设置自习身份标签'));
+    }
+    if (studyStats && (studyStats.totalCompleted > 0 || studyStats.todayCompleted > 0 || studyStats.completedGoals > 0 || studyStats.currentStreak > 0)) {
+      const statLine = el('div', 'pf-study-stats');
+      const hrs = studyStats.totalMinutes >= 60
+        ? `${(studyStats.totalMinutes / 60).toFixed(1)}h`
+        : `${studyStats.totalMinutes}分`;
+      statLine.append(
+        el('span', 'pf-study-stat', `🍅 累计 ${studyStats.totalCompleted} 颗`),
+        el('span', 'pf-study-stat', `⏱ ${hrs}`),
+      );
+      if (studyStats.completedGoals > 0) {
+        statLine.appendChild(el('span', 'pf-study-stat', `🎯 达成 ${studyStats.completedGoals} 项`));
+      }
+      if (studyStats.currentStreak > 0) {
+        statLine.appendChild(el('span', 'pf-study-stat', `🔥 连胜 ${studyStats.currentStreak} 天`));
+      }
+      if (studyStats.todayCompleted > 0) {
+        statLine.appendChild(el('span', 'pf-study-stat is-today', `今日 ${studyStats.todayCompleted} 颗`));
+      }
+      card.appendChild(statLine);
+    }
+    return card;
+  }
+
   async function gotoFriendLocation(friend) {
     if (friend && friend.relation && friend.relation !== 'friend') {
       showBanner('成为好友后才可前往TA的位置');
@@ -3057,20 +3747,17 @@ export function initCampusGameUI(opts) {
     const p = friend.presence;
     const isAi = st === 'ai';
     if (!isAi && p.space === 'campus' && Number.isFinite(p.wx) && Number.isFinite(p.wz)) {
-      if (patrolCtrl?.isAlarmed?.()) {
-        showBanner('红名期间无法瞬移');
-        return false;
-      }
       closeModal();
       closeFriendsPanel();
       closeForumDrawer();
       if (teleportToCoords) {
-        const defLoc = p.campus === 'baimahu' ? '北航航研院' : (p.campus === 'hangzhou' ? '北航杭州国际校园' : (p.campus === 'shahe' ? '北航沙河校区' : '学院路校园'));
+        const defLoc = p.campus === 'dayuncun' ? '北航大运村' : (p.campus === 'baimahu' ? '北航航研院' : (p.campus === 'hangzhou' ? '北航杭州国际校园' : (p.campus === 'shahe' ? '北航沙河校区' : '学院路校园')));
         const ok = teleportToCoords(p.wx, p.wz, p.location || defLoc, p.campus || 'xueyuanlu');
-        if (ok) showBanner(`✨ 已传送到好友「${friend.name}」所在的 ${p.location || '校园位置'}！`);
+        const fLbl = getFriendDisplayText(friend, '好友');
+        if (ok) showBanner(`已传送到${fLbl}所在的 ${p.location || '校园位置'}！`);
         return !!ok;
       }
-      showBanner(`好友「${friend.name}」当前位于 ${p.location || '学院路校园'}`);
+      showBanner(`${getFriendDisplayText(friend, '好友')}当前位于 ${p.location || '学院路校园'}`);
       return false;
     }
     if (p.space === 'community') {
@@ -3084,9 +3771,10 @@ export function initCampusGameUI(opts) {
           if (!virtualCommunity?.debug) return;
           if (p.vcRoom === 'plaza') {
             await virtualCommunity.debug.enterPlaza();
+            const fLbl = getFriendRemark(friend.id) || String(friend.remark || '').trim();
             showBanner(isAi
-              ? `🤖 已前往好友「${friend.name}」AI 托管所在的虚拟社区广场！`
-              : `✨ 已前往好友「${friend.name}」所在的虚拟社区广场！`);
+              ? `已前往${fLbl ? `好友「${fLbl}」` : '好友'}AI 托管所在的虚拟社区广场！`
+              : `已前往${fLbl ? `好友「${fLbl}」` : '好友'}所在的虚拟社区广场！`);
             return;
           }
           if (p.clubId > 0) {
@@ -3103,11 +3791,12 @@ export function initCampusGameUI(opts) {
             if (entered && p.roomId > 0 && !isAi) {
               try { await virtualCommunity.debug.enterMemberCabin(p.roomId); } catch {}
             }
+            const fLbl2 = getFriendRemark(friend.id) || String(friend.remark || '').trim();
             showBanner(entered
               ? (isAi
-                ? `🤖 已前往好友「${friend.name}」的 AI 托管地：${p.location}！`
-                : `✨ 已前往好友「${friend.name}」所在的 ${p.location}！`)
-              : `好友在私密社团「${p.location}」，需要社团邀请码才可进入哦～`);
+                ? `已前往${fLbl2 ? `好友「${fLbl2}」` : '好友'}的 AI 托管地：${p.location}！`
+                : `已前往${fLbl2 ? `好友「${fLbl2}」` : '好友'}所在的 ${p.location}！`)
+              : `好友在私密社团「${p.location}」，需要社团编号才可进入哦～`);
           }
         } catch (err) {
           showBanner(err?.message || '暂无法直接进入该私密社团');
@@ -3123,16 +3812,26 @@ export function initCampusGameUI(opts) {
     const stateCls = st === 'online' ? ' is-online' : (st === 'ai' ? ' is-ai' : ' is-offline');
     const row = el('div', `fr-row${stateCls}${compact ? ' compact' : ''}`);
     row.dataset.presence = st;
+    row.dataset.friendId = String(f.id || '');
+    const remark = getFriendRemark(f.id) || String(f.remark || '').trim();
+    const fLbl = remark || '好友';
 
     const openProfile = () => (onOpenUser ? onOpenUser(f.id) : showUserProfile(f.id));
     const left = el('div', 'fr-row-left is-clickable');
-    left.title = `查看 ${f.name} 主页`;
+    left.title = `查看${fLbl}主页`;
     left.onclick = openProfile;
-    left.appendChild(makeMiniAvatarEl(f, compact ? 30 : 34));
+    left.appendChild(makeMiniAvatarEl(f, compact ? 28 : 32));
 
     const info = el('div', 'fr-row-info');
     const topLine = el('div', 'fr-name-line');
-    const nm = el('span', 'fr-name-btn', f.name);
+    const nm = el('span', 'fr-name-btn');
+    nm.appendChild(createIdentityEl({
+      userId: f.id,
+      seed: f.pixelCodeSeed || String(f.id || ''),
+      remark,
+      emptyLabel: '好友',
+      size: 'sm',
+    }));
     topLine.appendChild(nm);
 
     // 头像角标已有绿/蓝/灰三态灯，正文去冗余圆点、身份标与空签名占位，仅留简明位置/状态
@@ -3140,25 +3839,31 @@ export function initCampusGameUI(opts) {
     info.append(topLine, locLine);
     left.appendChild(info);
 
-    const acts = el('div', 'fr-row-acts');
+    const acts = el('div', 'fr-row-acts fr-row-acts-inline');
+    const btnRm = el('button', 'fr-act-btn fr-act-mini', '备注');
+    btnRm.type = 'button';
+    btnRm.title = '设置仅自己可见的私密备注名';
+    btnRm.onclick = (e) => {
+      e.stopPropagation();
+      showUserProfile(f.id, { returnToFriends: true, focusRemark: true });
+    };
+    acts.appendChild(btnRm);
     if (st === 'online') {
-      const btnPm = el('button', 'fr-act-btn', '私聊');
-      btnPm.type = 'button';
-      btnPm.title = `向 ${f.name} 发送私聊（/${f.name}）`;
-      btnPm.onclick = (e) => { e.stopPropagation(); openPrivateChatPrompt(f.name); };
-      acts.appendChild(btnPm);
-      const btnGo = el('button', 'fr-act-btn primary', '去找TA');
+      const btnGo = el('button', 'fr-act-btn fr-act-mini', '找TA');
       btnGo.type = 'button';
-      btnGo.title = `前往 ${f.name} 当前所在的 ${f.presence.location}`;
+      btnGo.title = `前往${fLbl}当前所在的 ${f.presence.location}`;
       btnGo.onclick = (e) => { e.stopPropagation(); gotoFriendLocation(f); };
       acts.appendChild(btnGo);
-    } else if (st === 'ai') {
-      const btnAi = el('button', 'fr-act-btn ai-btn', '找AI');
-      btnAi.type = 'button';
-      btnAi.title = `前往 ${f.name} 的 AI 分身托管地（${f.presence?.location || '虚拟社区'}）`;
-      btnAi.onclick = (e) => { e.stopPropagation(); gotoFriendLocation(f); };
-      acts.appendChild(btnAi);
     }
+    const btnMore = el('button', 'fr-act-btn fr-act-mini is-more', '更多交流');
+    btnMore.type = 'button';
+    btnMore.dataset.xhsFriendId = String(f.id || '');
+    btnMore.title = '生成北航地标双人合影与小红书对暗号文案';
+    btnMore.onclick = (e) => {
+      e.stopPropagation();
+      triggerFriendXhsMeet(f, btnMore);
+    };
+    acts.appendChild(btnMore);
 
     row.appendChild(left);
     if (acts.childNodes.length) row.appendChild(acts);
@@ -3184,10 +3889,9 @@ export function initCampusGameUI(opts) {
       if (isGuestMode()) {
         setI18nText(bladeFriendsSubEl, onlineCount != null ? `全校 ${onlineCount} 在线` : '校园好友');
       } else {
-        const aiCnt = Number(friendsState.aiFriendCount || 0);
         setI18nText(
           bladeFriendsSubEl,
-          `${friendsState.onlineFriendCount} 在线${aiCnt > 0 ? ` · ${aiCnt} AI` : ''} / ${friendsState.totalFriendCount}${nearCnt > 0 ? ` · 附近 ${nearCnt}` : ''}`,
+          `${friendsState.onlineFriendCount} 在线 / ${friendsState.totalFriendCount}${nearCnt > 0 ? ` · 附近 ${nearCnt}` : ''}`,
         );
       }
     }
@@ -3199,8 +3903,9 @@ export function initCampusGameUI(opts) {
           btn.textContent = tr(!isGuestMode()
             ? `好友 (${friendsState.onlineFriendCount}/${friendsState.totalFriendCount})`
             : '好友列表');
-          if (friendsState.pendingCount > 0 && !isGuestMode()) {
-            btn.appendChild(el('span', 'pf-tab-badge', String(friendsState.pendingCount)));
+          const tabBadge = Number(friendsState.pendingCount || 0) + Number(friendsState.unreadXhsCount || 0);
+          if (tabBadge > 0 && !isGuestMode()) {
+            btn.appendChild(el('span', 'pf-tab-badge', String(tabBadge)));
           }
         }
       });
@@ -3232,17 +3937,18 @@ export function initCampusGameUI(opts) {
       const empty = el('div', 'fr-empty-box');
       empty.append(
         el('div', 'fr-empty-t', '登录后查看好友与在线位置'),
-        el('div', 'fr-empty-s', '支持添加北航同学、查看 TA 当前在校园哪栋楼或社团，并一键传送去找 TA！'),
+        el('div', 'fr-empty-s', '在校园内与同学互动或点选身旁同学主页即可添加好友、设置私密备注，并一键去找 TA！'),
       );
-      const btnLog = el('button', 'fr-act-btn primary', '🔑 登录 / 注册账号');
+      const btnLog = el('button', 'fr-act-btn primary', '登录 / 注册账号');
       btnLog.type = 'button';
-      btnLog.onclick = () => showLogin(false, () => openFriendsPanel());
+      btnLog.onclick = () => showLogin(false, () => openFriendsPanel({ subtab: 'list' }));
       empty.appendChild(btnLog);
       bladeFriendsBodyEl.appendChild(empty);
       return;
     }
 
-    if (friendsSubTab === 'add') {
+    friendsSubTab = 'list';
+    if (false && friendsSubTab === 'add') {
       // 保留既有搜索表单与输入框，避免异步加载推荐列表/搜索结果时重建 DOM 打断正在输入的中文或 WASD 字符
       let sForm = bladeFriendsBodyEl.querySelector('form[data-role="fr-search-form"]');
       let inpQ = sForm ? sForm.querySelector('#fr-blade-search-inp') : null;
@@ -3257,7 +3963,7 @@ export function initCampusGameUI(opts) {
         inpQ.type = 'text';
         inpQ.maxLength = 24;
         inpQ.value = friendsSearchQuery;
-        inpQ.placeholder = '昵称 / 8位ID / 姓名 / 学院…';
+        inpQ.placeholder = '搜索 8 位数字 ID / 好友备注 / 学院…';
         stopFieldKeyLeak(inpQ);
         const btnGo = el('button', 'fr-act-btn primary pf-search-go', '搜索');
         btnGo.type = 'submit';
@@ -3299,15 +4005,24 @@ export function initCampusGameUI(opts) {
       listBox.appendChild(el('div', 'fr-sec-lbl', friendsSearchQuery ? `搜索结果 (${friendsSearchList.length})` : `在线 / 活跃同学推荐 (${friendsSearchList.length})`));
       for (const uItem of friendsSearchList) {
         const uSt = getPresenceState(uItem.presence);
+        const uRemark = getFriendRemark(uItem.id) || String(uItem.remark || '').trim();
         const row = el('div', `fr-row compact${uSt === 'online' ? ' is-online' : (uSt === 'ai' ? ' is-ai' : '')}`);
         row.dataset.presence = uSt;
         const left = el('div', 'fr-row-left is-clickable');
-        left.title = `查看 ${uItem.name} 主页`;
+        left.title = '查看同学主页';
         left.onclick = () => showUserProfile(uItem.id, { returnToFriends: true });
         left.appendChild(makeMiniAvatarEl(uItem, 30));
         const info = el('div', 'fr-row-info');
         const tLine = el('div', 'fr-name-line');
-        tLine.appendChild(el('span', 'fr-name-btn', uItem.name));
+        const nmBtn = el('span', 'fr-name-btn');
+        nmBtn.appendChild(createIdentityEl({
+          userId: uItem.id,
+          seed: uItem.pixelCodeSeed || String(uItem.id || ''),
+          remark: uRemark,
+          size: 'sm',
+        }));
+        tLine.appendChild(nmBtn);
+        if (uItem.college) tLine.appendChild(el('span', 'fr-meta-tag', uItem.college));
         info.append(
           tLine,
           makePresenceLocLine(uItem.presence, { prefixSelf: false, showLamp: false }),
@@ -3325,10 +4040,10 @@ export function initCampusGameUI(opts) {
           bAcc.onclick = async () => {
             bAcc.disabled = true;
             try {
-              await api('/api/friends/respond', { requestId: uItem.requestId, action: 'accept' });
-              showBanner(`🎉 已和「${uItem.name}」成为好友！`);
+              const rAcc = await api('/api/friends/respond', { requestId: uItem.requestId, action: 'accept' });
               await refreshFriendsState();
               runFriendsBladeSearch(friendsSearchQuery);
+              openFriendRemarkModal(uItem.id, rAcc?.friend || uItem);
             } catch (e) { showBanner(e.message || '操作失败'); bAcc.disabled = false; }
           };
           acts.appendChild(bAcc);
@@ -3336,12 +4051,20 @@ export function initCampusGameUI(opts) {
           const bAdd = el('button', 'fr-act-btn primary', '加好友');
           bAdd.type = 'button';
           bAdd.onclick = async () => {
+            if (isGuestMode()) {
+              requireAuth('请先登录后添加好友', () => openFriendsPanel({ subtab: 'add' }));
+              return;
+            }
             bAdd.disabled = true;
             try {
               const r = await api('/api/friends/request', { targetUserId: uItem.id, note: '' });
-              showBanner(r.autoAccepted ? `🎉 已和「${uItem.name}」互加为好友！` : `📨 已向「${uItem.name}」发送好友申请`);
               await refreshFriendsState();
               runFriendsBladeSearch(friendsSearchQuery);
+              if (r?.autoAccepted) {
+                openFriendRemarkModal(uItem.id, r?.friend || uItem);
+              } else {
+                showBanner('已发送好友申请');
+              }
             } catch (e) { showBanner(e.message || '发送失败'); bAdd.disabled = false; }
           };
           acts.appendChild(bAdd);
@@ -3360,31 +4083,85 @@ export function initCampusGameUI(opts) {
       return;
     }
 
+    // 更多交流合影通知（极简单行：仅显示「XXX 发来的合影 + 未读」，点击整行打开完整合照与暗号）
+    if (Array.isArray(friendsState.xhsMeets) && friendsState.xhsMeets.length > 0) {
+      const xhsSec = el('div', 'fr-float-sec fr-xhs-sec');
+      for (const meet of friendsState.xhsMeets.slice(0, 6)) {
+        const isSender = meet.role === 'sender';
+        const peer = isSender ? meet.receiver : meet.sender;
+        const peerRemark = (peer?.id ? getFriendRemark(peer.id) : '') || peer?.remark || '';
+        const card = el('button', `fr-xhs-card${meet.unread ? ' is-unread' : ''}`);
+        card.type = 'button';
+        card.dataset.xhsMeetId = String(meet.id || '');
+        card.dataset.xhsViewId = String(meet.id || '');
+        card.onclick = () => xhsMeetCtrl.openModal(meet);
+
+        const left = el('span', 'fr-xhs-row-main');
+        if (isSender) {
+          left.appendChild(el('span', 'fr-xhs-row-txt', '发给'));
+          if (peer) {
+            left.appendChild(createIdentityEl({
+              userId: peer.id,
+              seed: peer.pixelCodeSeed || String(peer.id || ''),
+              remark: peerRemark,
+              emptyLabel: '好友',
+              size: 'sm',
+            }));
+          }
+          left.appendChild(el('span', 'fr-xhs-row-txt', '的合影'));
+        } else {
+          if (peer) {
+            left.appendChild(createIdentityEl({
+              userId: peer.id,
+              seed: peer.pixelCodeSeed || String(peer.id || ''),
+              remark: peerRemark,
+              emptyLabel: '好友',
+              size: 'sm',
+            }));
+          }
+          left.appendChild(el('span', 'fr-xhs-row-txt', '发来的合影'));
+        }
+        card.appendChild(left);
+
+        if (meet.unread) {
+          card.appendChild(el('span', 'fr-xhs-role-tag is-unread', '未读'));
+        }
+        xhsSec.appendChild(card);
+      }
+      bladeFriendsBodyEl.appendChild(xhsSec);
+    }
+
     if (friendsState.incoming.length > 0) {
       const reqSec = el('div', 'fr-float-sec');
-      reqSec.appendChild(el('div', 'fr-sec-lbl', `🔔 待处理好友申请 (${friendsState.incoming.length})`));
+      reqSec.appendChild(el('div', 'fr-sec-lbl', `待处理好友申请 (${friendsState.incoming.length})`));
       for (const req of friendsState.incoming) {
         const card = el('div', 'fr-req-mini');
         const top = el('div', 'fr-req-mini-top');
-        const nmBtn = el('button', 'fr-name-btn', req.user.name);
+        const nmBtn = el('button', 'fr-name-btn');
         nmBtn.type = 'button';
+        nmBtn.appendChild(createIdentityEl({
+          userId: req.user.id,
+          seed: req.user.pixelCodeSeed || String(req.user.id || ''),
+          remark: '',
+          size: 'sm',
+        }));
         nmBtn.onclick = () => showUserProfile(req.user.id, { returnToFriends: true });
         top.append(
           nmBtn,
-          el('span', 'fr-meta-tag', [req.user.college, req.user.gradYear].filter(Boolean).join(' · ') || '校园同学'),
+          el('span', 'fr-meta-tag', req.user.college || getUserSchoolShort(req.user) || '校园同学'),
         );
         card.appendChild(top);
         if (req.note) card.appendChild(el('div', 'fr-req-note', `“${req.note}”`));
         const rActs = el('div', 'fr-req-acts');
-        const bOk = el('button', 'fr-act-btn primary', '✓ 同意');
+        const bOk = el('button', 'fr-act-btn primary', '同意');
         bOk.type = 'button';
         bOk.onclick = async () => {
           bOk.disabled = true;
           try {
-            await api('/api/friends/respond', { requestId: req.requestId, action: 'accept' });
-            showBanner(`🎉 已和「${req.user.name}」成为好友！`);
+            const rOk = await api('/api/friends/respond', { requestId: req.requestId, action: 'accept' });
             await refreshFriendsState();
             renderFriendsBladeBody();
+            openFriendRemarkModal(req.user.id, rOk?.friend || req.user);
           } catch (e) { showBanner(e.message || '操作失败'); bOk.disabled = false; }
         };
         const bNo = el('button', 'fr-act-btn', '✕ 拒绝');
@@ -3405,8 +4182,7 @@ export function initCampusGameUI(opts) {
     }
 
     const onlineList = friendsState.friends.filter((f) => getPresenceState(f.presence) === 'online');
-    const aiList = friendsState.friends.filter((f) => getPresenceState(f.presence) === 'ai');
-    const offlineList = friendsState.friends.filter((f) => getPresenceState(f.presence) === 'offline');
+    const offlineList = friendsState.friends.filter((f) => getPresenceState(f.presence) !== 'online');
 
     const mkSecHdr = (lampCls, txt) => {
       const h = el('div', 'fr-sec-lbl fr-sec-lbl-lamp');
@@ -3418,16 +4194,12 @@ export function initCampusGameUI(opts) {
       const emp = el('div', 'fr-empty-box');
       emp.append(
         el('div', 'fr-empty-t', '还没有添加校园好友'),
-        el('div', 'fr-empty-s', '加好友后可实时看到 TA 在哪栋楼或社团，并一键传送去找 TA！'),
+        el('div', 'fr-empty-s', '在校园内与同学互动或点击身旁同学即可添加好友，加好友后可设置私密备注并一键去找 TA！'),
       );
-      const btnFind = el('button', 'fr-act-btn primary', '🔍 发现校园在线同学');
-      btnFind.type = 'button';
-      btnFind.onclick = () => { friendsSubTab = 'add'; renderFriendsBladeBody(true); };
-      emp.appendChild(btnFind);
       bladeFriendsBodyEl.appendChild(emp);
     } else {
       if (onlineList.length) {
-        bladeFriendsBodyEl.appendChild(mkSecHdr('on', `本人在线 (${onlineList.length})`));
+        bladeFriendsBodyEl.appendChild(mkSecHdr('on', `在线 (${onlineList.length})`));
         for (const f of onlineList) {
           bladeFriendsBodyEl.appendChild(renderFriendCardRow(f, {
             compact: true,
@@ -3435,17 +4207,8 @@ export function initCampusGameUI(opts) {
           }));
         }
       }
-      if (aiList.length) {
-        bladeFriendsBodyEl.appendChild(mkSecHdr('ai', `AI 托管中 (${aiList.length})`));
-        for (const f of aiList) {
-          bladeFriendsBodyEl.appendChild(renderFriendCardRow(f, {
-            compact: true,
-            onOpenUser: (uid) => showUserProfile(uid, { returnToFriends: true }),
-          }));
-        }
-      }
       if (offlineList.length) {
-        bladeFriendsBodyEl.appendChild(mkSecHdr('off', `离线好友 (${offlineList.length})`));
+        bladeFriendsBodyEl.appendChild(mkSecHdr('off', `不在线 (${offlineList.length})`));
         for (const f of offlineList) {
           bladeFriendsBodyEl.appendChild(renderFriendCardRow(f, {
             compact: true,
@@ -3457,15 +4220,25 @@ export function initCampusGameUI(opts) {
 
     if (friendsState.outgoing.length > 0) {
       const outSec = el('div', 'fr-float-sec');
-      outSec.appendChild(el('div', 'fr-sec-lbl', `⏳ 已发出的申请 (${friendsState.outgoing.length})`));
+      outSec.appendChild(el('div', 'fr-sec-lbl', `已发出的申请 (${friendsState.outgoing.length})`));
       for (const req of friendsState.outgoing) {
         const row = el('div', 'fr-row compact');
         const outLeft = el('div', 'fr-row-left is-clickable');
-        outLeft.title = `查看 ${req.user.name} 主页`;
+        outLeft.title = '查看主页';
         outLeft.onclick = () => showUserProfile(req.user.id, { returnToFriends: true });
+        const outSpan = el('span', 'fr-out-name');
+        outSpan.append(
+          createIdentityEl({
+            userId: req.user.id,
+            seed: req.user.pixelCodeSeed || String(req.user.id || ''),
+            remark: '',
+            size: 'xs',
+          }),
+          document.createTextNode(' · 等待确认'),
+        );
         outLeft.append(
           makeMiniAvatarEl(req.user, 28),
-          el('span', 'fr-out-name', `${req.user.name} · 等待确认`),
+          outSpan,
         );
         row.appendChild(outLeft);
         const bRev = el('button', 'fr-act-btn', '撤回');
@@ -3497,21 +4270,19 @@ export function initCampusGameUI(opts) {
     bladeFriendsRefreshBtn.onclick = async () => {
       bladeFriendsRefreshBtn.disabled = true;
       await refreshFriendsState();
-      if (friendsSubTab === 'add') await runFriendsBladeSearch(friendsSearchQuery);
-      else renderFriendsBladeBody();
+      renderFriendsBladeBody();
       bladeFriendsRefreshBtn.disabled = false;
     };
   }
 
   async function openFriendsPanel(opts = {}) {
     trackFeature('ui_friends');
-    if (opts && (opts.tab === 'add' || opts.subtab === 'add')) friendsSubTab = 'add';
-    else if (opts && (opts.tab === 'list' || opts.subtab === 'list')) friendsSubTab = 'list';
+    friendsSubTab = 'list';
     openBlade('friends', { skipRefresh: true });
     renderFriendsBladeBody(true);
     if (!isGuestMode()) {
       await refreshFriendsState();
-      if (isBladeOpen('friends') && friendsSubTab === 'list') renderFriendsBladeBody(false);
+      if (isBladeOpen('friends')) renderFriendsBladeBody(false);
       clearInterval(friendsPanelTimer);
       friendsPanelTimer = setInterval(async () => {
         if (!isBladeOpen('friends') || isGuestMode()) return;
@@ -3546,11 +4317,7 @@ export function initCampusGameUI(opts) {
   }
 
   async function showUserProfile(userId, opts = {}) {
-    if (isGuestMode()) {
-      requireAuth('请先登录后查看同学个人主页', () => showUserProfile(userId, opts));
-      return;
-    }
-    if (Number(userId) === Number(me?.id)) {
+    if (!isGuestMode() && me?.id && Number(userId) === Number(me.id)) {
       return showProfile({ tab: 'info' });
     }
     profileBladeMode = 'other';
@@ -3576,38 +4343,135 @@ export function initCampusGameUI(opts) {
         extraBtn.type = 'button';
         extraBtn.onclick = () => openFriendsPanel({ subtab: 'list' });
       }
-      resetProfileBladeHeader(p.name, 'STUDENT CARD', extraBtn);
+      const isFriend = p.relation === 'friend';
+      const pUid = Number(p.id || 0);
+      if (pUid > 0) {
+        if (isFriend) friendIdSet.add(pUid);
+        else friendIdSet.delete(pUid);
+      }
+      const curRemark = isFriend ? (String(p.remark || '').trim() || getFriendRemark(p.id)) : '';
+      if (isFriend && p.remark !== undefined) {
+        if (curRemark) friendRemarksMap.set(Number(p.id), curRemark);
+        else friendRemarksMap.delete(Number(p.id));
+      }
+      resetProfileBladeHeader(curRemark || '同学主页', 'PROFILE', extraBtn);
 
       const body = bladeProfileBodyEl;
       body.textContent = '';
 
       const hero = el('div', 'pf-other-hero');
-      hero.appendChild(makeMiniAvatarEl(p, 52));
+      hero.appendChild(makeMiniAvatarEl(p, 56, { portrait: true, width: 58, height: 74 }));
       const hInfo = el('div', 'pf-other-hinfo');
       const hTop = el('div', 'pf-other-htop');
-      hTop.appendChild(el('span', 'pf-other-name', p.name));
-      const isVer = p.v === 'student' || p.v === 'alumni';
-      hTop.appendChild(el('span', `fr-vpill ${isVer ? p.v : 'none'}`, VTXT[p.v] || '未认证'));
-      const gidBtn = el('button', 'pf-gid-copy-btn', `NO. ${p.gid || '--------'}`);
-      gidBtn.type = 'button';
-      gidBtn.title = '点击复制 8 位校园 ID';
-      gidBtn.onclick = async () => {
-        try { await navigator.clipboard.writeText(p.gid || ''); } catch {}
-        showBanner(`已复制 ID：${p.gid || ''}`);
-      };
-      hTop.appendChild(gidBtn);
+      if (curRemark) {
+        const nmSlot = el('span', 'pf-other-name');
+        nmSlot.appendChild(createIdentityEl({
+          userId: p.id,
+          seed: p.pixelCodeSeed || String(p.id || ''),
+          remark: curRemark,
+          emptyLabel: '',
+          size: 'md',
+        }));
+        hTop.appendChild(nmSlot);
+      }
+      const schoolShort = getUserSchoolShort(p);
+      if (schoolShort) {
+        hTop.appendChild(el('span', 'pf-school-badge verified', schoolShort));
+      }
       hInfo.appendChild(hTop);
 
-      hInfo.appendChild(makePresenceLocLine(p.presence, { prefixSelf: true }));
-      if (p.signature) {
-        hInfo.appendChild(el('div', 'pf-other-sig', `“${p.signature}”`));
+      if (p.gid) {
+        const gidRow = el('div', 'pf-hero-gidrow');
+        const gidTag = el('span', 'pf-hero-gid');
+        gidTag.append(el('span', 'pf-hero-gid-k', 'ID'), document.createTextNode(String(p.gid)));
+        const btnCopyGid = el('button', 'pf-pid-btn pf-hero-gid-copy', '复制');
+        btnCopyGid.type = 'button';
+        btnCopyGid.title = '复制该同学的 8 位数字 ID';
+        btnCopyGid.onclick = async (e) => {
+          e.stopPropagation();
+          const ok = await copyTextToClipboard(String(p.gid));
+          if (ok) {
+            btnCopyGid.textContent = '已复制';
+            showBanner(`已复制数字 ID：${p.gid}`);
+            setTimeout(() => { btnCopyGid.textContent = '复制'; }, 1400);
+          }
+        };
+        gidRow.append(gidTag, btnCopyGid);
+        hInfo.appendChild(gidRow);
       }
+
+      hInfo.appendChild(makePresenceLocLine(p.presence, { prefixSelf: true }));
       hero.appendChild(hInfo);
       body.appendChild(hero);
 
+      // 好友专属私密备注（存服务端，除本人外任何人不可见）
+      if (isFriend) {
+        const rmBox = el('div', 'pf-remark-box');
+        const rmHead = el('div', 'pf-remark-head');
+        rmHead.append(
+          el('span', 'pf-remark-lbl', '好友备注'),
+          el('span', 'pf-remark-priv', '仅自己可见 · 他人无法查看'),
+        );
+        const rmRow = el('div', 'pf-remark-row');
+        const inpRm = el('input', 'pf-remark-inp');
+        inpRm.type = 'text';
+        inpRm.maxLength = 20;
+        inpRm.value = curRemark;
+        inpRm.placeholder = '设置仅自己可见的备注名…';
+        stopFieldKeyLeak(inpRm);
+        const btnSaveRm = el('button', 'pf-remark-btn', '保存');
+        btnSaveRm.type = 'button';
+        const doSaveRemark = async (nextVal) => {
+          btnSaveRm.disabled = true;
+          try {
+            const rr = await api('/api/friends/remark', { targetUserId: p.id, remark: nextVal });
+            if (rr && rr.remarks && typeof rr.remarks === 'object') {
+              syncFriendRemarksFromObj(rr.remarks);
+            } else if (nextVal) {
+              friendRemarksMap.set(Number(p.id), nextVal);
+            } else {
+              friendRemarksMap.delete(Number(p.id));
+            }
+            for (const fr of (friendsState.friends || [])) {
+              if (Number(fr.id) === Number(p.id)) {
+                fr.remark = nextVal;
+                fr.name = nextVal;
+              }
+            }
+            onFriendRemarksUpdated();
+            showBanner(nextVal ? `已保存私密备注「${nextVal}」（仅自己可见）` : '已清除好友备注');
+            showUserProfile(p.id, { ...opts, focusRemark: false });
+          } catch (e) {
+            showBanner(e.message || '保存备注失败');
+            btnSaveRm.disabled = false;
+          }
+        };
+        btnSaveRm.onclick = () => doSaveRemark(inpRm.value.trim());
+        inpRm.addEventListener('keydown', (e) => {
+          e.stopPropagation();
+          if (e.key === 'Enter') { e.preventDefault(); doSaveRemark(inpRm.value.trim()); }
+        });
+        rmRow.append(inpRm, btnSaveRm);
+        if (curRemark) {
+          const btnClrRm = el('button', 'pf-remark-btn ghost', '清除');
+          btnClrRm.type = 'button';
+          btnClrRm.onclick = () => doSaveRemark('');
+          rmRow.appendChild(btnClrRm);
+        }
+        rmBox.append(rmHead, rmRow);
+        body.appendChild(rmBox);
+        if (opts && opts.focusRemark) {
+          requestAnimationFrame(() => {
+            if (document.body.contains(inpRm)) { inpRm.focus(); inpRm.select(); }
+          });
+        }
+      } else {
+        body.appendChild(el('div', 'pf-remark-hint', '互加好友后，可为 TA 设置仅自己可见的私密备注名'));
+      }
+
       const grid = el('div', 'pf-attr-grid');
-      const mkAttr = (k, v, emptyTxt = '未填写') => {
-        const item = el('div', 'pf-attr-tile');
+      const mkAttr = (k, v, emptyTxt = '未选择', extraCls = '') => {
+        const item = el('div', `pf-attr-tile${extraCls ? ` ${extraCls}` : ''}`);
         item.append(
           el('span', 'pf-attr-k', k),
           el('span', `pf-attr-v${v ? '' : ' is-empty'}`, v || emptyTxt),
@@ -3615,21 +4479,11 @@ export function initCampusGameUI(opts) {
         return item;
       };
       grid.append(
-        mkAttr('学院', p.college),
-        mkAttr('届别', p.gradYear),
-        mkAttr('真实姓名', p.realName),
         mkAttr('性别', GENDER_LABELS[p.gender || ''] || '保密', '保密'),
+        mkAttr('学院', p.college, '未选择'),
       );
       body.appendChild(grid);
-
-      const bioCard = el('div', 'pf-sec-card');
-      const bioHead = el('div', 'pf-sec-head');
-      bioHead.appendChild(el('span', 'pf-sec-title', '个人简介'));
-      bioCard.append(
-        bioHead,
-        el('div', `pf-bio-read${p.bio ? '' : ' is-empty'}`, p.bio || '这位同学很低调，还没有写个人简介～'),
-      );
-      body.appendChild(bioCard);
+      body.appendChild(buildProfileStudyCard(p.studyTags, p.studyStats, { isSelf: false }));
 
       const clubCard = el('div', 'pf-sec-card');
       const clubHead = el('div', 'pf-sec-head');
@@ -3638,7 +4492,8 @@ export function initCampusGameUI(opts) {
       if (p.clubs && p.clubs.length) {
         const cRow = el('div', 'pf-club-chips');
         for (const cl of p.clubs) {
-          const chip = el('button', 'pf-club-chip', `${cl.icon || '🏛️'} ${cl.name}${cl.role === 'owner' ? ' · 社长' : ''}`);
+          const cLbl = formatClubLabel(cl);
+          const chip = el('button', 'pf-club-chip', `${cLbl}${cl.role === 'owner' ? ' · 社长' : ''}`);
           chip.type = 'button';
           chip.onclick = () => openClubFromProfile(cl);
           cRow.appendChild(chip);
@@ -3649,44 +4504,32 @@ export function initCampusGameUI(opts) {
       }
       body.appendChild(clubCard);
 
-      // 底部固定互动条（精简纯文字：在线私聊、仅好友可去找TA、一键加好友无招呼输入框、举报违规ID/资料）
+      // 底部固定互动条（仅好友可去找TA、一键加好友、举报违规资料）
       if (bladeProfileFootEl) {
         bladeProfileFootEl.textContent = '';
         bladeProfileFootEl.hidden = false;
         const footInner = el('div', 'blade-other-foot');
         const isOther = !!(p.id && (!me || p.id !== me.id));
-        const isFriend = p.relation === 'friend';
+        const pDisp = curRemark || '这位同学';
         const pState = getPresenceState(p.presence);
-        if (isOther && p.name && pState === 'online') {
-          const btnPm = el('button', 'fr-act-btn', '私聊');
-          btnPm.type = 'button';
-          btnPm.title = `向 ${p.name} 发送私聊（/${p.name}）`;
-          btnPm.onclick = () => openPrivateChatPrompt(p.name);
-          footInner.appendChild(btnPm);
-        }
         if (isFriend && pState === 'online') {
           const btnGo = el('button', 'fr-act-btn primary', '去找TA');
           btnGo.type = 'button';
           btnGo.onclick = () => gotoFriendLocation(p);
           footInner.appendChild(btnGo);
-        } else if (isFriend && pState === 'ai') {
-          const btnAi = el('button', 'fr-act-btn ai-btn', '找AI');
-          btnAi.type = 'button';
-          btnAi.title = `前往 ${p.name} 的 AI 分身托管地（${p.presence?.location || '虚拟社区'}）`;
-          btnAi.onclick = () => gotoFriendLocation(p);
-          footInner.appendChild(btnAi);
         }
         if (isFriend) {
           const btnDel = el('button', 'fr-act-btn danger', '解除好友');
           btnDel.type = 'button';
           btnDel.onclick = async () => {
-            if (!window.confirm(tr(`确定解除与「${p.name}」的好友关系吗？`))) return;
+            if (!window.confirm(tr(`确定解除与${pDisp}的好友关系吗？（解除后私密备注也会清除）`))) return;
             btnDel.disabled = true;
             try {
               await api(`/api/friends/${p.id}`, undefined, 'DELETE');
+              friendRemarksMap.delete(Number(p.id));
               await refreshFriendsState();
-              if (isBladeOpen('friends')) renderFriendsBladeBody(false);
-              showBanner(`已解除与「${p.name}」的好友关系`);
+              onFriendRemarksUpdated();
+              showBanner(`已解除与${pDisp}的好友关系`);
               showUserProfile(p.id, opts);
             } catch (e) { showBanner(e.message || '操作失败'); btnDel.disabled = false; }
           };
@@ -3697,11 +4540,11 @@ export function initCampusGameUI(opts) {
           btnAcc.onclick = async () => {
             btnAcc.disabled = true;
             try {
-              await api('/api/friends/respond', { requestId: p.requestId, action: 'accept' });
+              const rAcc = await api('/api/friends/respond', { requestId: p.requestId, action: 'accept' });
               await refreshFriendsState();
               if (isBladeOpen('friends')) renderFriendsBladeBody(false);
-              showBanner(`已和「${p.name}」成为好友！`);
               showUserProfile(p.id, opts);
+              openFriendRemarkModal(p.id, rAcc?.friend || p);
             } catch (e) { showBanner(e.message || '操作失败'); btnAcc.disabled = false; }
           };
           const btnRej = el('button', 'fr-act-btn', '拒绝');
@@ -3734,23 +4577,32 @@ export function initCampusGameUI(opts) {
           const btnAdd = el('button', 'fr-act-btn primary', '加好友');
           btnAdd.type = 'button';
           btnAdd.onclick = async () => {
+            if (isGuestMode()) {
+              requireAuth('请先登录后添加好友', () => showUserProfile(p.id, opts));
+              return;
+            }
             btnAdd.disabled = true;
             try {
               const r = await api('/api/friends/request', { targetUserId: p.id, note: '' });
               await refreshFriendsState();
               if (isBladeOpen('friends')) renderFriendsBladeBody(false);
-              showBanner(r.autoAccepted ? `已和「${p.name}」互加为好友！` : `已向「${p.name}」发送好友申请`);
-              showUserProfile(p.id, opts);
+              if (r?.autoAccepted) {
+                showUserProfile(p.id, opts);
+                openFriendRemarkModal(p.id, r?.friend || p);
+              } else {
+                showBanner('已发送好友申请');
+                showUserProfile(p.id, opts);
+              }
             } catch (e) { showBanner(e.message || '发送失败'); btnAdd.disabled = false; }
           };
           footInner.appendChild(btnAdd);
         }
         if (isOther) {
-          const btnReportUser = el('button', 'fr-act-btn warn', '举报违规ID/资料');
+          const btnReportUser = el('button', 'fr-act-btn warn', '举报违规资料');
           btnReportUser.type = 'button';
-          btnReportUser.title = `举报「${p.name || '该玩家'}」的违规 ID 或个人资料`;
+          btnReportUser.title = '举报该同学的违规个人资料';
           btnReportUser.onclick = () => {
-            openViolationReportModal({ category: 'bad_id', targetName: p.name });
+            openViolationReportModal({ category: 'bad_id', targetName: `UID:${p.id}` });
           };
           footInner.appendChild(btnReportUser);
         }
@@ -3767,73 +4619,35 @@ export function initCampusGameUI(opts) {
     profileBladeMode = editMode ? 'self-edit' : 'self-view';
     runProfileBladeCleanups();
     const u = me || {};
+    const isGuestUser = !hasServerSession || isGuestMode();
+    const curPixelId = getSelfPixelId();
 
-    if (editMode) {
+    if (editMode && !isGuestUser) {
       const btnBack = el('button', 'blade-mini-txt', '← 返回');
       btnBack.type = 'button';
       btnBack.onclick = () => renderProfileBladeSelf(false);
-      resetProfileBladeHeader('编辑档案', 'EDIT PROFILE', btnBack);
+      resetProfileBladeHeader('编辑资料', 'EDIT PROFILE', btnBack);
 
       bladeProfileBodyEl.textContent = '';
       const form = el('div', 'pf-edit-grid blade-edit-grid');
+      const msgEl = el('div', 'pf-save-msg');
 
-      const fName = el('div', 'pf-ef span-2');
-      fName.appendChild(el('label', null, 'ID（昵称 · 改名需人工审核）'));
-      const inpName = el('input', 'pf-inp');
-      inpName.type = 'text'; inpName.maxLength = 12; inpName.value = u.name || '';
-      inpName.placeholder = '2～12 个字，校园内展示的昵称（中文/字母/数字/下划线）';
-      inpName.setAttribute('data-field', 'profile-name');
-      stopFieldKeyLeak(inpName);
-      fName.appendChild(inpName);
-      fName.appendChild(el('div', 'pf-name-hint', '修改 ID（昵称）需经管理员审核，通过后立即全校生效；其他档案项保存即生效。'));
-      if (u.pendingNameRequest && u.pendingNameRequest.newName) {
-        const pBox = el('div', 'pf-name-pending-box');
-        pBox.appendChild(el('span', null, `⏳ 改名审核中：${u.name} → ${u.pendingNameRequest.newName}`));
-        const btnCancelReq = el('button', 'pf-name-cancel-btn', '撤回申请');
-        btnCancelReq.type = 'button';
-        btnCancelReq.onclick = async () => {
-          btnCancelReq.disabled = true;
-          try {
-            const cr = await api('/api/profile/name-request/cancel', {});
-            if (cr?.user) me = { ...me, ...cr.user };
-            showBanner('已撤回改名申请');
-            renderProfileBladeSelf(true);
-          } catch (e) {
-            showBanner(e.message || '撤回失败');
-            btnCancelReq.disabled = false;
-          }
-        };
-        pBox.appendChild(btnCancelReq);
-        fName.appendChild(pBox);
-      } else if (u.lastNameReview && u.lastNameReview.status === 'rejected') {
-        const rBox = el('div', 'pf-name-reject-box');
-        rBox.textContent = `❌ 上次改名「${u.lastNameReview.newName}」未通过审核${u.lastNameReview.reviewNote ? `：${u.lastNameReview.reviewNote}` : ''}`;
-        fName.appendChild(rBox);
-      }
+      const fRemark = el('div', 'pf-ef span-2');
+      const fRemarkHead = el('div', 'pf-remark-head');
+      fRemarkHead.append(
+        el('label', null, '我的备注'),
+        el('span', 'pf-remark-priv', '仅自己可见 · 他人无法查看'),
+      );
+      const initialSelfRemark = getSelfRemark();
+      const inpSelfRemark = el('input', 'pf-inp pf-remark-inp');
+      inpSelfRemark.type = 'text';
+      inpSelfRemark.maxLength = 20;
+      inpSelfRemark.value = initialSelfRemark;
+      inpSelfRemark.placeholder = '给自己设个仅自己可见的备注名（留空即清除）…';
+      stopFieldKeyLeak(inpSelfRemark);
+      fRemark.append(fRemarkHead, inpSelfRemark);
 
-      const fCol = el('div', 'pf-ef span-2');
-      fCol.appendChild(el('label', null, '学院'));
-      const inpCol = el('input', 'pf-inp');
-      inpCol.type = 'text'; inpCol.maxLength = 36; inpCol.value = u.college || '';
-      inpCol.placeholder = '选择或输入学院';
-      inpCol.setAttribute('list', 'pf-buaa-colleges-dl');
-      stopFieldKeyLeak(inpCol);
-      const dlCol = el('datalist'); dlCol.id = 'pf-buaa-colleges-dl';
-      for (const cn of BUAA_COLLEGES) { const o = el('option'); o.value = cn; dlCol.appendChild(o); }
-      fCol.append(inpCol, dlCol);
-
-      const fYear = el('div', 'pf-ef');
-      fYear.appendChild(el('label', null, '届别'));
-      const inpYear = el('input', 'pf-inp');
-      inpYear.type = 'text'; inpYear.maxLength = 16; inpYear.value = u.gradYear || '';
-      inpYear.placeholder = '如 2024级';
-      inpYear.setAttribute('list', 'pf-grad-years-dl');
-      stopFieldKeyLeak(inpYear);
-      const dlYr = el('datalist'); dlYr.id = 'pf-grad-years-dl';
-      for (const yr of GRAD_YEAR_PRESETS) { const o = el('option'); o.value = yr; dlYr.appendChild(o); }
-      fYear.append(inpYear, dlYr);
-
-      const fGender = el('div', 'pf-ef');
+      const fGender = el('div', 'pf-ef span-2');
       fGender.appendChild(el('label', null, '性别'));
       const selGender = el('select', 'pf-inp');
       for (const g of GENDER_OPTIONS) {
@@ -3844,40 +4658,71 @@ export function initCampusGameUI(opts) {
       }
       fGender.appendChild(selGender);
 
-      const fReal = el('div', 'pf-ef span-2');
-      fReal.appendChild(el('label', null, '真实姓名'));
-      const inpReal = el('input', 'pf-inp');
-      inpReal.type = 'text'; inpReal.maxLength = 20; inpReal.value = u.realName || '';
-      inpReal.placeholder = '选填';
-      stopFieldKeyLeak(inpReal);
-      fReal.appendChild(inpReal);
-
-      const fSig = el('div', 'pf-ef span-2');
-      fSig.appendChild(el('label', null, '个性签名'));
-      const inpSig = el('input', 'pf-inp');
-      inpSig.type = 'text'; inpSig.maxLength = 48; inpSig.value = u.signature || '';
-      inpSig.placeholder = '今天也在校园逛逛～';
-      stopFieldKeyLeak(inpSig);
-      fSig.appendChild(inpSig);
-
-      const fBio = el('div', 'pf-ef span-2');
-      fBio.appendChild(el('label', null, '个人简介'));
-      const taBio = el('textarea', 'pf-inp pf-ta');
-      taBio.rows = 3; taBio.maxLength = 160; taBio.value = u.bio || '';
-      taBio.placeholder = '兴趣爱好、常去地点…';
-      stopFieldKeyLeak(taBio);
-      fBio.appendChild(taBio);
-
-      form.append(fName, fCol, fYear, fGender, fReal, fSig, fBio);
-      const msgEl = el('div', 'pf-save-msg');
-      bladeProfileBodyEl.append(form, msgEl);
-
-      if (opts && opts.focusField === 'name') {
-        requestAnimationFrame(() => {
-          inpName.focus();
-          inpName.select();
-        });
+      const fCol = el('div', 'pf-ef span-2');
+      fCol.appendChild(el('label', null, '学院'));
+      const selCol = el('select', 'pf-inp');
+      const emptyOpt = el('option', null, '暂不选择');
+      emptyOpt.value = '';
+      selCol.appendChild(emptyOpt);
+      for (const cn of BUAA_COLLEGES) {
+        const o = el('option', null, cn);
+        o.value = cn;
+        if ((u.college || '') === cn) o.selected = true;
+        selCol.appendChild(o);
       }
+      fCol.appendChild(selCol);
+
+      // 自习身份标签（预设分类，最多选择 3 个，第 1 个为主标签）
+      let selectedStudyTags = normalizeStudyTags(u.studyTags);
+      const fStudy = el('div', 'pf-ef span-2 pf-study-edit-box');
+      const fStudyHead = el('div', 'pf-remark-head');
+      const studyCntEl = el('span', 'pf-remark-priv', `已选 ${selectedStudyTags.length}/${STUDY_TAG_MAX} · 第 1 个为主标签`);
+      fStudyHead.append(el('label', null, '自习身份标签（最多选 3 个）'), studyCntEl);
+      fStudy.appendChild(fStudyHead);
+      const tagGroupsWrap = el('div', 'pf-study-groups');
+      const tagBtnMap = new Map();
+      const syncTagButtons = () => {
+        studyCntEl.textContent = `已选 ${selectedStudyTags.length}/${STUDY_TAG_MAX} · 第 1 个为主标签`;
+        for (const [tid, btn] of tagBtnMap.entries()) {
+          const pos = selectedStudyTags.indexOf(tid);
+          btn.classList.toggle('is-on', pos >= 0);
+          btn.classList.toggle('is-primary', pos === 0);
+          btn.setAttribute('aria-pressed', pos >= 0 ? 'true' : 'false');
+        }
+      };
+      for (const grp of STUDY_TAG_GROUPS) {
+        const gRow = el('div', 'pf-study-group');
+        gRow.appendChild(el('div', 'pf-study-group-lbl', grp.label));
+        const pills = el('div', 'pf-study-pills');
+        for (const t of grp.tags) {
+          const btn = el('button', 'pf-study-pick', t.label);
+          btn.type = 'button';
+          btn.style.setProperty('--st-accent', t.color);
+          btn.onclick = () => {
+            const idx = selectedStudyTags.indexOf(t.id);
+            if (idx >= 0) {
+              selectedStudyTags.splice(idx, 1);
+            } else {
+              if (selectedStudyTags.length >= STUDY_TAG_MAX) {
+                showBanner(`最多选择 ${STUDY_TAG_MAX} 个自习身份标签，可先取消 1 个再选`);
+                return;
+              }
+              selectedStudyTags.push(t.id);
+            }
+            syncTagButtons();
+          };
+          tagBtnMap.set(t.id, btn);
+          pills.appendChild(btn);
+        }
+        gRow.appendChild(pills);
+        tagGroupsWrap.appendChild(gRow);
+      }
+      syncTagButtons();
+      fStudy.appendChild(tagGroupsWrap);
+
+      form.append(fRemark, fGender, fCol, fStudy);
+
+      bladeProfileBodyEl.append(form, msgEl);
 
       if (bladeProfileFootEl) {
         bladeProfileFootEl.textContent = '';
@@ -3886,51 +4731,38 @@ export function initCampusGameUI(opts) {
         const btnCancel = el('button', 'fr-act-btn', '取消');
         btnCancel.type = 'button';
         btnCancel.onclick = () => renderProfileBladeSelf(false);
-        const btnSave = el('button', 'fr-act-btn primary pf-save-btn', '💾 保存资料');
+        const btnSave = el('button', 'fr-act-btn primary pf-save-btn', '保存资料');
         btnSave.type = 'button';
         btnSave.onclick = async () => {
-          const curName = String(me?.name || u.name || '');
-          const nextName = inpName.value.trim();
-          if (!nextName) {
-            msgEl.style.color = '#ff8b85';
-            msgEl.textContent = tr('请输入 ID（昵称）');
-            inpName.focus();
-            return;
-          }
-          if (nextName !== curName && !/^[\u4e00-\u9fa5A-Za-z0-9_]{2,12}$/.test(nextName)) {
-            msgEl.style.color = '#ff8b85';
-            msgEl.textContent = tr('ID（昵称）需为 2～12 个字，只能用中文、字母、数字、下划线');
-            inpName.focus();
-            return;
-          }
           btnSave.disabled = true;
           msgEl.textContent = tr('正在保存…');
           msgEl.style.color = '#98cde2';
           try {
-            const prevName = me?.name || '';
-            const r = await api('/api/profile', {
-              name: nextName,
-              realName: inpReal.value.trim(),
+            const cleanRemark = String(inpSelfRemark.value || '').replace(/\n+/g, ' ').trim().slice(0, 20);
+            const payload = {
               gender: selGender.value,
-              college: inpCol.value.trim(),
-              gradYear: inpYear.value.trim(),
-              signature: inpSig.value.trim(),
-              bio: taBio.value.trim(),
-            });
-            if (r?.user) me = { ...me, ...r.user };
-            const nameUpdated = !!(me?.name && me.name !== prevName);
-            if (nameUpdated) {
-              syncProfileBtnTip();
-              nekketsuHub?.syncAuthState?.();
-              refreshFriendsState();
-              const setAccEl = settingsDropdown?.querySelector('.set-dd-acc-meta');
-              if (setAccEl) setAccEl.textContent = `👤 登录账号：${me.account || me.name} · ID：${me.name}`;
+              college: selCol.value,
+              studyTags: selectedStudyTags.slice(0, STUDY_TAG_MAX),
+            };
+            const r = await api('/api/profile', payload);
+            if (r?.user) {
+              me = { ...me, ...r.user };
+              if (virtualCommunity?.onStudyTagsChanged) {
+                virtualCommunity.onStudyTagsChanged(normalizeStudyTags(me.studyTags));
+              }
             }
-            if (r?.namePending) {
-              showBanner(`⏳ 资料已保存，新 ID「${r.pendingName}」已提交审核，通过后自动生效`);
-            } else {
-              showBanner(nameUpdated ? '✅ 个人档案与 ID 已更新！' : '✅ 个人档案已更新！');
+            if (cleanRemark !== initialSelfRemark && me?.id) {
+              const rr = await api('/api/friends/remark', { targetUserId: me.id, remark: cleanRemark });
+              if (rr && rr.remarks && typeof rr.remarks === 'object') {
+                syncFriendRemarksFromObj(rr.remarks);
+              } else if (cleanRemark) {
+                friendRemarksMap.set(Number(me.id), cleanRemark);
+              } else {
+                friendRemarksMap.delete(Number(me.id));
+              }
+              onFriendRemarksUpdated();
             }
+            showBanner('个人资料已更新！');
             renderProfileBladeSelf(false);
           } catch (e) {
             msgEl.style.color = '#ff8b85';
@@ -3944,140 +4776,107 @@ export function initCampusGameUI(opts) {
       return;
     }
 
-    // 展示态（学生卡 + 横向 3D 形象条 + 签名 + 2×2 档案格 + 简介 + 社团 + 账号/管理底栏）
-    const btnEditTop = el('button', 'blade-mini-txt primary pf-edit-btn', '✏️ 编辑');
-    btnEditTop.type = 'button';
-    btnEditTop.onclick = () => renderProfileBladeSelf(true);
-    resetProfileBladeHeader('个人主页', 'PROFILE', btnEditTop);
+    // 通用多校可扩展个人主页（无火星文默认名：仅展示自设备注、校园认证徽章、8 位数字 ID、性别/学院与社团）
+    if (isGuestUser) {
+      const btnLoginTop = el('button', 'blade-mini-txt primary pf-login-btn', '登录 / 注册');
+      btnLoginTop.type = 'button';
+      btnLoginTop.onclick = () => showLogin();
+      resetProfileBladeHeader('个人主页', 'PROFILE', btnLoginTop);
+    } else {
+      const btnEditTop = el('button', 'blade-mini-txt primary pf-edit-btn', '编辑');
+      btnEditTop.type = 'button';
+      btnEditTop.onclick = () => renderProfileBladeSelf(true);
+      resetProfileBladeHeader('个人主页', 'PROFILE', btnEditTop);
+    }
 
     const body = bladeProfileBodyEl;
     body.textContent = '';
     if (bladeProfileFootEl) { bladeProfileFootEl.hidden = true; bladeProfileFootEl.textContent = ''; }
 
-    // 1) 北航电子学生卡
-    const cardSlot = el('div', 'pf-card-slot');
-    const box = el('div', 'cardbox');
-    const card = el('div', 'cd');
-    const hd = el('div', 'hd');
-    const t1 = el('div', 'rt1');
-    t1.append(el('span', null, VCN[u.v] || '学生'), el('span', null, VEN[u.v] || 'STUDENT'));
-    hd.append(logoCanvas(), t1);
+    const heroCard = el('div', 'pf-profile-hero');
+    const photoWrap = el('div', 'pf-hero-photo');
+    photoWrap.appendChild(renderAvatarPresetCanvas(getSelectedAvatarPreset(), currentOutfit, 150, 200));
+    photoWrap.appendChild(el('span', 'pf-hero-photo-hint', '编辑服装'));
+    photoWrap.title = '点击编辑角色着装与证件照';
+    photoWrap.onclick = () => showOutfit();
 
-    const ph = el('div', 'ph');
-    ph.appendChild(renderAvatarPresetCanvas(getSelectedAvatarPreset(), currentOutfit, 180, 240));
-    ph.appendChild(el('span', 'ph-hint', '编辑服装'));
-    ph.style.cursor = 'pointer';
-    ph.title = '点击编辑角色着装与证件照';
-    ph.onclick = () => showOutfit();
+    const heroInfo = el('div', 'pf-hero-info');
+    const curSelfRemark = getSelfRemark();
+    const idRow = el('div', 'pf-hero-idrow');
+    if (curSelfRemark) {
+      const rmSpan = el('span', 'pf-hero-self-remark', curSelfRemark);
+      rmSpan.title = '仅自己可见的私密备注';
+      idRow.appendChild(rmSpan);
+    }
+    if (!isGuestUser) {
+      const schoolShort = getUserSchoolShort(u);
+      const vBadge = el(
+        'button',
+        schoolShort ? 'pf-school-badge verified is-clickable' : 'pf-school-badge unverified is-clickable',
+        schoolShort || '去校园认证'
+      );
+      vBadge.type = 'button';
+      vBadge.title = schoolShort ? `已完成${schoolShort}校园认证 · 点击查看` : '点击完成校园身份认证';
+      vBadge.onclick = (e) => {
+        e.stopPropagation();
+        showVerif();
+      };
+      idRow.appendChild(vBadge);
+    }
+    heroInfo.appendChild(idRow);
 
-    const nm = el('div', 'nm');
-    const nmTxt = el('span', 'nm-txt', u.name);
-    nmTxt.style.cursor = 'pointer';
-    nmTxt.title = '点击修改 ID（昵称）与个人资料';
-    nmTxt.onclick = () => renderProfileBladeSelf(true, { focusField: 'name' });
-    const isVerified = u.v === 'student' || u.v === 'alumni';
-    const vBadge = el(
-      'button',
-      isVerified ? 'nm-vbadge verified' : 'nm-vbadge unverified',
-      isVerified ? '已认证' : '未认证'
-    );
-    vBadge.type = 'button';
-    vBadge.title = isVerified ? '已认证 · 点击查看/管理认证' : '未认证 · 点击认证北航校园身份';
-    vBadge.onclick = (e) => {
-      e.stopPropagation();
-      showVerif();
-    };
-    nm.append(nmTxt, vBadge);
-
-    const idd = el('div', 'id', u.gid || '00000000');
-    const cp = el('button', 'cp');
-    cp.type = 'button';
-    cp.title = '复制 8 位校园 ID';
-    cp.appendChild(copyIcon(false));
-    cp.onclick = async () => {
-      try { await navigator.clipboard.writeText(u.gid || ''); } catch {}
-      cp.textContent = '';
-      cp.appendChild(copyIcon(true));
-      showBanner(`已复制 ID：${u.gid || ''}`);
-      setTimeout(() => { cp.textContent = ''; cp.appendChild(copyIcon(false)); }, 1400);
-    };
-    idd.appendChild(cp);
-
-    const st = el('div', 'st');
-    st.append(el('b', null, VTXT[u.v] || '未认证'), el('i', null, VEN2[u.v] || 'UNVERIFIED'));
-    const cardMeta = el('div', 'cd-submeta');
-    const subTxt = [u.college, u.gradYear].filter(Boolean).join(' · ');
-    cardMeta.textContent = subTxt || (u.signature ? `“${u.signature}”` : 'hibuaa · 学院路');
-    card.append(hd, ph, nm, idd, cardMeta, st, barcodeEl(u.gid || u.name), el('div', 'vt', u.role === 'admin' ? '管理员 · CAMPUS CARD' : 'CAMPUS CARD'));
-    box.appendChild(card);
-    cardSlot.appendChild(box);
-    body.appendChild(cardSlot);
-
-    if (u.pendingNameRequest && u.pendingNameRequest.newName) {
-      const pBar = el('div', 'pf-name-pending-box blade-name-status');
-      pBar.appendChild(el('span', null, `⏳ 改名审核中：新 ID「${u.pendingNameRequest.newName}」等待管理员审核`));
-      const btnC = el('button', 'pf-name-cancel-btn', '撤回');
-      btnC.type = 'button';
-      btnC.onclick = async () => {
-        btnC.disabled = true;
-        try {
-          const cr = await api('/api/profile/name-request/cancel', {});
-          if (cr?.user) me = { ...me, ...cr.user };
-          showBanner('已撤回改名申请');
-          renderProfileBladeSelf(false);
-        } catch (e) {
-          showBanner(e.message || '撤回失败');
-          btnC.disabled = false;
+    // 保留线上版 8 位数字 ID（一键复制给好友搜索添加）
+    if (!isGuestUser && u.gid) {
+      const gidRow = el('div', 'pf-hero-gidrow');
+      const gidTag = el('span', 'pf-hero-gid');
+      gidTag.append(el('span', 'pf-hero-gid-k', 'ID'), document.createTextNode(String(u.gid)));
+      const btnCopyGid = el('button', 'pf-pid-btn pf-hero-gid-copy', '复制');
+      btnCopyGid.type = 'button';
+      btnCopyGid.title = '复制 8 位数字 ID 给好友搜索';
+      btnCopyGid.onclick = async () => {
+        const ok = await copyTextToClipboard(String(u.gid));
+        if (ok) {
+          btnCopyGid.textContent = '已复制';
+          showBanner(`已复制数字 ID：${u.gid}`);
+          setTimeout(() => { btnCopyGid.textContent = '复制'; }, 1400);
         }
       };
-      pBar.appendChild(btnC);
-      body.appendChild(pBar);
-    } else if (
-      u.lastNameReview &&
-      u.lastNameReview.status === 'rejected' &&
-      (!u.lastNameReview.reviewedAt || Date.now() - u.lastNameReview.reviewedAt < 7 * 86400 * 1000)
-    ) {
-      const rBar = el('div', 'pf-name-reject-box blade-name-status');
-      rBar.textContent = `❌ 改名「${u.lastNameReview.newName}」未通过审核${u.lastNameReview.reviewNote ? `：${u.lastNameReview.reviewNote}` : ''}`;
-      body.appendChild(rBar);
+      gidRow.append(gidTag, btnCopyGid);
+      heroInfo.appendChild(gidRow);
+    } else if (isGuestUser) {
+      heroInfo.appendChild(el('div', 'pf-hero-sub', '访客 · 登录后获取 8 位数字 ID'));
     }
 
-    // 2) 个性签名条
-    const quoteCard = el('div', 'pf-quote-card blade-quote');
-    const quoteWrap = el('div', 'pf-quote-main');
-    quoteWrap.appendChild(el('div', 'pf-quote-lbl', '个性签名'));
-    quoteWrap.appendChild(el(
-      'div',
-      `pf-quote-txt${u.signature ? '' : ' is-empty'}`,
-      u.signature ? `“${u.signature}”` : '还没有写个性签名，点右上「编辑」补充～'
-    ));
-    quoteCard.appendChild(quoteWrap);
-    body.appendChild(quoteCard);
+    if (!isGuestUser) {
+      const subBits = [u.college, GENDER_LABELS[u.gender || ''] !== '保密' ? GENDER_LABELS[u.gender] : ''].filter(Boolean);
+      if (subBits.length) heroInfo.appendChild(el('div', 'pf-hero-sub', subBits.join(' · ')));
+    }
+    heroCard.append(photoWrap, heroInfo);
+    body.appendChild(heroCard);
 
-    // 4) 2×2 档案属性格
+    if (isGuestUser) {
+      const loginCard = el('div', 'pf-sec-card pf-guest-login-card');
+      const btnGoLogin = el('button', 'fr-act-btn primary pf-guest-login-cta', '登录 / 注册账号');
+      btnGoLogin.type = 'button';
+      btnGoLogin.onclick = () => showLogin();
+      loginCard.appendChild(btnGoLogin);
+      body.appendChild(loginCard);
+      return;
+    }
+
+    // 档案属性格（仅保留性别与学院）
     const attrGrid = el('div', 'pf-attr-grid');
-    const mkAttr = (k, v, emptyTxt = '未填写') => {
-      const t = el('div', 'pf-attr-tile');
+    const mkAttr = (k, v, emptyTxt = '未选择', extraCls = '') => {
+      const t = el('div', `pf-attr-tile${extraCls ? ` ${extraCls}` : ''}`);
       t.append(el('span', 'pf-attr-k', k), el('span', `pf-attr-v${v ? '' : ' is-empty'}`, v || emptyTxt));
       return t;
     };
     attrGrid.append(
-      mkAttr('学院', u.college),
-      mkAttr('届别', u.gradYear),
-      mkAttr('真实姓名', u.realName),
       mkAttr('性别', GENDER_LABELS[u.gender || ''] || '保密', '保密'),
+      mkAttr('学院', u.college, '未选择'),
     );
     body.appendChild(attrGrid);
-
-    // 5) 个人简介卡
-    const bioCard = el('div', 'pf-sec-card');
-    const bioHead = el('div', 'pf-sec-head');
-    bioHead.appendChild(el('span', 'pf-sec-title', '个人简介'));
-    bioCard.append(
-      bioHead,
-      el('div', `pf-bio-read${u.bio ? '' : ' is-empty'}`, u.bio || '暂未填写个人简介，可写写专业、兴趣或常去的校园角落。'),
-    );
-    body.appendChild(bioCard);
+    body.appendChild(buildProfileStudyCard(u.studyTags, u.studyStats, { isSelf: true }));
 
     // 6) 已加入社团卡（直接点社团名跳转，不额外堆虚拟社区按钮）
     const clubCard = el('div', 'pf-sec-card');
@@ -4087,37 +4886,29 @@ export function initCampusGameUI(opts) {
     if (u.clubs && u.clubs.length) {
       const cRow = el('div', 'pf-club-chips');
       for (const cl of u.clubs) {
-        const chip = el('button', 'pf-club-chip', `${cl.icon || '🏛️'} ${cl.name}${cl.role === 'owner' ? ' · 社长' : ''}`);
+        const chip = el('button', 'pf-club-chip', `${formatClubLabel(cl)}${cl.role === 'owner' ? ' · 社长' : ''}`);
         chip.type = 'button';
         chip.onclick = () => openClubFromProfile(cl);
         cRow.appendChild(chip);
       }
       clubCard.appendChild(cRow);
     } else {
-      clubCard.appendChild(el('div', 'pf-muted-note', '暂未加入社团，去虚拟社区逛逛吧～'));
+      clubCard.appendChild(el('div', 'pf-muted-note', '暂未加入自习小组，去自习空间逛逛吧～'));
     }
     body.appendChild(clubCard);
 
-    // 7) 底部私密账号信息 + 老账号重置 / 管理员入口
+    // 7) 底部私密账号信息
     const foot = el('div', 'pf-info-foot');
     const accMeta = el('div', 'pf-acc-line');
-    accMeta.appendChild(el('span', 'pf-acc-tag', `登录账号：${u.account || u.name || '游客'}`));
-    if (u.canLegacyReset) {
-      const btnReset = el('button', 'pf-acc-link', '重置账号与 ID（剩 1 次）');
-      btnReset.type = 'button';
-      btnReset.onclick = () => showLegacyAccountResetModal();
-      accMeta.appendChild(btnReset);
-    }
+    accMeta.appendChild(el('span', 'pf-acc-tag', `登录账号：${u.account || '已登录'}`));
     foot.appendChild(accMeta);
     body.appendChild(foot);
   }
 
   async function showProfile(opts = {}) {
     trackFeature('ui_profile');
-    if (!hasServerSession && apiAvailable) {
-      return showLogin();
-    }
     if (opts?.tab === 'friends' || opts?.tab === 'add') {
+      if (!hasServerSession && apiAvailable) return showLogin();
       return openFriendsPanel({ subtab: opts.tab === 'add' ? 'add' : 'list' });
     }
     if (modalOpen) closeModal();
@@ -4128,6 +4919,7 @@ export function initCampusGameUI(opts) {
         const [meRes] = await Promise.all([api('/api/me'), refreshFriendsState()]);
         if (meRes.user) {
           me = { ...meRes.user };
+          syncFriendRemarksFromObj(me.friendRemarks);
           syncProfileBtnTip();
           syncFriendBadges();
           if (isBladeOpen('profile') && profileBladeMode === 'self-view') {
@@ -4137,8 +4929,9 @@ export function initCampusGameUI(opts) {
           hasServerSession = false;
           me = { ...GUEST_ME, avatar: savedAvatarPng };
           syncProfileBtnTip();
-          closeBlade('profile');
-          return showLogin();
+          if (isBladeOpen('profile') && profileBladeMode === 'self-view') {
+            renderProfileBladeSelf(false);
+          }
         }
       } catch {}
     }
@@ -4153,187 +4946,28 @@ export function initCampusGameUI(opts) {
     return b;
   };
 
-  // ---- 角色着装面板（14 套纯净样式格 + 顶栏三部位标签切换 + 三行 30 色和谐色板，无自由色板，正对前方原地走路预览） ----
+  // ---- 角色着装面板（奇迹暖暖式分部位自由搭配，免费基础款全员开放，支持自习打卡/活动兑换扩展） ----
   function showOutfit() {
-    if (isGuestMode()) {
-      requireAuth('未注册游客无法保存角色着装，请先注册或登录');
-      return;
-    }
     openModal((c) => {
-      c.classList.add('wide');
-      c.appendChild(headerEl('角色着装'));
-      let draft = buildCampusOutfit(currentOutfit.hdCharId || 0, {
-        customHairColor: currentOutfit.customHairColor || '',
-        customShirtColor: currentOutfit.customShirtColor || '',
-        customPantsColor: currentOutfit.customPantsColor || '',
-      });
-      let selectedId = matchOutfitPresetId(draft) || OUTFIT_PRESETS[0].id;
-      let activeColorPart = 'hair'; // 'hair' | 'shirt' | 'pants'
-      let saved = false;
-
-      onModalCleanup(() => {
-        if (!saved) player.setOutfit(currentOutfit);
-      });
-
-      const layout = el('div', 'pf-outfit-layout');
-      const stageCol = el('div', 'pf-outfit-stage');
-      const stageView = el('div', 'pf-outfit-3d');
-      const resetColBtn = el('button', 'pf-reset-colors-btn', '还原默认色');
-      resetColBtn.type = 'button';
-      stageCol.append(stageView, resetColBtn);
-
-      const gridWrap = el('div', 'pf-outfit-grid-wrap');
-      const grid = el('div', 'pf-preset-grid');
-      const presetBtns = [];
-      const cardThumbs = new Map();
-      let pvHandle = null;
-
-      const redrawCardThumb = (presetId, cfgObj) => {
-        const thumb = cardThumbs.get(presetId);
-        if (!thumb) return;
-        const tg = thumb.getContext('2d');
-        tg.imageSmoothingEnabled = false;
-        tg.clearRect(0, 0, CW, CH);
-        const sh = encodeOutfitToSkinCanvas(cfgObj);
-        tg.drawImage(sh, 0, 0, CW, CH, 0, 0, CW, CH);
-      };
-
-      const colorParts = [
-        { key: 'hair',  field: 'customHairColor',  label: '头发' },
-        { key: 'shirt', field: 'customShirtColor', label: '上衣' },
-        { key: 'pants', field: 'customPantsColor', label: '下装' },
-      ];
-      const tabEls = {};
-      const swBtns = [];
-
-      const getActivePartColors = () => {
-        const defs = getCampusOutfitDefaultColors(draft.hdCharId);
-        return {
-          hair:  (draft.customHairColor || defs.hairColor || '#1f1d20').toLowerCase(),
-          shirt: (draft.customShirtColor || defs.shirtColor || '#2d68c4').toLowerCase(),
-          pants: (draft.customPantsColor || defs.pantsColor || '#2b3a54').toLowerCase(),
-        };
-      };
-
-      const syncColorControls = () => {
-        const vals = getActivePartColors();
-        for (const sp of colorParts) {
-          const t = tabEls[sp.key];
-          if (!t) continue;
-          t.btn.classList.toggle('on', activeColorPart === sp.key);
-          t.dot.style.background = vals[sp.key];
-        }
-        const curHex = vals[activeColorPart];
-        swBtns.forEach((sw) => sw.classList.toggle('on', sw.dataset.hex === curHex));
-        resetColBtn.disabled = !draft.customHairColor && !draft.customShirtColor && !draft.customPantsColor;
-      };
-
-      const applyDraftLive = () => {
-        player.setOutfit(draft);
-        if (pvHandle) pvHandle.setOutfit(draft);
-        redrawCardThumb(selectedId, draft);
-        syncColorControls();
-      };
-
-      for (const preset of OUTFIT_PRESETS) {
-        const isSel = preset.id === selectedId;
-        const b = el('button', isSel ? 'pf-preset-card on' : 'pf-preset-card');
-        b.type = 'button';
-        b.dataset.presetId = preset.id;
-        b.dataset.hdCharId = String(preset.hdCharId);
-        const thumb = mkCanvas(CW, CH);
-        cardThumbs.set(preset.id, thumb);
-        redrawCardThumb(preset.id, isSel ? draft : preset.cfg);
-        b.append(thumb);
-        b.onclick = () => {
-          const prevPreset = OUTFIT_PRESETS.find((x) => x.id === selectedId);
-          if (prevPreset && prevPreset.id !== preset.id) redrawCardThumb(prevPreset.id, prevPreset.cfg);
-          selectedId = preset.id;
-          draft = buildCampusOutfit(preset.hdCharId, {});
-          presetBtns.forEach(x => x.classList.toggle('on', x.dataset.presetId === selectedId));
-          applyDraftLive();
-        };
-        presetBtns.push(b);
-        grid.appendChild(b);
-      }
-
-      // 顶部三部位标签（头发 / 上衣 / 下装）+ 下方统一三行 30 色板（无自由取色器）
-      const colorPanel = el('div', 'pf-color-panel');
-      const tabBar = el('div', 'pf-color-tabs');
-      for (const sp of colorParts) {
-        const btn = el('button', 'pf-color-tab');
-        btn.type = 'button';
-        btn.dataset.part = sp.key;
-        const dot = el('span', 'pf-tab-dot');
-        btn.append(dot, document.createTextNode(sp.label));
-        btn.onclick = () => {
-          activeColorPart = sp.key;
-          syncColorControls();
-        };
-        tabEls[sp.key] = { btn, dot };
-        tabBar.appendChild(btn);
-      }
-
-      const swatchGrid = el('div', 'pf-swatch-grid');
-      for (const hex of CAMPUS_COLOR_PALETTE) {
-        const sw = el('button', 'pf-swatch');
-        sw.type = 'button';
-        sw.dataset.hex = hex.toLowerCase();
-        sw.style.background = hex;
-        sw.setAttribute('aria-label', hex);
-        sw.onclick = () => {
-          const partMeta = colorParts.find((x) => x.key === activeColorPart) || colorParts[0];
-          draft = buildCampusOutfit(draft.hdCharId, {
-            customHairColor: draft.customHairColor,
-            customShirtColor: draft.customShirtColor,
-            customPantsColor: draft.customPantsColor,
-            [partMeta.field]: hex,
-          });
-          applyDraftLive();
-        };
-        swBtns.push(sw);
-        swatchGrid.appendChild(sw);
-      }
-
-      colorPanel.append(tabBar, swatchGrid);
-
-      resetColBtn.onclick = () => {
-        draft = buildCampusOutfit(draft.hdCharId, {});
-        applyDraftLive();
-      };
-      syncColorControls();
-
-      gridWrap.append(grid, colorPanel);
-      layout.append(stageCol, gridWrap);
-      c.appendChild(layout);
-
-      const msg = el('div', 'msg');
-      const saveBtn = el('button', 'primary', '保存着装');
-      saveBtn.type = 'button';
-      saveBtn.onclick = async () => {
-        saveBtn.disabled = true;
-        try {
-          await saveAndSyncOutfit(draft);
-          saved = true;
-          showProfile();
-        } catch (e) {
-          msg.style.color = '#ff8b85';
-          msg.textContent = e.message;
-          saveBtn.disabled = false;
-        }
-      };
-      const avatarBgBtn = el('button', null, '证件照底色');
-      avatarBgBtn.type = 'button';
-      avatarBgBtn.onclick = () => showAvatar();
-      const actions = el('div', 'pf-actions');
-      actions.append(saveBtn, avatarBgBtn, backToProfileBtn());
-      c.append(actions, msg);
-
-      requestAnimationFrame(() => {
-        if (document.body.contains(stageView)) {
-          // 与学生卡一致：正对前方原地走路，不 360° 旋转
-          pvHandle = mount3DHumanPreview(stageView, draft, { startYaw: 0, rotSpeed: 0, walkSpeed: 5.0, walkAmp: 0.42 });
-        }
+      renderCampusWardrobeModal(c, {
+        currentOutfit,
+        hasServerSession,
+        isGuestMode,
+        apiAvailable,
+        api,
+        headerEl,
+        onModalCleanup,
+        mount3DHumanPreview,
+        encodeOutfitToSkinCanvas,
+        player,
+        saveAndSyncOutfit,
+        showProfile,
+        showAvatar,
+        backToProfileBtn,
+        closeModal,
+        showBanner,
+        cw: CW,
+        ch: CH,
       });
     }, 'profile');
   }
@@ -4541,6 +5175,7 @@ export function initCampusGameUI(opts) {
     }
     const c = settingsDropdownBody;
     c.textContent = '';
+    syncCamPillsUI();
 
     const makeGroup = (labelText) => {
       const g = el('div', 'set-dd-group');
@@ -4569,30 +5204,28 @@ export function initCampusGameUI(opts) {
     gQual.appendChild(rowQual);
     c.appendChild(gQual);
 
-    // 1.5 🔋 省电模式（方案 B：锁30帧、关FXAA二次后处理、降DPR至0.95、降阴影分辨率，实时零刷新生效）
-    const gPwr = makeGroup('🔋 省电模式');
-    const curPwr = getPowerSave ? !!getPowerSave() : !!settings.powerSave;
-    const rowPwr = el('div', 'set-seg-row');
-    const pwrBtns = [];
-    for (const [val, label] of [[false, '关闭'], [true, '开启']]) {
-      const b = el('button', `set-seg-btn${curPwr === val ? ' on' : ''}`, label);
+    // 3. 跑步速度（默认中等 = 原默认速度，左右分设更慢一档与更快一档）
+    const gSpd = makeGroup('跑步速度');
+    const rowSpd = el('div', 'set-seg-row');
+    const spdBtns = [];
+    const curSpdKey = settings.speed === 'swift' ? 'fast' : (settings.speed === 'slow' || settings.speed === 'fast' ? settings.speed : 'std');
+    for (const [k, label] of [['slow', '较慢'], ['std', '中等'], ['fast', '较快']]) {
+      const b = el('button', `set-seg-btn${curSpdKey === k ? ' on' : ''}`, label);
       b.type = 'button';
-      b.dataset.powerSaveOpt = val ? '1' : '0';
-      b._v = val;
+      b._k = k;
       b.onclick = () => {
-        settings.powerSave = val;
+        settings.speed = k;
         saveSettings();
-        if (setPowerSave) setPowerSave(val);
-        pwrBtns.forEach(x => x.classList.toggle('on', x._v === val));
+        player.setSpeedMode(k);
+        spdBtns.forEach(x => x.classList.toggle('on', x._k === k));
       };
-      pwrBtns.push(b);
-      rowPwr.appendChild(b);
+      spdBtns.push(b);
+      rowSpd.appendChild(b);
     }
-    gPwr.appendChild(rowPwr);
-    gPwr.appendChild(el('div', 'set-dd-hint', 'PC/手机通用：锁30帧、关MSAA/FXAA与水面实时倒影，显著降温省电'));
-    c.appendChild(gPwr);
+    gSpd.appendChild(rowSpd);
+    c.appendChild(gSpd);
 
-    // 2. 光线时段（前 3 项：白天 / 黄昏 / 夜晚；细竖线分隔；后 2 项：晴天 / 下雪 独立天气切换）
+    // 4. 光线时段（前 3 项：白天 / 黄昏 / 夜晚；细竖线分隔；后 2 项：晴天 / 下雪 独立天气切换）
     const gTime = makeGroup('光线时段');
     const rowTime = el('div', 'set-seg-row five-split');
     const timeBtns = [];
@@ -4615,13 +5248,13 @@ export function initCampusGameUI(opts) {
     timeWeatherSep.setAttribute('aria-hidden', 'true');
     rowTime.appendChild(timeWeatherSep);
     const weatherBtns = [];
-    const curSnow = getSnowEnabled ? !!getSnowEnabled() : settings.snowMode !== false;
+    const curSnow = getSnowEnabled ? !!getSnowEnabled() : settings.snowMode === true;
     for (const [val, label] of [[false, '晴天'], [true, '下雪']]) {
       const b = el('button', `set-seg-btn${curSnow === val ? ' on' : ''}`, label);
       b.type = 'button';
       b._v = val;
       b.onclick = () => {
-        const prev = getSnowEnabled ? !!getSnowEnabled() : settings.snowMode !== false;
+        const prev = getSnowEnabled ? !!getSnowEnabled() : settings.snowMode === true;
         settings.snowMode = val;
         saveSettings();
         if (setSnowEnabled) setSnowEnabled(val, true);
@@ -4636,51 +5269,10 @@ export function initCampusGameUI(opts) {
     gTime.appendChild(rowTime);
     c.appendChild(gTime);
 
-    // 3. 跑步速度（默认中等 = 原默认速度，左右分设更慢一档与更快一档）
-    const gSpd = makeGroup('跑步速度');
-    const rowSpd = el('div', 'set-seg-row');
-    const spdBtns = [];
-    const curSpdKey = settings.speed === 'swift' ? 'fast' : (settings.speed === 'slow' || settings.speed === 'fast' ? settings.speed : 'std');
-    for (const [k, label] of [['slow', '较慢'], ['std', '中等'], ['fast', '较快']]) {
-      const b = el('button', `set-seg-btn${curSpdKey === k ? ' on' : ''}`, label);
-      b.type = 'button';
-      b._k = k;
-      b.onclick = () => {
-        settings.speed = k;
-        saveSettings();
-        player.setSpeedMode(k);
-        spdBtns.forEach(x => x.classList.toggle('on', x._k === k));
-      };
-      spdBtns.push(b);
-      rowSpd.appendChild(b);
-    }
-    gSpd.appendChild(rowSpd);
-    c.appendChild(gSpd);
-
-    // 4. 界面语言（CN / EN / FR，已登录账号自动云端同步）
-    const gLang = makeGroup('界面语言');
-    const rowLang = el('div', 'set-seg-row');
-    const langBtns = [];
-    for (const [k, label] of [['zh', '中文'], ['en', 'English'], ['fr', 'Français']]) {
-      const b = el('button', `set-seg-btn${getLang() === k ? ' on' : ''}`, label);
-      b.type = 'button';
-      b.dataset.i18nSkip = '1';
-      b._k = k;
-      b.onclick = () => {
-        switchCampusLang(k);
-        langBtns.forEach(x => x.classList.toggle('on', x._k === k));
-      };
-      langBtns.push(b);
-      rowLang.appendChild(b);
-    }
-    gLang.appendChild(rowLang);
-    c.appendChild(gLang);
-    onSettingsCleanup(onLangChange((curL) => {
-      langBtns.forEach(x => x.classList.toggle('on', x._k === curL));
-    }));
-
-    // 4.5 自定义按键（PC 端显示键盘按键设置 + 触控布局；移动端仅显示触控按键位置，避免出现 WASD/滚轮键）
+    // 4. 操作按键（自定义按键 + 自定义按键位置；移动端仅显示触控按键位置）
     const gKb = makeGroup('操作按键');
+    gKb.classList.add('set-g-full', 'set-g-kb');
+    const kbRow = el('div', `set-kb-row${touchUI ? ' single' : ''}`);
     if (!touchUI) {
       const kbBtn = el('button', 'set-seg-btn set-kb-btn');
       kbBtn.id = 'btn-open-keybinds';
@@ -4694,7 +5286,7 @@ export function initCampusGameUI(opts) {
       };
       syncKbSummary();
       kbBtn.append(
-        el('span', 'set-kb-lbl', '⌨️ 自定义按键'),
+        el('span', 'set-kb-lbl', '自定义按键'),
         el('span', 'set-kb-right'),
       );
       kbBtn.lastChild.append(kbSummary, el('span', 'set-kb-chev', '›'));
@@ -4702,12 +5294,12 @@ export function initCampusGameUI(opts) {
         closeSettingsDropdown();
         showKeybindsModal();
       };
-      gKb.appendChild(kbBtn);
+      kbRow.appendChild(kbBtn);
       onSettingsCleanup(onKeybindsChange(syncKbSummary));
       onSettingsCleanup(onLangChange(syncKbSummary));
     }
 
-    // 4.6 触控自定义按键位置（方向键 / 交互键 / 交互副键）
+    // 触控自定义按键位置（方向键 / 交互键 / 交互副键）
     const tlBtn = el('button', 'set-seg-btn set-kb-btn');
     tlBtn.id = 'btn-open-touch-layout';
     tlBtn.type = 'button';
@@ -4719,7 +5311,7 @@ export function initCampusGameUI(opts) {
     };
     syncTlSummary();
     tlBtn.append(
-      el('span', 'set-kb-lbl', '📐 自定义按键位置'),
+      el('span', 'set-kb-lbl', '自定义按键位置'),
       el('span', 'set-kb-right'),
     );
     tlBtn.lastChild.append(tlSummary, el('span', 'set-kb-chev', '›'));
@@ -4727,164 +5319,24 @@ export function initCampusGameUI(opts) {
       closeSettingsDropdown();
       openTouchLayoutEditor({ showBanner });
     };
-    gKb.appendChild(tlBtn);
+    kbRow.appendChild(tlBtn);
+    gKb.appendChild(kbRow);
 
     c.appendChild(gKb);
     onSettingsCleanup(onTouchLayoutChange(syncTlSummary));
     onSettingsCleanup(onLangChange(syncTlSummary));
 
-    // 5. AI 助手「肖肖学姐」API 接入设置（默认折叠保持右上角面板小巧清爽，点击或从肖肖学姐跳转时自动展开）
-    const apiAcc = el('div', `set-acc${opts.expandApi ? ' open' : ''}`);
-    const apiAccBtn = el('button', 'set-acc-btn');
-    apiAccBtn.type = 'button';
-    apiAccBtn.setAttribute('aria-expanded', opts.expandApi ? 'true' : 'false');
-    apiAccBtn.append(
-      el('span', null, 'API 设置'),
-      el('span', 'set-acc-chev', '▾'),
-    );
-    const apiAccPanel = el('div', 'set-acc-panel');
-    apiAccBtn.onclick = () => {
-      const nextOpen = !apiAcc.classList.contains('open');
-      apiAcc.classList.toggle('open', nextOpen);
-      apiAccBtn.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
-    };
-
-    if (isGuestMode()) {
-      const btnGoAuth = el('button', 'set-seg-btn primary', '🔑 前往注册 / 登录');
-      btnGoAuth.type = 'button';
-      btnGoAuth.style.width = '100%';
-      btnGoAuth.onclick = () => {
-        closeSettingsDropdown();
-        showLogin(false, () => showSettings(false, { expandApi: true }));
-      };
-      apiAccPanel.appendChild(btnGoAuth);
-    } else {
-      const apiBox = el('div', 'api-cfg-box');
-      const presetRow = el('div', 'api-preset-row');
-      presetRow.appendChild(el('span', null, '快捷模板：'));
-
-      const fUrl = el('div', 'api-field-row');
-      fUrl.appendChild(el('label', null, 'API 接口地址 (Base URL)'));
-      const inpUrl = el('input');
-      inpUrl.type = 'text';
-      inpUrl.placeholder = '例如 https://api.deepseek.com/v1';
-      inpUrl.value = aiApiCfg.baseUrl;
-      fUrl.appendChild(inpUrl);
-
-      const fKey = el('div', 'api-field-row');
-      fKey.appendChild(el('label', null, 'API Key（仅保存在本机浏览器）'));
-      const keyLine = el('div', 'api-key-line');
-      const inpKey = el('input');
-      inpKey.type = 'password';
-      inpKey.placeholder = '填入你自己的 sk-... 密钥';
-      inpKey.value = aiApiCfg.apiKey;
-      inpKey.autocomplete = 'off';
-      const btnEye = el('button', 'api-eye-btn', '显示');
-      btnEye.type = 'button';
-      btnEye.onclick = () => {
-        const isPw = inpKey.type === 'password';
-        inpKey.type = isPw ? 'text' : 'password';
-        btnEye.textContent = isPw ? '隐藏' : '显示';
-      };
-      keyLine.append(inpKey, btnEye);
-      fKey.appendChild(keyLine);
-
-      const fModel = el('div', 'api-field-row');
-      fModel.appendChild(el('label', null, '模型名称 (Model)'));
-      const inpModel = el('input');
-      inpModel.type = 'text';
-      inpModel.placeholder = '例如 deepseek-chat / qwen-plus / gpt-4o-mini';
-      inpModel.value = aiApiCfg.model;
-      fModel.appendChild(inpModel);
-
-      for (const preset of AI_API_PRESETS) {
-        const chip = el('button', 'api-preset-chip', preset.name);
-        chip.type = 'button';
-        chip.onclick = () => {
-          inpUrl.value = preset.baseUrl;
-          inpModel.value = preset.model;
-          aiApiCfg.baseUrl = preset.baseUrl;
-          aiApiCfg.model = preset.model;
-          saveAiApiCfg();
-        };
-        presetRow.appendChild(chip);
-      }
-
-      const syncInputsToCfg = () => {
-        aiApiCfg.baseUrl = inpUrl.value.trim() || 'https://api.deepseek.com/v1';
-        aiApiCfg.apiKey = inpKey.value.trim();
-        aiApiCfg.model = inpModel.value.trim() || 'deepseek-chat';
-        saveAiApiCfg();
-      };
-      for (const inp of [inpUrl, inpKey, inpModel]) {
-        inp.addEventListener('keydown', (e) => e.stopPropagation());
-        inp.addEventListener('keyup', (e) => e.stopPropagation());
-        inp.addEventListener('change', syncInputsToCfg);
-      }
-
-      const statusBox = el('div', 'api-test-status');
-      const actRow = el('div', 'set-seg-row two');
-      const btnSaveApi = el('button', 'set-seg-btn', '💾 保存设置');
-      btnSaveApi.type = 'button';
-      btnSaveApi.onclick = () => {
-        syncInputsToCfg();
-        statusBox.className = 'api-test-status ok';
-        statusBox.textContent = '✅ API 设置已保存，打开大地图点击「肖肖学姐」即可对话！';
-      };
-
-      const btnTestApi = el('button', 'set-seg-btn primary', '🔌 测试接入');
-      btnTestApi.type = 'button';
-      btnTestApi.onclick = async () => {
-        syncInputsToCfg();
-        btnTestApi.disabled = true;
-        statusBox.className = 'api-test-status info';
-        statusBox.textContent = `⏳ 正在连接 ${resolveChatCompletionsUrl(aiApiCfg.baseUrl)} 测试模型 ${aiApiCfg.model}…`;
-        const t0 = performance.now();
-        try {
-          const reply = await requestXiaoxiaoCompletion([
-            { role: 'system', content: '你是北航学院路校区的AI助手肖肖学姐，请用20字以内热情回复“接入成功”并打个招呼。' },
-            { role: 'user', content: '测试API接入是否成功' },
-          ], aiApiCfg, 60);
-          const ms = Math.round(performance.now() - t0);
-          statusBox.className = 'api-test-status ok';
-          statusBox.textContent = `✅ 接入成功（耗时 ${ms}ms）！肖肖学姐回复：「${reply}」`;
-        } catch (err) {
-          statusBox.className = 'api-test-status err';
-          statusBox.textContent = `❌ 接入失败：${err.message || err}`;
-        } finally {
-          btnTestApi.disabled = false;
-        }
-      };
-
-      actRow.append(btnSaveApi, btnTestApi);
-      apiBox.append(presetRow, fUrl, fKey, fModel, actRow, statusBox);
-      apiAccPanel.appendChild(apiBox);
-    }
-    apiAcc.append(apiAccBtn, apiAccPanel);
-    c.appendChild(apiAcc);
-
-    // 6. 账号与安全邮箱
+    // 7. 账号操作（纯按钮区，不堆叠冗余账号/邮箱说明文字）
     if (hasServerSession) {
-      const gAcc = makeGroup('账号与邮箱');
-      gAcc.appendChild(el('div', 'set-dd-meta set-dd-acc-meta', `👤 登录账号：${me.account || me.name} · ID：${me.name}`));
-      gAcc.appendChild(el('div', 'set-dd-meta', me.email ? `📧 已绑定邮箱：${me.email}` : '📧 尚未绑定邮箱（绑定后支持邮箱验证码登录与找回密码）'));
-      if (me.canLegacyReset) {
-        const legacyBtn = el('button', 'set-seg-btn primary legacy-reset-entry-btn', '🔄 重置账号与 ID（剩 1 次）');
-        legacyBtn.type = 'button';
-        legacyBtn.onclick = () => {
-          closeSettingsDropdown();
-          showLegacyAccountResetModal();
-        };
-        gAcc.appendChild(legacyBtn);
-      }
-      const rowAcc = el('div', 'set-seg-row two');
-      const bindBtn = el('button', `set-seg-btn${me.emailBound ? '' : ' primary'}`, me.emailBound ? '📧 更换邮箱' : '📧 绑定邮箱');
+      const gAcc = el('div', 'set-dd-group set-g-full set-g-acc');
+      const rowAcc = el('div', 'set-seg-row two set-acc-actions');
+      const bindBtn = el('button', `set-seg-btn${me.emailBound ? '' : ' primary'}`, me.emailBound ? '更换邮箱' : '绑定邮箱');
       bindBtn.type = 'button';
       bindBtn.onclick = () => {
         closeSettingsDropdown();
         showEmailBindModal(true);
       };
-      const outBtn = el('button', 'set-seg-btn', '🚪 退出登录');
+      const outBtn = el('button', 'set-seg-btn', '退出登录');
       outBtn.type = 'button';
       outBtn.onclick = () => {
         closeSettingsDropdown();
@@ -4893,9 +5345,8 @@ export function initCampusGameUI(opts) {
       rowAcc.append(bindBtn, outBtn);
       gAcc.appendChild(rowAcc);
       if (me?.role === 'admin') {
-        const wbBtn = el('button', 'set-seg-btn primary', '📊 打开运营与审核工作台');
+        const wbBtn = el('button', 'set-seg-btn primary', '打开运营与审核工作台');
         wbBtn.type = 'button';
-        wbBtn.style.marginTop = '6px';
         wbBtn.onclick = () => {
           closeSettingsDropdown();
           window.open('/api/feishu/workbench?tab=analytics', '_blank', 'noopener');
@@ -4903,9 +5354,8 @@ export function initCampusGameUI(opts) {
         gAcc.appendChild(wbBtn);
       }
       if (me?.role === 'admin' || me?.cocreator) {
-        const stBtn = el('button', 'set-seg-btn primary', me?.role === 'admin' ? '🏗️ 打开三校区共创工作台' : '🏗️ 打开三校区共创工作台（共创者）');
+        const stBtn = el('button', 'set-seg-btn primary', me?.role === 'admin' ? '打开四校区共创工作台' : '打开四校区共创工作台（共创者）');
         stBtn.type = 'button';
-        stBtn.style.marginTop = '6px';
         stBtn.onclick = () => {
           closeSettingsDropdown();
           window.open('/api/studio-cloud/page', '_blank', 'noopener');
@@ -4916,7 +5366,7 @@ export function initCampusGameUI(opts) {
     }
 
     if (fromProfile) {
-      const backBtn = el('button', 'set-seg-btn', '返回学生卡');
+      const backBtn = el('button', 'set-seg-btn set-g-full', '返回个人主页');
       backBtn.type = 'button';
       backBtn.onclick = () => {
         closeSettingsDropdown();
@@ -4926,8 +5376,8 @@ export function initCampusGameUI(opts) {
     }
 
     const verInfo = window.__CAMPUS_VERSION__;
-    const foot = el('div', 'set-dd-foot');
-    foot.appendChild(el('span', null, `QQ群：YOUR_COMMUNITY_GROUP${verInfo?.version ? ` · ${verInfo.version}` : ''}`));
+    const foot = el('div', 'set-dd-foot set-g-full');
+    foot.appendChild(el('span', null, `QQ群：0000000000${verInfo?.version ? ` · ${verInfo.version}` : ''}`));
     if (typeof window.__openCampusChangelog === 'function') {
       const clBtn = el('button', 'settings-ver-link', '版本更新记录');
       clBtn.type = 'button';
@@ -4960,7 +5410,7 @@ export function initCampusGameUI(opts) {
 
     openModal((c) => {
       c.classList.add('kb-modal-card');
-      c.appendChild(headerEl('⌨️ 自定义按键设置'));
+      c.appendChild(headerEl('自定义按键设置'));
 
       const tip = el('div', 'kb-tip', '点击任意按键后按下新键即可修改（冲突自动互换，ESC 取消；Mac 触控板支持双指左右滑转视角）');
       const notice = el('div', 'kb-notice');
@@ -4990,7 +5440,7 @@ export function initCampusGameUI(opts) {
       };
 
       const persistToSettings = () => {
-        settings.keybinds = getKeybinds();
+        settings.keybinds = { ...getKeybinds(), _orbitRightV2: true };
         saveSettings();
       };
 
@@ -5025,7 +5475,7 @@ export function initCampusGameUI(opts) {
                   if (r.ok && r.changed) {
                     persistToSettings();
                     noticeKind = 'ok';
-                    noticeText = `✅ 旋转视角已改为：${tr(opt.label)}`;
+                    noticeText = `旋转视角已改为：${tr(opt.label)}`;
                   }
                   render();
                 };
@@ -5052,7 +5502,7 @@ export function initCampusGameUI(opts) {
                 } else {
                   listeningId = item.id;
                   noticeKind = 'warn';
-                  noticeText = `⌨️ 请按下「${tr(item.label)}」的新按键（ESC 取消）`;
+                  noticeText = `请按下「${tr(item.label)}」的新按键（ESC 取消）`;
                 }
                 render();
               };
@@ -5075,7 +5525,7 @@ export function initCampusGameUI(opts) {
         resetKeybinds();
         persistToSettings();
         noticeKind = 'ok';
-        noticeText = '✅ 已恢复默认按键';
+        noticeText = '已恢复默认按键';
         showBanner('已恢复默认按键');
         render();
       };
@@ -5109,7 +5559,7 @@ export function initCampusGameUI(opts) {
         const code = resolveEventKeyCode(e) || e.code || '';
         if (!isValidKeyCode(code)) {
           noticeKind = 'err';
-          noticeText = '⚠️ 该系统保留键不可绑定，请更换其他按键';
+          noticeText = '该系统保留键不可绑定，请更换其他按键';
           syncNotice();
           return true;
         }
@@ -5119,7 +5569,7 @@ export function initCampusGameUI(opts) {
         listeningId = null;
         if (!res.ok) {
           noticeKind = 'err';
-          noticeText = '⚠️ 按键设置失败，请重试';
+          noticeText = '按键设置失败，请重试';
           render();
           return true;
         }
@@ -5129,10 +5579,10 @@ export function initCampusGameUI(opts) {
         if (res.swappedId) {
           const swappedItem = KEYBIND_SCHEMA.find((s) => s.id === res.swappedId);
           noticeKind = 'ok';
-          noticeText = `✅ 「${tr(targetItem?.label || '')}」→ ${keyLabel}（已与「${tr(swappedItem?.label || '')}」互换）`;
+          noticeText = `「${tr(targetItem?.label || '')}」→ ${keyLabel}（已与「${tr(swappedItem?.label || '')}」互换）`;
         } else {
           noticeKind = 'ok';
-          noticeText = `✅ 「${tr(targetItem?.label || '')}」已设为 ${keyLabel}`;
+          noticeText = `「${tr(targetItem?.label || '')}」已设为 ${keyLabel}`;
         }
         render();
         return true;
@@ -5175,101 +5625,12 @@ export function initCampusGameUI(opts) {
   }
 
   // ==================================================
-  // 2B. 右侧贴边展开校园建筑多层级论坛系统（一级为建筑，下设任意多级子版块，手动编辑 forum-config.js 即可扩展）
+  // 2B. 虚拟社区（按需懒加载模块与打开/关闭控制）
   // ==================================================
-  const forumNodeMap = new Map();
-  const forumBuildings = [];
-  const forumFlatNodes = [];
-  {
-    const indexNodes = (list, depth, ancestors) => {
-      const out = [];
-      if (!Array.isArray(list)) return out;
-      for (const raw of list) {
-        if (!raw || !raw.id || !raw.name) continue;
-        const id = String(raw.id).trim();
-        if (forumNodeMap.has(id)) continue;
-        const node = {
-          id,
-          name: String(raw.name).trim(),
-          desc: raw.desc ? String(raw.desc).trim() : '',
-          icon: raw.icon ? String(raw.icon).trim() : '',
-          depth,
-          ancestors: [...ancestors],
-          children: [],
-          descendantIds: [id],
-        };
-        forumNodeMap.set(id, node);
-        forumFlatNodes.push(node);
-        if (Array.isArray(raw.children) && raw.children.length) {
-          node.children = indexNodes(raw.children, depth + 1, [...ancestors, node]);
-          for (const ch of node.children) {
-            node.descendantIds.push(...ch.descendantIds);
-          }
-        }
-        out.push(node);
-      }
-      return out;
-    };
-    forumBuildings.push(...indexNodes(FORUM_BUILDING_TREE, 0, []));
-  }
-
-  const forumCounts = new Map();
-  let forumState = {
-    mode: 'browse',   // 'browse' | 'post' | 'compose'
-    nodeId: null,     // null = 全部建筑一级根目录；否则为当前所在层级节点 id
-    includeSub: true, // 父层级默认聚合显示全部下级子版块帖子
-    offset: 0,
-    postId: null,
-    searchQuery: '',
-  };
-
-  const formatAgo = (ts) => {
-    const sec = Math.max(0, (Date.now() - Number(ts || 0)) / 1000);
-    if (sec < 60) return '刚刚';
-    if (sec < 3600) return `${Math.floor(sec / 60)} 分钟前`;
-    if (sec < 86400) return `${Math.floor(sec / 3600)} 小时前`;
-    if (sec < 2592000) return `${Math.floor(sec / 86400)} 天前`;
-    return new Date(ts).toLocaleDateString();
-  };
-
-  function getForumNodeTotalPosts(node) {
-    if (!node) {
-      let sum = 0;
-      for (const b of forumBuildings) sum += getForumNodeTotalPosts(b);
-      return sum;
-    }
-    let total = 0;
-    for (const id of node.descendantIds) total += (forumCounts.get(id) || 0);
-    return total;
-  }
-
-  function getRelativeBoardLabel(boardId, fromNode) {
-    const target = forumNodeMap.get(boardId);
-    if (!target) return '';
-    if (fromNode && target.id === fromNode.id) return '';
-    const trail = [...target.ancestors, target];
-    if (!fromNode) return trail.map((n) => n.name).join(' › ');
-    const idx = trail.findIndex((n) => n.id === fromNode.id);
-    const sub = idx >= 0 ? trail.slice(idx + 1) : trail;
-    return sub.map((n) => n.name).join(' › ');
-  }
-
-  async function refreshForumCounts() {
-    try {
-      const r = await api('/api/boards');
-      forumCounts.clear();
-      if (r && Array.isArray(r.boards)) {
-        for (const b of r.boards) {
-          forumCounts.set(b.id, Number(b.n) || 0);
-        }
-      }
-    } catch {}
-  }
-
   const loadVirtualCommunityChunk = createLazyChunkLoader({
     primaryImport: () => import('./community-ui.js'),
     targetPathRe: /^(?:\/chunks\/community-ui-[A-Za-z0-9_-]+\.js|\/demo3d\/community\/community-ui\.js)$/,
-    devFallbackRel: './community/community-ui.js',
+    devFallbackRel: './community-ui.js',
     validateModule: (mod) => typeof mod?.createVirtualCommunityUI === 'function',
   });
   let virtualCommunity = null;
@@ -5290,7 +5651,35 @@ export function initCampusGameUI(opts) {
           virtualCommunity = createVirtualCommunityUI({
             api,
             showBanner,
-            getMe: () => (hasServerSession && me ? { id: me.id, name: me.name, vstatus: me.v || me.vstatus || 'none', role: me.role } : null),
+            getMe: () => (hasServerSession && me ? {
+              id: me.id,
+              name: '',
+              pixelCodeSeed: me.pixelCodeSeed || String(me.id),
+              vstatus: me.v || me.vstatus || 'none',
+              role: me.role,
+              studyTags: normalizeStudyTags(me.studyTags),
+              studyStats: me.studyStats || null,
+            } : null),
+            onStudyTagsChanged: (nextTags) => {
+              if (me && hasServerSession) {
+                me = { ...me, studyTags: normalizeStudyTags(nextTags) };
+                if (isBladeOpen('profile') && profileBladeMode === 'self-view') {
+                  renderProfileBladeSelf(false);
+                }
+              }
+            },
+            onStudyStatsChanged: (nextStats) => {
+              if (me && hasServerSession && nextStats) {
+                me = { ...me, studyStats: { ...nextStats } };
+                if (isBladeOpen('profile') && profileBladeMode === 'self-view') {
+                  renderProfileBladeSelf(false);
+                }
+              }
+            },
+            getFriendRemark: (uid) => getFriendRemark(uid),
+            getSelfRemark: () => getSelfRemark(),
+            isFriendUser: (uid) => isFriendUserId(uid),
+            renderPixelAvatarEl: (uObj, sz, opts) => makeMiniAvatarEl(uObj, sz, opts),
             isGuest: () => isGuestMode(),
             requireAuth: (msg, cb) => { closeForumDrawer(); requireAuth(msg, cb); },
             openVerify: () => { closeForumDrawer(); showVerif(); },
@@ -5349,7 +5738,7 @@ export function initCampusGameUI(opts) {
         const touchUI = isMobileTouchUI();
         showBanner(err?.chunkNotFound
           ? (touchUI ? '页面已热更，请刷新页面后重进' : '页面已热更，请按 F5 刷新页面后重进')
-          : (touchUI ? '虚拟社区加载失败，请重试或刷新页面' : '虚拟社区加载失败，请重试或按 F5 刷新页面'));
+          : (touchUI ? '自习空间加载失败，请重试或刷新页面' : '自习空间加载失败，请重试或按 F5 刷新页面'));
         throw err;
       });
     }
@@ -5371,7 +5760,7 @@ export function initCampusGameUI(opts) {
     pendingForumTarget = target;
     hasPendingForumOpen = true;
     if (!pendingForumOpenPromise) {
-      showBanner('正在加载虚拟社区…');
+      showBanner('正在加载自习空间…');
       pendingForumOpenPromise = ensureVirtualCommunity().then((vc) => {
         const finalTarget = pendingForumTarget;
         const shouldOpen = hasPendingForumOpen;
@@ -5390,7 +5779,7 @@ export function initCampusGameUI(opts) {
         throw err;
       });
     } else if (!bannerEl?.classList.contains('show')) {
-      showBanner('正在加载虚拟社区…');
+      showBanner('正在加载自习空间…');
     }
     return pendingForumOpenPromise;
   }
@@ -5425,505 +5814,14 @@ export function initCampusGameUI(opts) {
     };
   }
 
-  function closeForumDrawer() {
+  function closeForumDrawer(opts = {}) {
     hasPendingForumOpen = false;
     pendingForumTarget = null;
-    if (virtualCommunity && virtualCommunity.isOpen()) {
-      virtualCommunity.close();
+    if (virtualCommunity && (virtualCommunity.isOpen() || opts?.releaseGpu)) {
+      virtualCommunity.close(opts);
     }
     syncBladeStackDOM();
     syncDockActive();
-  }
-
-  function renderForumBreadcrumbs(curNode, extraLabel = '') {
-    if (!fdCrumbEl) return;
-    fdCrumbEl.textContent = '';
-
-    const rootBtn = el('button', `fd-crumb-btn${!curNode && !extraLabel ? ' curr' : ''}`, '全部建筑');
-    rootBtn.type = 'button';
-    if (curNode || extraLabel) {
-      rootBtn.onclick = () => {
-        forumState.mode = 'browse';
-        forumState.nodeId = null;
-        forumState.offset = 0;
-        renderForumDrawer();
-      };
-    }
-    fdCrumbEl.appendChild(rootBtn);
-
-    if (curNode) {
-      const chain = [...curNode.ancestors, curNode];
-      chain.forEach((nd, i) => {
-        fdCrumbEl.appendChild(el('span', 'fd-crumb-sep', '›'));
-        const isLast = (i === chain.length - 1) && !extraLabel;
-        const b = el('button', `fd-crumb-btn${isLast ? ' curr' : ''}`, nd.name);
-        b.type = 'button';
-        if (!isLast) {
-          b.onclick = () => {
-            forumState.mode = 'browse';
-            forumState.nodeId = nd.id;
-            forumState.offset = 0;
-            renderForumDrawer();
-          };
-        }
-        fdCrumbEl.appendChild(b);
-      });
-    }
-
-    if (extraLabel) {
-      fdCrumbEl.appendChild(el('span', 'fd-crumb-sep', '›'));
-      fdCrumbEl.appendChild(el('span', 'fd-crumb-btn curr', extraLabel));
-    }
-  }
-
-  function buildNodeCard(nd, showFullPath = false) {
-    const card = el('button', nd.id === 'feedback' ? 'fd-node-card feedback' : 'fd-node-card');
-    card.type = 'button';
-    const info = el('div', 'fd-node-info');
-    const titleRow = el('div', 'fd-node-name');
-    const prefix = nd.icon || (nd.depth === 0 ? '🏢' : (nd.children.length ? '📂' : '📌'));
-    const labelTxt = showFullPath && nd.ancestors.length
-      ? `${nd.ancestors.map(a => a.name).join(' › ')} › ${nd.name}`
-      : nd.name;
-    titleRow.textContent = `${prefix} ${labelTxt}`;
-    info.appendChild(titleRow);
-    if (nd.id === 'feedback' && nd.desc) {
-      info.appendChild(el('div', 'fd-node-desc', nd.desc));
-    }
-
-    const right = el('div', 'fd-node-right');
-    if (nd.children.length) {
-      right.appendChild(el('span', 'fd-pill', `${nd.children.length} 子层`));
-    }
-    const totalN = getForumNodeTotalPosts(nd);
-    if (totalN > 0) {
-      right.appendChild(el('span', 'fd-pill hot', `${totalN} 帖`));
-    }
-    right.appendChild(el('span', 'fd-arrow', '›'));
-
-    card.append(info, right);
-    card.onclick = () => {
-      forumState.mode = 'browse';
-      forumState.nodeId = nd.id;
-      forumState.offset = 0;
-      forumState.searchQuery = '';
-      renderForumDrawer();
-    };
-    return card;
-  }
-
-  async function renderForumBrowse(curNode) {
-    if (!fdBodyEl || !fdToolbarEl) return;
-    fdToolbarEl.textContent = '';
-    fdBodyEl.textContent = '';
-
-    // A) 顶层一级：全部校园建筑列表
-    if (!curNode) {
-      renderForumBreadcrumbs(null);
-      const listWrap = el('div', 'fd-node-list');
-      for (const b of forumBuildings) {
-        listWrap.appendChild(buildNodeCard(b, false));
-      }
-      fdBodyEl.appendChild(listWrap);
-      return;
-    }
-
-    // B) 建筑内任意层级（支持无限多级下钻：下级版块目录 + 当前/聚合帖子列表）
-    renderForumBreadcrumbs(curNode);
-
-    const leftActs = el('div');
-    leftActs.style.cssText = 'display:flex;align-items:center;gap:5px;';
-    const btnUp = el('button', 'fd-btn sm', '← 上一级');
-    btnUp.type = 'button';
-    btnUp.onclick = () => {
-      const parent = curNode.ancestors.length ? curNode.ancestors[curNode.ancestors.length - 1] : null;
-      forumState.mode = 'browse';
-      forumState.nodeId = parent ? parent.id : null;
-      forumState.offset = 0;
-      renderForumDrawer();
-    };
-    leftActs.appendChild(btnUp);
-
-    if (curNode.children.length > 0) {
-      const btnScope = el('button', `fd-btn sm${forumState.includeSub ? ' on' : ''}`, forumState.includeSub ? '含全部下级' : '仅看本层');
-      btnScope.type = 'button';
-      btnScope.onclick = () => {
-        forumState.includeSub = !forumState.includeSub;
-        forumState.offset = 0;
-        renderForumDrawer();
-      };
-      leftActs.appendChild(btnScope);
-    }
-
-    const btnCompose = el('button', 'fd-btn primary sm', curNode.id === 'feedback' ? '✏️ 留个言' : '✏️ 发新帖');
-    btnCompose.type = 'button';
-    btnCompose.onclick = () => {
-      if (isGuestMode()) {
-        showBanner('请先登录账号后再发帖');
-        showLogin(false, () => {
-          forumState.mode = 'compose';
-          renderForumDrawer();
-        });
-        return;
-      }
-      forumState.mode = 'compose';
-      renderForumDrawer();
-    };
-    fdToolbarEl.append(leftActs, btnCompose);
-
-    // 1) 若当前节点还有下级子层级，先展示可继续下钻的子版块列表
-    if (curNode.children.length > 0) {
-      const sec = el('div', 'fd-sec-title');
-      sec.appendChild(el('span', null, `下级分区（${curNode.children.length}）`));
-      fdBodyEl.appendChild(sec);
-      const subList = el('div', 'fd-node-list');
-      for (const ch of curNode.children) {
-        subList.appendChild(buildNodeCard(ch, false));
-      }
-      fdBodyEl.appendChild(subList);
-    }
-
-    // 2) 拉取并展示帖子列表
-    const postSec = el('div', 'fd-sec-title');
-    postSec.appendChild(el('span', null, curNode.children.length > 0 && forumState.includeSub ? '本建筑及下级最新帖子' : '本版帖子'));
-    fdBodyEl.appendChild(postSec);
-
-    const loadingEl = el('div', 'fd-empty', '正在加载帖子…');
-    fdBodyEl.appendChild(loadingEl);
-
-    const reqNodeId = curNode.id;
-    const reqOffset = forumState.offset;
-    const reqSub = curNode.children.length > 0 && forumState.includeSub ? '1' : '0';
-    try {
-      const data = await api(`/api/boards/${encodeURIComponent(reqNodeId)}?offset=${reqOffset}&sub=${reqSub}`);
-      if (forumState.mode !== 'browse' || forumState.nodeId !== reqNodeId) return;
-      loadingEl.remove();
-
-      const posts = (data && Array.isArray(data.posts)) ? data.posts : [];
-      if (!posts.length) {
-        fdBodyEl.appendChild(el(
-          'div',
-          'fd-empty',
-          curNode.id === 'feedback'
-            ? '欢迎给站长留言提建议或反馈问题，点击右上「✏️ 留个言」即可发布！'
-            : '这里还没有帖子，点击右上「✏️ 发新帖」抢沙发吧！'
-        ));
-      } else {
-        for (const p of posts) {
-          const item = el('div', 'fd-post-card');
-          const tRow = el('div', 'fd-post-title');
-          if (p.pinned) tRow.appendChild(el('span', 'fd-pin', '置顶'));
-          const subLabel = getRelativeBoardLabel(p.board, curNode);
-          if (subLabel) tRow.appendChild(el('span', 'fd-subtag', subLabel));
-          tRow.appendChild(document.createTextNode(p.title));
-          item.appendChild(tRow);
-
-          if (p.excerpt) {
-            item.appendChild(el('div', 'fd-post-excerpt', p.excerpt));
-          }
-          const meta = el('div', 'fd-meta');
-          meta.appendChild(el('span', null, `${p.name} · ${formatAgo(p.last)}`));
-          meta.appendChild(el('span', null, `💬 ${p.rc || 0}`));
-          item.appendChild(meta);
-
-          item.onclick = () => {
-            forumState.mode = 'post';
-            forumState.postId = p.id;
-            renderForumDrawer();
-          };
-          fdBodyEl.appendChild(item);
-        }
-
-        if (reqOffset > 0 || data.more) {
-          const pager = el('div', 'fd-row-acts');
-          if (reqOffset > 0) {
-            const pv = el('button', 'fd-btn sm', '上一页');
-            pv.type = 'button';
-            pv.onclick = () => {
-              forumState.offset = Math.max(0, reqOffset - 30);
-              renderForumDrawer();
-            };
-            pager.appendChild(pv);
-          }
-          if (data.more) {
-            const nx = el('button', 'fd-btn sm', '下一页');
-            nx.type = 'button';
-            nx.onclick = () => {
-              forumState.offset = reqOffset + 30;
-              renderForumDrawer();
-            };
-            pager.appendChild(nx);
-          }
-          fdBodyEl.appendChild(pager);
-        }
-      }
-    } catch (e) {
-      if (forumState.mode === 'browse' && forumState.nodeId === reqNodeId) {
-        loadingEl.textContent = e.message || '加载失败，请稍后重试';
-      }
-    }
-  }
-
-  function renderForumCompose(curNode) {
-    if (!fdBodyEl || !fdToolbarEl || !curNode) return;
-    if (isGuestMode()) {
-      showLogin(false, () => renderForumDrawer());
-      return;
-    }
-    fdToolbarEl.textContent = '';
-    fdBodyEl.textContent = '';
-    renderForumBreadcrumbs(curNode, '发新帖');
-
-    const backBtn = el('button', 'fd-btn sm', '← 返回版块');
-    backBtn.type = 'button';
-    backBtn.onclick = () => {
-      forumState.mode = 'browse';
-      renderForumDrawer();
-    };
-    fdToolbarEl.appendChild(backBtn);
-
-    // 支持在当前建筑下直接选择任意子层级发帖
-    let targetBoardSelect = null;
-    if (curNode.children.length > 0) {
-      const fBoard = el('div', 'fd-form-field');
-      fBoard.appendChild(el('label', null, '发布到哪个层级版块'));
-      targetBoardSelect = el('select', 'fd-select');
-      const appendOpt = (nd, relDepth) => {
-        const opt = el('option');
-        opt.value = nd.id;
-        const indent = relDepth > 0 ? `${'　'.repeat(relDepth - 1)}├ ` : '';
-        opt.textContent = `${indent}${nd.name}`;
-        targetBoardSelect.appendChild(opt);
-        for (const ch of nd.children) appendOpt(ch, relDepth + 1);
-      };
-      appendOpt(curNode, 0);
-      fBoard.appendChild(targetBoardSelect);
-      fdBodyEl.appendChild(fBoard);
-    }
-
-    const fTitle = el('div', 'fd-form-field');
-    fTitle.appendChild(el('label', null, '标题（最多 30 字）'));
-    const inpTitle = el('input', 'fd-input');
-    inpTitle.type = 'text';
-    inpTitle.maxLength = 30;
-    inpTitle.placeholder = '一句话概括你要分享或求助的内容';
-    fTitle.appendChild(inpTitle);
-
-    const fText = el('div', 'fd-form-field');
-    fText.appendChild(el('label', null, '正文内容（最多 500 字）'));
-    const inpText = el('textarea', 'fd-textarea');
-    inpText.maxLength = 500;
-    inpText.placeholder = '写下详细内容…';
-    const cntEl = el('div', 'fd-count', '0 / 500');
-    inpText.oninput = () => { cntEl.textContent = `${inpText.value.length} / 500`; };
-    fText.append(inpText, cntEl);
-
-    for (const inp of [inpTitle, inpText]) {
-      inp.addEventListener('keydown', (e) => e.stopPropagation());
-      inp.addEventListener('keyup', (e) => e.stopPropagation());
-    }
-
-    const errEl = el('div', 'fd-err');
-    const acts = el('div', 'fd-row-acts');
-    const btnPub = el('button', 'fd-btn primary', '发布帖子');
-    btnPub.type = 'button';
-    const btnCancel = el('button', 'fd-btn', '取消');
-    btnCancel.type = 'button';
-    btnCancel.onclick = () => {
-      forumState.mode = 'browse';
-      renderForumDrawer();
-    };
-
-    btnPub.onclick = async () => {
-      const boardId = targetBoardSelect ? targetBoardSelect.value : curNode.id;
-      const title = inpTitle.value.trim();
-      const text = inpText.value.trim();
-      if (!title) { errEl.textContent = '请先填写标题'; inpTitle.focus(); return; }
-      if (!text) { errEl.textContent = '请填写帖子正文'; inpText.focus(); return; }
-      btnPub.disabled = true;
-      errEl.textContent = '';
-      try {
-        const r = await api(`/api/boards/${encodeURIComponent(boardId)}/posts`, { title, text });
-        await refreshForumCounts();
-        showBanner('帖子已发布');
-        forumState.nodeId = boardId;
-        forumState.mode = 'post';
-        forumState.postId = r.post.id;
-        renderForumDrawer();
-      } catch (e) {
-        errEl.textContent = e.message || '发布失败';
-        btnPub.disabled = false;
-      }
-    };
-
-    acts.append(btnPub, btnCancel);
-    fdBodyEl.append(fTitle, fText, acts, errEl);
-  }
-
-  async function renderForumPostDetail(postId) {
-    if (!fdBodyEl || !fdToolbarEl) return;
-    fdToolbarEl.textContent = '';
-    fdBodyEl.textContent = '';
-
-    const backBtn = el('button', 'fd-btn sm', '← 返回帖子列表');
-    backBtn.type = 'button';
-    backBtn.onclick = () => {
-      forumState.mode = 'browse';
-      renderForumDrawer();
-    };
-    fdToolbarEl.appendChild(backBtn);
-
-    const loadingEl = el('div', 'fd-empty', '正在加载帖子详情…');
-    fdBodyEl.appendChild(loadingEl);
-
-    try {
-      const data = await api(`/api/posts/${postId}`);
-      if (forumState.mode !== 'post' || forumState.postId !== postId) return;
-      loadingEl.remove();
-
-      const p = data.post;
-      const bNode = forumNodeMap.get(p.board) || (forumState.nodeId ? forumNodeMap.get(forumState.nodeId) : null);
-      renderForumBreadcrumbs(bNode, '帖子详情');
-
-      const box = el('div', 'fd-detail-box');
-      const tRow = el('div', 'fd-post-title');
-      if (p.pinned) tRow.appendChild(el('span', 'fd-pin', '置顶'));
-      tRow.appendChild(document.createTextNode(p.title));
-      box.appendChild(tRow);
-      box.appendChild(el('div', 'fd-meta', `${p.name} · ${formatAgo(p.created)}${p.hidden ? ' · 已隐藏' : ''}`));
-      const bodyTxt = el('div', 'fd-detail-text', p.text);
-      box.appendChild(bodyTxt);
-
-      // 作者 / 管理员 / 举报操作栏
-      if (!isGuestMode() && me) {
-        const opRow = el('div', 'fd-row-acts');
-        if (p.mine || me.role === 'admin') {
-          const delBtn = el('button', 'fd-btn sm', '删除');
-          delBtn.type = 'button';
-          delBtn.onclick = async () => {
-            if (!confirm(tr('确定删除这篇帖子吗？'))) return;
-            try {
-              await api(`/api/posts/${p.id}`, undefined, 'DELETE');
-              await refreshForumCounts();
-              showBanner('帖子已删除');
-              forumState.mode = 'browse';
-              renderForumDrawer();
-            } catch (e) {
-              showBanner(e.message || '删除失败');
-            }
-          };
-          opRow.appendChild(delBtn);
-        }
-        if (me.role === 'admin') {
-          const pinBtn = el('button', 'fd-btn sm', p.pinned ? '取消置顶' : '置顶');
-          pinBtn.type = 'button';
-          pinBtn.onclick = async () => {
-            try {
-              await api(`/api/posts/${p.id}/pin`, { on: !p.pinned });
-              renderForumDrawer();
-            } catch (e) {
-              showBanner(e.message || '操作失败');
-            }
-          };
-          opRow.appendChild(pinBtn);
-          if (p.hidden) {
-            const resBtn = el('button', 'fd-btn sm', '恢复显示');
-            resBtn.type = 'button';
-            resBtn.onclick = async () => {
-              try {
-                await api(`/api/posts/${p.id}/restore`, {});
-                renderForumDrawer();
-              } catch (e) {
-                showBanner(e.message || '恢复失败');
-              }
-            };
-            opRow.appendChild(resBtn);
-          }
-        }
-        if (!p.mine) {
-          const repBtn = el('button', 'fd-btn sm', '举报');
-          repBtn.type = 'button';
-          repBtn.onclick = async () => {
-            if (!confirm(tr('举报这篇帖子？多人举报后将自动隐藏。'))) return;
-            try {
-              await api(`/api/posts/${p.id}/report`, {});
-              repBtn.disabled = true;
-              repBtn.textContent = '已举报';
-            } catch (e) {
-              showBanner(e.message || '举报失败');
-            }
-          };
-          opRow.appendChild(repBtn);
-        }
-        if (opRow.childNodes.length) box.appendChild(opRow);
-      }
-      fdBodyEl.appendChild(box);
-
-      // 回复列表
-      const replies = data.replies || [];
-      const repSec = el('div', 'fd-sec-title');
-      repSec.appendChild(el('span', null, replies.length ? `全部回复（${replies.length}）` : '暂无回复'));
-      fdBodyEl.appendChild(repSec);
-
-      for (let i = 0; i < replies.length; i++) {
-        const r = replies[i];
-        const rItem = el('div', 'fd-reply-item');
-        rItem.appendChild(el('div', 'fd-meta', `#${i + 1} ${r.name} · ${formatAgo(r.created)}`));
-        rItem.appendChild(el('div', 'fd-reply-text', r.text));
-        fdBodyEl.appendChild(rItem);
-      }
-
-      // 回复输入框
-      const replyWrap = el('div', 'fd-form-field');
-      replyWrap.style.marginTop = '10px';
-      if (isGuestMode()) {
-        const loginToReply = el('button', 'fd-btn primary', '🔑 登录后参与回复');
-        loginToReply.type = 'button';
-        loginToReply.onclick = () => showLogin(false, () => renderForumDrawer());
-        replyWrap.appendChild(loginToReply);
-      } else {
-        const ta = el('textarea', 'fd-textarea');
-        ta.style.minHeight = '64px';
-        ta.maxLength = 200;
-        ta.placeholder = '写下你的回复（最多 200 字）…';
-        ta.addEventListener('keydown', (e) => e.stopPropagation());
-        ta.addEventListener('keyup', (e) => e.stopPropagation());
-        const errEl = el('div', 'fd-err');
-        const sendRep = el('button', 'fd-btn primary', '发送回复');
-        sendRep.type = 'button';
-        sendRep.style.marginTop = '6px';
-        sendRep.onclick = async () => {
-          const text = ta.value.trim();
-          if (!text) { errEl.textContent = '请先输入回复内容'; ta.focus(); return; }
-          sendRep.disabled = true;
-          errEl.textContent = '';
-          try {
-            await api(`/api/posts/${p.id}/replies`, { text });
-            renderForumDrawer();
-          } catch (e) {
-            errEl.textContent = e.message || '回复失败';
-            sendRep.disabled = false;
-          }
-        };
-        replyWrap.append(ta, sendRep, errEl);
-      }
-      fdBodyEl.appendChild(replyWrap);
-    } catch (e) {
-      loadingEl.textContent = e.message || '帖子不存在或已删除';
-    }
-  }
-
-  function renderForumDrawer() {
-    if (!isForumOpen()) return;
-    const curNode = forumState.nodeId ? (forumNodeMap.get(forumState.nodeId) || null) : null;
-    if (forumState.mode === 'compose' && curNode) {
-      renderForumCompose(curNode);
-    } else if (forumState.mode === 'post' && forumState.postId) {
-      renderForumPostDetail(forumState.postId);
-    } else {
-      forumState.mode = 'browse';
-      renderForumBrowse(curNode);
-    }
   }
 
   // ---- 校园共创弹窗（提交 BUG / 提交建议 / 提交实景素材，图文上传直达后台） ----
@@ -6110,12 +6008,12 @@ export function initCampusGameUI(opts) {
     closeLangDropdown();
     openModal((card) => {
       card.classList.add('bug-modal-card', 'vr-modal-card');
-      card.appendChild(headerEl('🚨 举报违规行为'));
+      card.appendChild(headerEl('举报违规行为'));
 
       const tabRow = el('div', 'bug-tabs');
-      const tabForm = el('button', 'bug-tab-btn active', '🚨 提交举报');
+      const tabForm = el('button', 'bug-tab-btn active', '提交举报');
       tabForm.type = 'button';
-      const tabMine = el('button', 'bug-tab-btn', '📋 我的举报记录');
+      const tabMine = el('button', 'bug-tab-btn', '我的举报记录');
       tabMine.type = 'button';
       tabRow.append(tabForm, tabMine);
       card.appendChild(tabRow);
@@ -6125,7 +6023,7 @@ export function initCampusGameUI(opts) {
       paneMine.hidden = true;
       card.append(paneForm, paneMine);
 
-      const ruleTip = el('div', 'vr-rule-tip', '✨ 核实确有其事后，仅【首位】有效举报者奖励 +1 执法金点（满 5 点获金名+1 分钟起飞，满 50 点获「校园卫士」）');
+      const ruleTip = el('div', 'vr-rule-tip', '核实确有其事后，仅【首位】有效举报者奖励 +1 执法金点（满 5 点解锁金名，满 50 点获「校园卫士」）');
       paneForm.appendChild(ruleTip);
 
       let selCat = ['chat', 'bad_id', 'cheat'].includes(preset.category) ? preset.category : 'chat';
@@ -6240,7 +6138,7 @@ export function initCampusGameUI(opts) {
       const btnCancel = el('button', 'bug-cancel-btn', '取消');
       btnCancel.type = 'button';
       btnCancel.onclick = closeModal;
-      const btnSubmit = el('button', 'bug-submit-btn', '🚨 提交举报');
+      const btnSubmit = el('button', 'bug-submit-btn', '提交举报');
       btnSubmit.type = 'button';
       btnSubmit.onclick = async () => {
         errEl.textContent = '';
@@ -6267,7 +6165,7 @@ export function initCampusGameUI(opts) {
           errEl.textContent = tr(e?.message || '提交失败，请稍后重试');
         } finally {
           btnSubmit.disabled = false;
-          btnSubmit.textContent = tr('🚨 提交举报');
+          btnSubmit.textContent = tr('提交举报');
         }
       };
       acts.append(btnCancel, btnSubmit);
@@ -6290,8 +6188,8 @@ export function initCampusGameUI(opts) {
           for (const it of rows) {
             const box = el('div', 'bug-hist-item');
             const stTxt = it.status === 'verified'
-              ? (it.rewarded ? '✅ 已核实 · 获 +1 金点' : '✅ 已核实（首位已领奖）')
-              : (it.status === 'rejected' ? '❌ 已驳回' : '⏳ 待后台核实');
+              ? (it.rewarded ? '已核实 · 获 +1 金点' : '已核实（首位已领奖）')
+              : (it.status === 'rejected' ? '已驳回' : '待后台核实');
             const head = el('div', 'bug-hist-top');
             head.append(
               el('span', 'bug-hist-cat', `${it.categoryLabel} · ${it.targetName}`),
@@ -6350,47 +6248,35 @@ export function initCampusGameUI(opts) {
     if (e.key === 'Escape') closePlayerContextMenu();
   });
 
-  // 统一打开任意同学个人主页（点世界聊天 ID、点路上玩家本体或头顶名均直达学生卡主页）
-  async function openProfileByUserIdOrName(userId, name) {
+  // 统一打开任意同学个人主页（点世界短语、点路上玩家本体或头顶名牌均直达学生卡主页）
+  async function openProfileByUserIdOrName(userId) {
     closePlayerContextMenu();
-    closeChatMsgPopover();
     const uid = Number(userId) || 0;
     if (uid > 0) {
       showUserProfile(uid);
       return;
     }
-    const cleanName = String(name || '').trim();
-    if (!cleanName || cleanName === '访客') {
-      showBanner('访客无个人主页');
-      return;
-    }
-    for (const o of others.values()) {
-      if (o.userId > 0 && String(o.name || '').trim().toLowerCase() === cleanName.toLowerCase()) {
-        showUserProfile(o.userId);
-        return;
-      }
-    }
-    try {
-      const r = await fetch(`/api/friends/search?q=${encodeURIComponent(cleanName)}`, { credentials: 'same-origin' }).then((x) => x.json());
-      const hit = (r?.users || []).find((u) => String(u.name || '').toLowerCase() === cleanName.toLowerCase()) || r?.users?.[0];
-      if (hit && hit.id) showUserProfile(hit.id);
-      else showBanner('未查到该用户主页');
-    } catch {
-      showBanner('请先登录查看主页');
-    }
+    showBanner('访客无个人主页');
   }
 
   function showRemotePlayerContextMenu(entry, clientX, clientY) {
     if (!entry) return;
-    closeChatMsgPopover();
     _ctxMenuOpenAt = performance.now();
     playerCtxMenuEl.textContent = '';
-    const isGuestTarget = !entry.userId && (!entry.name || entry.name === '访客');
-    const dispName = isGuestTarget ? tr('访客') : entry.name;
+    const isGuestTarget = !(Number(entry.userId) > 0);
+    const rm = !isGuestTarget ? getFriendRemark(entry.userId) : '';
 
     const head = el('div', 'pcm-head');
-    head.appendChild(el('span', 'pcm-name', dispName));
-    if (entry.patrol?.gd) head.appendChild(el('span', 'pcm-badge guardian', '🛡️ 校园卫士'));
+    const nmSpan = el('span', 'pcm-name');
+    nmSpan.appendChild(createIdentityEl({
+      userId: entry.userId || 0,
+      seed: entry.pixelCodeSeed || (entry.userId ? String(entry.userId) : ''),
+      remark: rm,
+      isGuest: isGuestTarget,
+      size: 'sm',
+    }));
+    head.appendChild(nmSpan);
+    if (entry.patrol?.gd) head.appendChild(el('span', 'pcm-badge guardian', '校园卫士'));
     else if (isGuestTarget) head.appendChild(el('span', 'pcm-badge', '访客'));
     playerCtxMenuEl.appendChild(head);
 
@@ -6406,62 +6292,42 @@ export function initCampusGameUI(opts) {
       playerCtxMenuEl.appendChild(b);
     };
 
-    addItem('👤', '查看信息', '', async () => {
+    addItem('', '查看信息', '', async () => {
       if (entry.userId > 0) {
         showUserProfile(entry.userId);
         return;
       }
-      if (isGuestTarget) {
-        showBanner('该玩家为未登录访客，暂无个人主页信息');
-        return;
+      showBanner('该玩家为未登录访客，暂无个人主页信息');
+    });
+
+    // 靠近 3.8 米内的在线同学：可单独牵手或松开与 TA 的手（飞行牵手期间领飞方不可松手）
+    const distToEntry = Math.hypot((entry.wx || 0) - player.position.x, (entry.wz || 0) - player.position.z);
+    if (distToEntry <= 3.8 && !entry.vehicleCtrl?.isCar && !(entry.patrol && (entry.patrol.sm || entry.patrol.dz)) && !patrolCtrl?.isCarryFlyLocked?.()) {
+      const alreadyLinked = handHold.left === entry.id || handHold.right === entry.id;
+      if (alreadyLinked) {
+        addItem('', '松开牵手', '', () => {
+          releaseHands(entry.id);
+        });
+      } else if (getSelfHandCount() < 2) {
+        addItem('', '牵手', '', () => {
+          requestHandHoldTarget(entry);
+        });
       }
-      try {
-        const r = await fetch(`/api/friends/search?q=${encodeURIComponent(entry.name)}`, { credentials: 'same-origin' }).then((x) => x.json());
-        const hit = (r?.users || []).find((u) => String(u.name || '').toLowerCase() === String(entry.name || '').toLowerCase()) || r?.users?.[0];
-        if (hit && hit.id) showUserProfile(hit.id);
-        else showBanner(`暂未查到「${entry.name}」的注册账号信息`);
-      } catch {
-        showBanner('查看信息失败，请先登录');
-      }
-    });
-
-    addItem('💬', '密聊', '', () => {
-      if (isGuestTarget) {
-        showBanner('对方为未登录访客，暂时无法发送私聊');
-        return;
-      }
-      openPrivateChatPrompt(entry.name);
-    });
-
-    addItem('🏷️', '举报 ID', 'danger', () => {
-      openViolationReportModal({
-        category: 'bad_id',
-        targetName: isGuestTarget ? '' : entry.name,
-        evidence: isGuestTarget ? '' : `举报玩家「${entry.name}」的 ID 存在违规内容：`,
-      });
-    });
-
-    addItem('🎮', '举报作弊', 'danger', () => {
-      openViolationReportModal({
-        category: 'cheat',
-        targetName: isGuestTarget ? '' : entry.name,
-        evidence: isGuestTarget ? '' : `举报玩家「${entry.name}」在校园内存在异常/作弊行为：`,
-      });
-    });
-
-    // 冬季雪景期间，点击在线同学菜单可直接扔雪球
-    const snowOnNow = (getSnowEnabled ? !!getSnowEnabled() : settings.snowMode !== false) && activeCampusId === 'xueyuanlu';
-    if (snowOnNow && typeof onThrowSnowballAtRemote === 'function') {
-      addItem('❄️', '扔雪球', '', () => {
-        onThrowSnowballAtRemote(entry);
-      });
     }
 
-    // 若为认证同学且在 1 人身位内且目标处于警报/吸烟状态，同步提供一键抓捕项
-    if (isVerifiedBuaaNow() && patrolCtrl && entry.patrol && (entry.patrol.al || entry.patrol.sm)) {
+    addItem('', '举报作弊', 'danger', () => {
+      openViolationReportModal({
+        category: 'cheat',
+        targetName: isGuestTarget ? '' : `UID:${entry.userId}`,
+        evidence: isGuestTarget ? '' : `举报玩家（UID:${entry.userId}）在校园内存在异常/作弊行为：`,
+      });
+    });
+
+    // 禁烟抓捕向所有人开放（1 人身位内，游客与注册玩家均不限）
+    if (patrolCtrl && entry.patrol && entry.patrol.sm) {
       const d = Math.hypot((entry.wx || 0) - player.position.x, (entry.wz || 0) - player.position.z);
       if (d <= 2.6) {
-        addItem('🚨', entry.patrol.sm ? '抓捕吸烟' : '抓捕违纪', 'arrest', () => {
+        addItem('', '抓捕吸烟', 'arrest', () => {
           patrolCtrl.requestArrest(entry.id);
         });
       }
@@ -6590,11 +6456,11 @@ export function initCampusGameUI(opts) {
 
       // 唯一一行完美 3 等分分段切换器（报 BUG / 提建议 / 传实拍）
       const modeRow = el('div', 'cocreate-modes cc-seg');
-      const btnModeBug = el('button', 'cocreate-mode-btn', tr('🐛 报 BUG'));
+      const btnModeBug = el('button', 'cocreate-mode-btn', tr('报 BUG'));
       btnModeBug.type = 'button';
-      const btnModeSug = el('button', 'cocreate-mode-btn', tr('💡 提建议'));
+      const btnModeSug = el('button', 'cocreate-mode-btn', tr('提建议'));
       btnModeSug.type = 'button';
-      const btnModeMat = el('button', 'cocreate-mode-btn', tr('📷 传实拍'));
+      const btnModeMat = el('button', 'cocreate-mode-btn', tr('传实拍'));
       btnModeMat.type = 'button';
       modeRow.append(btnModeBug, btnModeSug, btnModeMat);
       paneSubmit.appendChild(modeRow);
@@ -6689,7 +6555,7 @@ export function initCampusGameUI(opts) {
           if (bladeEls.friends?.classList.contains('open')) openUi.push('friends');
           if (settingsDropdown?.classList.contains('open')) openUi.push('settings');
           if (isXiaoxiaoOpen()) openUi.push('xiaoxiao');
-          if (forumDrawer?.classList.contains('open')) openUi.push('forum');
+          if (isForumOpen()) openUi.push('community');
           if (document.getElementById('map')?.classList.contains('open')) openUi.push('map');
         } catch {}
         return {
@@ -6724,7 +6590,7 @@ export function initCampusGameUI(opts) {
       matWrap.hidden = true;
       const matImgs = [];
 
-      const matTip = el('div', 'cc-mat-tip', `📍 ${curZone || '当前校园'} · 站在对应位置上传实拍，勿含隐私涉密`);
+      const matTip = el('div', 'cc-mat-tip', `${curZone || '当前校园'} · 站在对应位置上传实拍，勿含隐私涉密`);
       matWrap.appendChild(matTip);
 
       const matUpBox = el('div', 'bug-upload-box cc-drop cc-drop-lg');
@@ -6735,7 +6601,7 @@ export function initCampusGameUI(opts) {
       matFileInp.hidden = true;
       const matTrigger = el('button', 'cc-drop-trigger cc-drop-hero');
       matTrigger.type = 'button';
-      const matHeroIco = el('span', 'cc-hero-ico', '📷');
+      const matHeroIco = el('span', 'cc-hero-ico', '');
       const matUpHint = el('span', 'cc-drop-txt', tr('点这里选择现场照片（最多 9 张）'));
       matTrigger.append(matHeroIco, matUpHint);
       matTrigger.onclick = () => matFileInp.click();
@@ -6880,7 +6746,7 @@ export function initCampusGameUI(opts) {
 
       // 极简底栏：左侧低调举报链接 + 右侧大号提交按钮
       const acts = el('div', 'bug-actions cc-footer');
-      const btnRepLink = el('button', 'cc-report-link', tr('🚨 举报违规'));
+      const btnRepLink = el('button', 'cc-report-link', tr('举报违规'));
       btnRepLink.type = 'button';
       btnRepLink.onclick = () => openViolationReportModal({ category: 'cheat' });
       const btnSubmit = el('button', 'btn primary cc-submit-btn', '提交');
@@ -6935,7 +6801,7 @@ export function initCampusGameUI(opts) {
             renderMatThumbs();
             btnSubmit.disabled = false;
             syncModeUI();
-            showBanner(`✅ 实拍已提交，审核通过后会在这里通知你`);
+            showBanner(`实拍已提交，审核通过后会在这里通知你`);
             await switchView('history', true);
           } catch (e) {
             errEl.textContent = e?.message || tr('提交失败，请稍后重试');
@@ -6971,7 +6837,7 @@ export function initCampusGameUI(opts) {
           renderBugThumbs();
           btnSubmit.disabled = false;
           syncModeUI();
-          showBanner(`✅ 已收到你的${isSug ? '建议' : '反馈'}，处理后会通知你`);
+          showBanner(`已收到你的${isSug ? '建议' : '反馈'}，处理后会通知你`);
           await switchView('history', true);
         } catch (e) {
           errEl.textContent = e?.message || tr('提交失败，请稍后重试');
@@ -7037,18 +6903,17 @@ export function initCampusGameUI(opts) {
           const cardIt = el('div', `bug-hist-item${item.hasUnreadReply ? ' unread' : ''}`);
           const top = el('div', 'bug-hist-top');
           const left = el('div', 'bug-hist-id');
-          left.append(el('span', null, isMat ? '📷 实拍' : (isSug ? '💡 建议' : '🐛 BUG')));
+          left.append(el('span', null, isMat ? '实拍' : (isSug ? '建议' : 'BUG')));
           const st = stMeta(item);
           left.append(el('span', `bug-hist-status ${st.cls}`, st.txt));
-          if (item.rewardedBounce) left.append(el('span', 'bug-hist-status approved', '🦘 +30s弹跳'));
-          if (item.rewardedPoint) left.append(el('span', 'bug-hist-status pending', '⭐ +1积分'));
+          if (item.rewardedPoint) left.append(el('span', 'bug-hist-status pending', '+1积分'));
           if (item.hasUnreadReply) left.append(el('span', 'bug-hist-new', '新回复'));
           const right = el('span', 'bug-hist-time', fmtBugTime(item.created));
           top.append(left, right);
           cardIt.appendChild(top);
 
           if (isMat) {
-            if (item.zone) cardIt.appendChild(el('div', 'bug-hist-loc', `📍 ${item.zone}`));
+            if (item.zone) cardIt.appendChild(el('div', 'bug-hist-loc', `${item.zone}`));
             if (item.description) cardIt.appendChild(el('div', 'bug-hist-content', item.description));
           } else {
             cardIt.appendChild(el('div', 'bug-hist-content', item.content));
@@ -7151,7 +7016,7 @@ export function initCampusGameUI(opts) {
   if (btnForum) {
     btnForum.onclick = () => {
       if (isForumOpen()) closeForumDrawer();
-      else openForumDrawerSafe();
+      else openForumDrawerSafe({ mode: 'study' });
     };
   }
 
@@ -7312,18 +7177,6 @@ export function initCampusGameUI(opts) {
     document.fonts.ready.then(() => layoutDockGuideBubbles()).catch(() => {});
   }
   window.addEventListener('resize', () => layoutDockGuideBubbles(), { passive: true });
-  if (fdCloseBtn) fdCloseBtn.onclick = closeForumDrawer;
-  if (fdRefreshBtn) {
-    fdRefreshBtn.onclick = () => {
-      refreshForumCounts().then(() => renderForumDrawer());
-    };
-  }
-  if (forumDrawer) {
-    // 阻止论坛面板内的滚动与拖拽指针透传给底层 3D 场景相机
-    for (const evt of ['pointerdown', 'pointermove', 'wheel']) {
-      forumDrawer.addEventListener(evt, (e) => e.stopPropagation());
-    }
-  }
   if (settingsDropdown) {
     syncCamPillsUI();
     settingsDropdown.addEventListener('pointerdown', (e) => e.stopPropagation());
@@ -7365,6 +7218,18 @@ export function initCampusGameUI(opts) {
         settings.clickMove = next;
         saveSettings();
         if (setClickMove) setClickMove(next, false);
+        syncCamPillsUI();
+      };
+    }
+    if (pillPowerSave) {
+      pillPowerSave.onclick = (e) => {
+        e.stopPropagation();
+        const sideEl = e.target.closest('[data-side]');
+        const cur = getPowerSave ? !!getPowerSave() : !!settings.powerSave;
+        const next = sideEl ? (sideEl.dataset.side === 'right') : !cur;
+        settings.powerSave = next;
+        saveSettings();
+        if (setPowerSave) setPowerSave(next);
         syncCamPillsUI();
       };
     }
@@ -7470,7 +7335,105 @@ export function initCampusGameUI(opts) {
   remoteGroup.name = 'Online_Remote_Players';
   scene.add(remoteGroup);
 
+  // 全校区通用「选中目标脚下光圈」（不依赖下雪模式，选中任意在线玩家后 60FPS 贴地旋转跟随）
+  function createPlayerSelectRingTexture() {
+    const S = 64;
+    const data = new Uint8Array(S * S * 4);
+    const c = (S - 1) * 0.5;
+    for (let y = 0; y < S; y++) {
+      for (let x = 0; x < S; x++) {
+        const dx = (x - c) / c;
+        const dy = (y - c) / c;
+        const r = Math.hypot(dx, dy);
+        const outer = Math.exp(-Math.pow((r - 0.82) / 0.085, 2));
+        const inner = Math.exp(-Math.pow((r - 0.52) / 0.05, 2)) * 0.45;
+        const cross = (r > 0.62 && r < 0.96 && (Math.abs(dx) < 0.055 || Math.abs(dy) < 0.055)) ? 0.9 : 0;
+        const a = Math.min(1, Math.max(outer, inner, cross));
+        const idx = (y * S + x) * 4;
+        data[idx] = 112;
+        data[idx + 1] = 224;
+        data[idx + 2] = 255;
+        data[idx + 3] = Math.round(a * 235);
+      }
+    }
+    const tex = new THREE.DataTexture(data, S, S, THREE.RGBAFormat);
+    tex.minFilter = THREE.LinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.generateMipmaps = false;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    return tex;
+  }
+  const selectRingGeo = new THREE.PlaneGeometry(1.55, 1.55);
+  selectRingGeo.rotateX(-Math.PI * 0.5);
+  const selectRingMat = new THREE.MeshBasicMaterial({
+    map: createPlayerSelectRingTexture(),
+    transparent: true,
+    opacity: 0.92,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -5,
+    polygonOffsetUnits: -5,
+  });
+  selectRingMat.userData.noPixelShade = true;
+  selectRingMat.userData.noSnow = true;
+  const selectRingMesh = new THREE.Mesh(selectRingGeo, selectRingMat);
+  selectRingMesh.name = 'Campus_Player_SelectRing';
+  selectRingMesh.castShadow = false;
+  selectRingMesh.receiveShadow = false;
+  selectRingMesh.visible = false;
+  selectRingMesh.renderOrder = 6;
+  scene.add(selectRingMesh);
+
+  let selectedRemoteId = 0;
+  let _selectRingElapsed = 0;
+  let _duoBtnRefreshAccum = 0;
+
   const others = new Map();
+
+  function getSelectedRemoteTarget() {
+    if (!selectedRemoteId || parallelWorldMode) return null;
+    const o = others.get(selectedRemoteId);
+    if (!o || !o.inited) {
+      selectedRemoteId = 0;
+      selectRingMesh.visible = false;
+      return null;
+    }
+    const isVis = !!(o.mesh?.visible || o.vehicleCtrl?.group?.visible);
+    if (!isVis) {
+      selectedRemoteId = 0;
+      selectRingMesh.visible = false;
+      return null;
+    }
+    const d = Math.hypot((o.wx || 0) - player.position.x, (o.wz || 0) - player.position.z);
+    if (d > 65) {
+      selectedRemoteId = 0;
+      selectRingMesh.visible = false;
+      return null;
+    }
+    return o;
+  }
+
+  function selectRemoteTarget(entry) {
+    if (!entry || !entry.id || !entry.inited || !others.has(entry.id) || parallelWorldMode) return false;
+    selectedRemoteId = entry.id;
+    selectRingMesh.position.set(entry.wx || 0, (entry.gy ?? 0.08) + 0.05, entry.wz || 0);
+    selectRingMesh.visible = !photoModeActive;
+    syncActionDockUI();
+    return true;
+  }
+
+  function clearSelectedRemoteTarget() {
+    if (!selectedRemoteId && !selectRingMesh.visible) return;
+    selectedRemoteId = 0;
+    selectRingMesh.visible = false;
+    syncActionDockUI();
+  }
+
+  function isRemoteSelected(id) {
+    if (!id || selectedRemoteId !== id) return false;
+    return Boolean(getSelectedRemoteTarget());
+  }
   // 其他校园卫士原地停放中的专属执勤车（同校区可见，停留 60s，非本人严禁骑走）
   const otherParkedPatrolBikes = new Map(); // ownerClientId -> { id, ownerName, x, y, z, yaw, ctrl, group }
 
@@ -7539,6 +7502,10 @@ export function initCampusGameUI(opts) {
   function setParallelWorldMode(active) {
     parallelWorldMode = !!active;
     remoteGroup.visible = !parallelWorldMode;
+    if (parallelWorldMode) {
+      clearSelectedRemoteTarget();
+      activeCallWaves.length = 0;
+    }
     if (overheadLayer) {
       overheadLayer.style.display = parallelWorldMode ? 'none' : '';
     }
@@ -7560,7 +7527,7 @@ export function initCampusGameUI(opts) {
         setI18nAttr(hudOnlineEl, 'aria-label', `全校在线 ${onlineCount} 人，好友 ${totalFr} 人，点击打开好友页面`);
         setI18nText(hudOnlineTipEl, `在线 ${onlineCount} · 好友 ${totalFr}`);
       } else {
-        setI18nAttr(hudOnlineEl, 'title', `当前全校在线 ${onlineCount} 人 · 登录后查看好友`);
+        setI18nAttr(hudOnlineEl, 'title', `当前全校在线 ${onlineCount} 人 · 搜索同学与查看好友`);
         setI18nAttr(hudOnlineEl, 'aria-label', `当前在线 ${onlineCount} 人，点击打开好友页面`);
         setI18nText(hudOnlineTipEl, `在线 ${onlineCount} · 好友`);
       }
@@ -7596,7 +7563,7 @@ export function initCampusGameUI(opts) {
   }
 
   function worldToServerTile(wx, wz) {
-    const isAlt = activeCampusId === 'shahe' || activeCampusId === 'hangzhou' || activeCampusId === 'baimahu';
+    const isAlt = activeCampusId === 'shahe' || activeCampusId === 'hangzhou' || activeCampusId === 'baimahu' || activeCampusId === 'dayuncun';
     const ox = isAlt ? 600 : OX;
     const oz = isAlt ? 600 : OZ;
     const gx = Math.max(0, Math.min(4000, Math.round((wx + ox) / TILE_M)));
@@ -7604,7 +7571,7 @@ export function initCampusGameUI(opts) {
     return [gx, gy];
   }
   function serverTileToWorld(gx, gy) {
-    const isAlt = activeCampusId === 'shahe' || activeCampusId === 'hangzhou' || activeCampusId === 'baimahu';
+    const isAlt = activeCampusId === 'shahe' || activeCampusId === 'hangzhou' || activeCampusId === 'baimahu' || activeCampusId === 'dayuncun';
     const ox = isAlt ? 600 : OX;
     const oz = isAlt ? 600 : OZ;
     return [gx * TILE_M - ox, gy * TILE_M - oz];
@@ -7623,6 +7590,14 @@ export function initCampusGameUI(opts) {
 
   function applyRemoteOutfit(entry, hash) {
     if (!hash) return;
+    if (typeof hash === 'string' && (hash.startsWith('o:') || hash.startsWith('w3:'))) {
+      const guestOutfit = decodeCompactGuestOutfit(hash);
+      if (guestOutfit) {
+        skinOutfitCache.set(hash, guestOutfit);
+        applyOutfitToHuman(entry.mesh, guestOutfit);
+      }
+      return;
+    }
     if (skinOutfitCache.has(hash)) {
       applyOutfitToHuman(entry.mesh, skinOutfitCache.get(hash));
       return;
@@ -7643,10 +7618,48 @@ export function initCampusGameUI(opts) {
     applyPixelHumanOutfit(human, outfit);
   }
 
+  function buildUnifiedBubblePath(x0, y0, x1, y1, r, cx, tw, th) {
+    const rr = Math.max(0, Math.min(r, (x1 - x0) * 0.5 - tw - 1, (y1 - y0) * 0.5));
+    const n = (v) => Number(v.toFixed(2));
+    return `M ${n(x0 + rr)} ${n(y0)} H ${n(x1 - rr)} A ${n(rr)} ${n(rr)} 0 0 1 ${n(x1)} ${n(y0 + rr)} V ${n(y1 - rr)} A ${n(rr)} ${n(rr)} 0 0 1 ${n(x1 - rr)} ${n(y1)} H ${n(cx + tw)} L ${n(cx)} ${n(y1 + th)} L ${n(cx - tw)} ${n(y1)} H ${n(x0 + rr)} A ${n(rr)} ${n(rr)} 0 0 1 ${n(x0)} ${n(y1 - rr)} V ${n(y0 + rr)} A ${n(rr)} ${n(rr)} 0 0 1 ${n(x0 + rr)} ${n(y0)} Z`;
+  }
+
+  function syncPlayerBubbleShape(dom) {
+    if (!dom?.bub || !dom.bubSvg || !dom.bubPath) return;
+    const w = Math.ceil(dom.bub.offsetWidth);
+    const h = Math.ceil(dom.bub.offsetHeight);
+    if (w <= 2 || h <= 2) return;
+    if (dom._bubW === w && dom._bubH === h) return;
+    dom._bubW = w;
+    dom._bubH = h;
+    const th = 6.5;
+    const tw = 3.4;
+    const r = Math.min(7, h * 0.42);
+    const cx = w * 0.5;
+    const svgH = Math.ceil(h + th + 1);
+    dom.bubSvg.setAttribute('width', String(w));
+    dom.bubSvg.setAttribute('height', String(svgH));
+    dom.bubSvg.setAttribute('viewBox', `0 0 ${w} ${svgH}`);
+    dom.bubPath.setAttribute('d', buildUnifiedBubblePath(0.5, 0.5, w - 0.5, h - 0.5, r, cx, tw, th));
+    if (dom.bubBlur) {
+      dom.bubBlur.style.height = `${svgH}px`;
+      dom.bubBlur.style.clipPath = `path('${buildUnifiedBubblePath(0, 0, w, h, r, cx, tw, th)}')`;
+    }
+  }
+
   function createOverheadDom(isMe = false) {
     const wrap = el('div', 'oh-tag');
-    const bub = el('div', 'oh-bubble');
+    const bub = el('div', 'oh-bubble oh-player-bub');
     bub.style.display = 'none';
+    const bubBlur = el('span', 'oh-bub-blur');
+    const bubSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    bubSvg.setAttribute('class', 'oh-bub-svg');
+    bubSvg.setAttribute('aria-hidden', 'true');
+    const bubPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    bubPath.setAttribute('class', 'oh-bub-shape');
+    bubSvg.appendChild(bubPath);
+    const bubTxt = el('span', 'oh-bub-txt');
+    bub.append(bubBlur, bubSvg, bubTxt);
     const status = el('div', 'oh-status');
     status.style.display = 'none';
     const sg = el('div', 'oh-sign');
@@ -7666,18 +7679,35 @@ export function initCampusGameUI(opts) {
     dots.style.display = 'none';
     wrap.append(bub, status, sg, title, hpBar, nm, dots);
     overheadLayer.appendChild(wrap);
-    return { wrap, bub, status, sg, title, hpBar, hpSegs, nm, dots, _dotsKey: '' };
+    return {
+      wrap, bub, bubBlur, bubSvg, bubPath, bubTxt,
+      status, sg, title, hpBar, hpSegs, nm, dots,
+      _dotsKey: '', _identKey: '', _bubText: '', _bubW: 0, _bubH: 0,
+    };
   }
   selfState.domEl = createOverheadDom(true);
 
-  function spawnRemote(id, name = '访客') {
+  function getRemoteSupportY(wx, wz, curY) {
+    const baseGy = getGroundY ? getGroundY(wx, wz, curY) : 0.08;
+    if (typeof getRoofSupportY === 'function' && Number.isFinite(curY) && curY > baseGy + 0.30) {
+      const roofY = getRoofSupportY(wx, wz, curY);
+      if (Number.isFinite(roofY) && roofY > baseGy) return roofY;
+    }
+    return baseGy;
+  }
+
+  function spawnRemote(id, name = '') {
     const mesh = createPixelHuman3D({ ...DEFAULT_OUTFIT, stripeColor: '#f2f4f8', shoeColor: '#243045' });
+    // 未收到有效世界坐标前严禁可见，防止在 (0,0,0) 凭空出现未初始化默认皮肤假人
+    mesh.visible = false;
+    mesh.userData.shadowGroundY = 0.08;
     remoteGroup.add(mesh);
     const domEl = createOverheadDom(false);
     const entry = {
       id,
       userId: 0,
-      name,
+      pixelCodeSeed: '',
+      name: '',
       wx: 0,
       wz: 0,
       gy: 0.08,
@@ -7699,6 +7729,31 @@ export function initCampusGameUI(opts) {
       sayAt: 0,
       snowHp: 5,
       snowHitTimer: 0,
+      callReactTimer: 0,
+      callReactDur: 0.95,
+      callReactCharged: false,
+      jumpSimActive: false,
+      jumpSimY: 0.08,
+      jumpVy: 0,
+      jumpVx: 0,
+      jumpVz: 0,
+      jumpYaw: null,
+      jumpBaseSupportY: null,
+      jumpSimEndedMs: 0,
+      jumpSimEndSupportY: 0.08,
+      jumpCount: 0,
+      jumpLeadSide: 1,
+      flipActive: false,
+      flipTime: 0,
+      flipDur: 0.46,
+      skateSpinTimer: 0,
+      skateSpinDur: 0.56,
+      doubleJumpFxTimer: 0,
+      landSquash: 0,
+      lastJumpActMs: 0,
+      lastFallbackFlipMs: 0,
+      airPeakElev: 0,
+      airWasFalling: false,
       domEl,
     };
     if (domEl && domEl.nm) {
@@ -7747,8 +7802,9 @@ export function initCampusGameUI(opts) {
         seatCount: Number(mc[3] || 1),
       };
     }
-    const m = /^r([bs]):([0-9a-f]{6})(?::([1-2]))?$/.exec(s);
+    const m = /^r([bsk]):([0-9a-f]{6})(?::([1-2]))?$/.exec(s);
     if (!m) return null;
+    const isKick = m[1] === 'k';
     return {
       key: `r${m[1]}:${m[2]}`,
       isPassenger: false,
@@ -7757,8 +7813,9 @@ export function initCampusGameUI(opts) {
       isCar: false,
       carKind: '',
       isScooter: m[1] === 's',
+      isKickScooter: isKick,
       colorHex: parseInt(m[2], 16) >>> 0,
-      maxSeats: 2,
+      maxSeats: isKick ? 1 : 2,
       seatCount: Number(m[3] || 1),
     };
   }
@@ -7823,9 +7880,37 @@ export function initCampusGameUI(opts) {
     return true;
   }
 
+  function requestBenchSeatJoin(seatId) {
+    if (!seatId || !isBenchSeatAction(seatId)) return false;
+    if (!ws || ws.readyState !== 1) return false;
+    lastSentKey = '';
+    sendPos(false);
+    sendWS({ t: 'seat_join', sid: seatId });
+    return true;
+  }
+
+  function requestBenchSeatLeave() {
+    lastSentKey = '';
+    if (!ws || ws.readyState !== 1) return false;
+    sendWS({ t: 'seat_leave' });
+    return true;
+  }
+
+  function isBenchSeatOccupiedByRemote(seat) {
+    if (!seat || !seat.seatId) return false;
+    for (const o of others.values()) {
+      if (o.action === seat.seatId) return true;
+      if (o.inited && (o.action === 'sit' || isBenchSeatAction(o.action))) {
+        if (Math.hypot((o.wx || 0) - seat.wx, (o.wz || 0) - seat.wz) <= 0.54) return true;
+      }
+    }
+    return false;
+  }
+
   function despawnRemote(id) {
     const entry = others.get(id);
     if (!entry) return;
+    if (selectedRemoteId === id) clearSelectedRemoteTarget();
     remoteGroup.remove(entry.mesh);
     if (entry.vehicleCtrl && entry.vehicleCtrl.group) {
       remoteGroup.remove(entry.vehicleCtrl.group);
@@ -7844,28 +7929,41 @@ export function initCampusGameUI(opts) {
     const [gx, gy] = worldToServerTile(player.position.x, player.position.z);
     const f = yawToFace(player.facingYaw);
     const zName = getZoneName ? String(getZoneName(player.position.x, player.position.z) || '').trim().slice(0, 24) : '';
-    const act = player.getNetworkAction ? player.getNetworkAction() : (player.getAction ? player.getAction() : '');
-    const cid = (activeCampusId === 'shahe' || activeCampusId === 'hangzhou' || activeCampusId === 'baimahu') ? activeCampusId : 'xueyuanlu';
+    const rawAct = player.getNetworkAction ? player.getNetworkAction() : (player.getAction ? player.getAction() : '');
+    const act = rawAct === 'call_react' ? '' : rawAct;
+    const cid = (activeCampusId === 'shahe' || activeCampusId === 'hangzhou' || activeCampusId === 'baimahu' || activeCampusId === 'dayuncun') ? activeCampusId : 'xueyuanlu';
     const rawElevDm = Math.max(0, Math.min(800, Math.round(player.position.y * 10)));
     const elevDm = rawElevDm >= 4 ? rawElevDm : 0;
-    const key = `${cid},${gx},${gy},${f},${zName},${act},${elevDm}`;
+    const selfSnow = (getSnowEnabled && getSnowEnabled()) ? 1 : 0;
+    const selfIce = (selfSnow && (player.skating || (isOnFrozenIce && isOnFrozenIce(player.position.x, player.position.z, player.position.y)))) ? 1 : 0;
+    const key = `${cid},${gx},${gy},${f},${zName},${act},${elevDm},${selfSnow},${selfIce}`;
     if (!hello && key === lastSentKey) return;
     lastSentKey = key;
     const includeH = elevDm > 0 || lastSentElevDm > 0;
     lastSentElevDm = elevDm;
+    const isHolding = getSelfHandCount() > 0;
     sendWS({
       t: (hello || !myId) ? 'hi' : 'mv',
       c: cid, x: gx, y: gy, f,
       ...(zName ? { z: zName } : {}),
       ...(act ? { a: act } : { a: '' }),
       ...(includeH ? { h: elevDm } : {}),
+      ...(isHolding ? { mi: player.hasMoveInput ? 1 : 0 } : {}),
+      sn: selfSnow,
+      ...(selfIce ? { ice: 1 } : { ice: 0 }),
     });
   }
 
   function setActiveCampus(cid) {
-    const next = (cid === 'shahe' || cid === 'hangzhou' || cid === 'baimahu') ? cid : 'xueyuanlu';
+    const next = (cid === 'shahe' || cid === 'hangzhou' || cid === 'baimahu' || cid === 'dayuncun') ? cid : 'xueyuanlu';
     if (next === activeCampusId) return;
     activeCampusId = next;
+    emoteFx.clearAll();
+    activeCallWaves.length = 0;
+    cancelCallWaveCharge(false);
+    cancelDuoApproach('');
+    resetLocalHandHoldState();
+    clearSelectedRemoteTarget();
     clearAllRemotes();
     lastSentKey = '';
     if (ws && ws.readyState === 1) {
@@ -7873,9 +7971,9 @@ export function initCampusGameUI(opts) {
     }
   }
 
-  function isSelfRemote(id, name) {
+  function isSelfRemote(id, uid = 0) {
     if (myId != null && id === myId) return true;
-    if (hasServerSession && me && me.name && name && String(name).trim().toLowerCase() === String(me.name).trim().toLowerCase()) {
+    if (hasServerSession && me && Number(me.id) > 0 && Number(uid) > 0 && Number(uid) === Number(me.id)) {
       return true;
     }
     return false;
@@ -7887,7 +7985,7 @@ export function initCampusGameUI(opts) {
 
   function purgeSelfRemotes() {
     for (const [id, entry] of [...others.entries()]) {
-      if (isSelfRemote(id, entry.name)) despawnRemote(id);
+      if (isSelfRemote(id, entry.userId)) despawnRemote(id);
     }
   }
 
@@ -7896,11 +7994,18 @@ export function initCampusGameUI(opts) {
     if (m.t === 'w') {
       myId = m.id;
       purgeSelfRemotes();
+      if (m.pid && isValidPixelId(m.pid)) {
+        if (!hasServerSession || isGuestMode()) {
+          guestPixelId = m.pid;
+        } else if (me && !me.pixelId) {
+          me = { ...me, pixelId: m.pid, pixelCodeSeed: m.pid };
+        }
+        if (isBladeOpen('profile') && profileBladeMode === 'self-view') renderProfileBladeSelf(false);
+      }
       if (m.cd && typeof m.cd === 'object') {
         if (Number.isFinite(Number(m.cd.world))) chatCdMs.world = Math.max(0, Number(m.cd.world));
         if (Number.isFinite(Number(m.cd.map))) chatCdMs.map = Math.max(0, Number(m.cd.map));
-        chatCdMs.nearby = 0;
-        chatCdMs.pm = 0;
+        if (Number.isFinite(Number(m.cd.nearby))) chatCdMs.nearby = Math.max(0, Number(m.cd.nearby));
       }
       if (typeof m.c === 'number') syncOnlineCountUI(m.c, true);
       if (pendingSnowCraft) {
@@ -7909,6 +8014,13 @@ export function initCampusGameUI(opts) {
         sendPos(false);
         sendWS({ t: 'snow', k: 'craft' });
       }
+      const curBench = player.getBenchSeat ? player.getBenchSeat() : null;
+      if (curBench && curBench.seatId) {
+        requestBenchSeatJoin(curBench.seatId);
+      }
+      if (!hasServerSession && currentOutfit && (currentOutfit.hdCharId || currentOutfit.customHairColor || currentOutfit.customShirtColor || currentOutfit.customPantsColor)) {
+        online.skinChanged(encodeCompactGuestOutfit(currentOutfit));
+      }
     } else if (m.t === 'n') {
       if (typeof m.c === 'number') syncOnlineCountUI(m.c, true);
     } else if (m.t === 'ch' && Array.isArray(m.list)) {
@@ -7916,69 +8028,47 @@ export function initCampusGameUI(opts) {
     } else if (m.t === 'b') {
       const target = m.id === myId ? selfState : others.get(m.id);
       if (target) { target.say = m.s; target.sayAt = now; }
-      const msgCh = (m.ch === 'map' || m.ch === 'nearby') ? m.ch : 'world';
+      const msgCh = 'nearby';
       const isMeMsg = m.id === myId;
       if (isMeMsg && chatCdMs[msgCh] > 0) {
         chatCdUntil[msgCh] = Date.now() + chatCdMs[msgCh];
       }
-      const senderName = m.n || (isMeMsg ? (me?.name || '我') : (others.get(m.id)?.name || '同学'));
+      const senderUid = Number(m.uid || (isMeMsg ? me?.id : others.get(m.id)?.userId) || 0);
+      const senderSeed = String(m.gid || (isMeMsg ? me?.pixelCodeSeed : others.get(m.id)?.pixelCodeSeed) || (senderUid > 0 ? senderUid : ''));
       appendCampusChatMessage({
         kind: 'public',
         channel: msgCh,
-        name: senderName,
+        userId: senderUid,
+        pixelCodeSeed: senderSeed,
+        name: '',
         text: m.s,
         ts: m.ts || Date.now(),
         isMe: isMeMsg,
       });
-    } else if (m.t === 'pm') {
-      const isMePm = (me && me.id && Number(m.fromId) === Number(me.id)) || (!!me?.name && m.from === me.name);
-      const fromName = String(m.from || '同学');
-      const toName = String(m.to || '同学');
-      const partnerName = isMePm ? toName : fromName;
-      lastPmPartner = partnerName;
-      recordRecentPmPartner(partnerName);
-      appendCampusChatMessage({
-        kind: 'pm',
-        channel: 'pm',
-        from: fromName,
-        fromGid: String(m.fromGid || ''),
-        to: toName,
-        toGid: String(m.toGid || ''),
-        name: fromName,
-        text: m.s,
-        ts: m.ts || Date.now(),
-        isMe: isMePm,
-      });
-      if (!isMePm && !chatOpen) {
-        showBanner(`💬 收到「${fromName}」的私聊（点底栏聊天回复）`);
-      }
-    } else if (m.t === 'pm_check') {
-      pmCheckInFlight = false;
-      if (pmCheckTimer) { clearTimeout(pmCheckTimer); pmCheckTimer = null; }
-      if (m.ok && m.to) {
-        if (chatChannel === 'pm') {
-          pmTarget = String(m.to).trim();
-          if (chatInputEl) {
-            chatInputEl.value = '';
-            chatInputEl.focus();
-          }
-          syncChatChannelUI();
-        }
-      } else {
-        showBanner(m.m || '用户不在线');
-        if (chatOpen && chatInputEl) chatInputEl.focus();
-      }
+    } else if (m.t === 'pm' || m.t === 'pm_check') {
+      if (m.m) showBanner(m.m);
     } else if (m.t === 'ol' && Array.isArray(m.list)) {
       wsOnlineDirectory = m.list.filter((x) => x && x.n).map((x) => ({
         id: Number(x.id || 0),
         name: String(x.n || ''),
         gid: String(x.g || ''),
       }));
-      if (chatOpen) syncChatPmAssistUI();
-    } else if (m.t === 'vr' || m.t === 'vb' || m.t === 'vch' || m.t === 'vp') {
+    } else if (m.t === 'vr' || m.t === 'vb' || m.t === 'vch' || m.t === 'vp' || m.t === 'vcheer') {
       if (virtualCommunity) virtualCommunity.handleWsPacket(m);
       if (m.t === 'vp' && isFriendsPanelOpen()) {
         refreshFriendsState().then(() => { if (isFriendsPanelOpen()) renderFriendsBladeBody(); });
+      }
+    } else if (m.t === 'pid_sync' && m.pid) {
+      if (isValidPixelId(m.pid)) {
+        if (hasServerSession && me && !me.isGuest) {
+          me = { ...me, pixelId: m.pid, pixelCodeSeed: m.pid };
+        } else {
+          guestPixelId = m.pid;
+        }
+        if (virtualCommunity && typeof virtualCommunity.onPixelIdChanged === 'function') {
+          virtualCommunity.onPixelIdChanged(m.pid);
+        }
+        if (isBladeOpen('profile') && profileBladeMode === 'self-view') renderProfileBladeSelf(false);
       }
     } else if (m.t === 'renamed' && m.n) {
       if (me && !me.isGuest) {
@@ -7987,7 +8077,7 @@ export function initCampusGameUI(opts) {
         nekketsuHub?.syncAuthState?.();
         refreshFriendsState();
         const setAccEl = settingsDropdown?.querySelector('.set-dd-acc-meta');
-        if (setAccEl) setAccEl.textContent = `👤 登录账号：${me.account || me.name} · ID：${me.name}`;
+        if (setAccEl) setAccEl.textContent = me.gid ? `登录账号：${me.account || '已登录'} · ID：${me.gid}` : `登录账号：${me.account || '已登录'}`;
         if (isBladeOpen('profile') && profileBladeMode === 'self-view') renderProfileBladeSelf(false);
       }
       if (m.m) showBanner(m.m);
@@ -8006,6 +8096,26 @@ export function initCampusGameUI(opts) {
         if (isBladeOpen('profile') && profileBladeMode === 'self-view') renderProfileBladeSelf(false);
       }
       if (m.m) showBanner(m.m);
+    } else if (m.t === 'xhs_meet' && m.meet) {
+      const rest = (friendsState.xhsMeets || []).filter((it) => Number(it.id) !== Number(m.meet.id));
+      friendsState.xhsMeets = [m.meet, ...rest].slice(0, 30);
+      if (m.meet.unread) {
+        friendsState.unreadXhsCount = Number(friendsState.unreadXhsCount || 0) + 1;
+        if (me) me.unreadXhsMeets = friendsState.unreadXhsCount;
+      }
+      syncFriendBadges();
+      if (isBladeOpen('friends') && friendsSubTab === 'list') renderFriendsBladeBody(false);
+      showBanner('好友发来一份小红书合影对暗号，请在好友面板查看');
+      refreshFriendsState();
+    } else if (m.t === 'friend_request') {
+      refreshFriendsState();
+    } else if (m.t === 'friend_accepted' && m.friend && Number(m.friend.id) > 0) {
+      const fUid = Number(m.friend.id);
+      friendIdSet.add(fUid);
+      refreshFriendsState().then(() => {
+        if (isBladeOpen('friends')) renderFriendsBladeBody(false);
+        openFriendRemarkModal(fUid, m.friend);
+      });
     } else if (m.t === 'bug_reply') {
       if (m.m) showBanner(m.m);
       if (activeBugHistoryRefresh) activeBugHistoryRefresh();
@@ -8013,28 +8123,26 @@ export function initCampusGameUI(opts) {
     } else if (m.t === 'e' && m.m) {
       if (m.code === 'need_verify' && me && !me.isGuest && typeof m.v === 'string') {
         me = { ...me, v: m.v };
-        syncChatInputPlaceholder();
       } else if (m.code === 'chat_cd' && m.ch && Number(m.remSec) > 0) {
         chatCdUntil[m.ch] = Date.now() + Number(m.remSec) * 1000;
-        if (chatInputEl && !chatInputEl.value && lastSubmittedDraft) {
-          chatInputEl.value = lastSubmittedDraft;
-        }
       }
       showBanner(m.m);
     } else if (m.t === 's') {
       if (m.n) {
         for (const idStr in m.n) {
           const id = Number(idStr);
-          const [nm, sk, sg, pt, uid] = m.n[idStr];
-          if (isSelfRemote(id, nm)) {
+          const [, sk, sg, pt, uid, gid] = m.n[idStr];
+          const numUid = Number(uid) || 0;
+          if (isSelfRemote(id, numUid)) {
             despawnRemote(id);
             continue;
           }
-          const entry = others.get(id) || spawnRemote(id, nm);
-          entry.name = nm || '访客';
+          const entry = others.get(id) || spawnRemote(id, '');
+          entry.name = '';
           entry.sign = sg || '';
           entry.patrol = (pt && typeof pt === 'object') ? pt : null;
-          if (Number(uid) > 0) entry.userId = Number(uid);
+          if (numUid > 0) entry.userId = numUid;
+          entry.pixelCodeSeed = String(gid || (numUid > 0 ? numUid : '') || '');
           if (entry.skinH !== sk) {
             entry.skinH = sk;
             applyRemoteOutfit(entry, sk);
@@ -8044,33 +8152,94 @@ export function initCampusGameUI(opts) {
       for (const row of (m.u || [])) {
         const [id, gx, gy, f, act, elevDm] = row;
         const existing = others.get(id);
-        if (isSelfRemote(id, existing?.name)) {
+        if (isSelfRemote(id, existing?.userId || 0)) {
           despawnRemote(id);
           continue;
         }
-        const entry = existing || spawnRemote(id, '访客');
+        const entry = existing || spawnRemote(id, '');
         const [wx, wz] = serverTileToWorld(gx, gy);
         const jump = !entry.inited || Math.hypot(wx - entry.wx, wz - entry.wz) > 10;
-        entry.targetX = wx;
-        entry.targetZ = wz;
-        entry.targetYaw = faceToYaw(f);
+        const movedTile = !entry.inited || Math.hypot(wx - entry.targetX, wz - entry.targetZ) > 0.05;
+        const inFreshJump = !jump && entry.jumpSimActive && (performance.now() - (entry.lastJumpActMs || 0)) < 680;
+        if (inFreshJump) {
+          // 空中跳跃/二段翻滚期间，防止 1.5m 格网滞后的 s 包把远端目标倒拉回起跳点背后造成空中回扯与倒转
+          const jvx = entry.jumpVx || 0;
+          const jvz = entry.jumpVz || 0;
+          const jSpd = Math.hypot(jvx, jvz);
+          const toTileX = wx - entry.wx;
+          const toTileZ = wz - entry.wz;
+          const tileBehind = jSpd > 0.35 && ((toTileX * jvx + toTileZ * jvz) < -0.25) && Math.hypot(toTileX, toTileZ) < 3.2;
+          if (!tileBehind) {
+            entry.targetX = wx;
+            entry.targetZ = wz;
+          }
+        } else {
+          entry.targetX = wx;
+          entry.targetZ = wz;
+        }
+        const duoActLocked = entry.action === 'call_react' || entry.action === 'polaroid_selfie' || entry.action === 'high_five';
+        const duoPosActive = Boolean(entry.duoPosTarget && performance.now() < entry.duoPosTarget.until);
+        if (!inFreshJump && (movedTile || (!duoActLocked && !duoPosActive))) {
+          entry.targetYaw = faceToYaw(f);
+        }
         entry.targetElev = Number.isFinite(elevDm) ? (elevDm * 0.1) : 0;
+        if (entry.jumpSimEndedMs && entry.targetElev <= (entry.jumpSimEndSupportY ?? 0.08) + 0.28) {
+          entry.jumpSimEndedMs = 0;
+        }
         const nextAct = typeof act === 'string' ? act : '';
-        if (entry.action !== nextAct) {
+        if (entry.action !== nextAct && !(entry.action === 'call_react' && !nextAct) && !(duoActLocked && !nextAct && !movedTile)) {
           entry.action = nextAct;
           entry.actionTime = 0;
+          if (nextAct !== 'polaroid_selfie' && nextAct !== 'high_five') entry.actionSeatMode = '';
         }
         if (jump) {
           entry.wx = wx;
           entry.wz = wz;
           entry.elev = entry.targetElev;
           entry.yaw = entry.targetYaw;
+          const initBaseGy = getGroundY ? getGroundY(wx, wz, entry.targetElev) : 0.08;
+          entry.gy = (entry.elev > initBaseGy + 0.15) ? entry.elev : initBaseGy;
+          entry.jumpSimActive = false;
+          entry.jumpSimY = entry.gy;
+          entry.jumpVy = 0;
+          entry.jumpVx = 0;
+          entry.jumpVz = 0;
+          entry.jumpYaw = null;
+          entry.jumpBaseSupportY = null;
+          entry.jumpSimEndedMs = 0;
+          entry.jumpSimEndSupportY = initBaseGy;
+          entry.jumpCount = 0;
+          entry.flipActive = false;
+          entry.flipTime = 0;
+          entry.skateSpinTimer = 0;
+          entry.doubleJumpFxTimer = 0;
+          entry.landSquash = 0;
+          entry.airPeakElev = 0;
+          entry.airWasFalling = false;
+          entry.mesh.userData.shadowGroundY = getRemoteSupportY(wx, wz, entry.gy);
+          entry.mesh.position.set(wx, entry.gy, wz);
+          entry.mesh.rotation.set(0, entry.yaw, 0);
           entry.inited = true;
         }
       }
       for (const id of (m.g || [])) despawnRemote(id);
     } else if (patrolCtrl && patrolCtrl.handleWsPacket(m)) {
       return;
+    } else if (m.t === 'seat_res') {
+      if (!m.ok) {
+        const curBench = player.getBenchSeat ? player.getBenchSeat() : null;
+        if (curBench && (!m.sid || curBench.seatId === m.sid)) {
+          curBench._serverRejected = true;
+          player.exitBenchSeat();
+        }
+        if (m.reason === 'occupied') {
+          showBanner(tr('该座位已被占座，换个空位吧'));
+        } else if (m.reason === 'too_far') {
+          showBanner(tr('离座椅太远，走近一点再坐下'));
+        } else if (m.reason === 'busy') {
+          showBanner(tr('当前状态无法入座'));
+        }
+      }
     } else if (m.t === 'vseat') {
       if (m.ok) {
         const spec = parseRemoteRideAction(m.a);
@@ -8097,22 +8266,16 @@ export function initCampusGameUI(opts) {
           }
           const touchUI = isMobileTouchUI();
           showBanner(tr(spec.isCar
-            ? (touchUI ? '🚗 已上车搭乘，点「下车」下车' : '🚗 已上车搭乘，按 F 下车')
+            ? (touchUI ? '已上车搭乘，点「下车」下车' : '已上车搭乘，按 F 下车')
             : (spec.isScooter
-              ? (touchUI ? '🛵 已坐上电动车后座，点「下车」下车' : '🛵 已坐上电动车后座，按 F 下车')
-              : (touchUI ? '🚲 已坐上自行车后座，点「下车」下车' : '🚲 已坐上自行车后座，按 F 下车'))));
+              ? (touchUI ? '已坐上电动车后座，点「下车」下车' : '已坐上电动车后座，按 F 下车')
+              : (touchUI ? '已坐上自行车后座，点「下车」下车' : '已坐上自行车后座，按 F 下车'))));
         }
       } else {
         if (m.reason === 'full') {
-          showBanner(tr(m.max === 2 ? '🚲 后座已满员（最多 2 人）' : '🚗 车上已满员（最多 4 人）'));
+          showBanner(tr(m.max === 2 ? '后座已满员（最多 2 人）' : '车上已满员（最多 4 人）'));
         } else if (m.reason === 'too_far') {
           showBanner(tr('车辆已驶远，靠近后再试'));
-        } else if (m.reason === 'no_veh_ban') {
-          const remSec = Math.ceil((Number(m.remMs) || 0) / 1000);
-          showBanner(`🟥 违纪惩罚中，${formatPatrolTime(remSec)} 内禁止使用或搭乘任何载具`);
-        } else if (m.reason === 'alarm_no_veh') {
-          const remSec = Math.max(1, Math.ceil((Number(m.remMs) || 0) / 1000));
-          showBanner(`红名期间禁止使用交通工具（剩 ${remSec}s）`);
         } else if (m.reason === 'patrol_no_passenger') {
           showBanner('执勤车不可带人');
         }
@@ -8159,6 +8322,42 @@ export function initCampusGameUI(opts) {
           });
         } catch {}
       }
+    } else if (m.t === 'call_wave') {
+      handleRemoteCallWave(m);
+    } else if (m.t === 'jump_act') {
+      handleRemoteJumpAct(m);
+    } else if (m.t === 'duo_meet') {
+      handleRemoteDuoMeet(m);
+    } else if (m.t === 'duo_ready') {
+      handleRemoteDuoReady(m);
+    } else if (m.t === 'social_act') {
+      handleRemoteSocialAct(m);
+    } else if (m.t === 'hh_state') {
+      applyHandHoldStatePacket(m);
+    } else if (m.t === 'hh_linked') {
+      if (_duoApproach && _duoApproach.kind === 'hand_hold') {
+        cancelDuoApproach('');
+      }
+      playEmoteSfx('hand_hold');
+      emoteFx.spawnHandHoldLink({ x: player.position.x, y: player.position.y, z: player.position.z });
+      const cnt = getSelfHandCount();
+      showBanner(tr(cnt >= 2
+        ? '已牵满两只手（2/2）· 单人动另一人跟随，同时动则松手'
+        : '已牵手（1/2）· 还可再牵一人；单人动跟随，两人同动分开'), 2600);
+      syncActionDockUI();
+      syncPatrolStatusHud();
+    } else if (m.t === 'hh_break') {
+      if (m.reason === 'both_moved') showBanner(tr('两人同时移动，手分开了'), 2000);
+      else if (m.reason === 'ice_no_snow') {
+        const selfSnowOn = !!(getSnowEnabled && getSnowEnabled());
+        showBanner(tr(selfSnowOn ? '对方未开启下雪模式，已留在岸边' : '未开启下雪模式无法上冰滑冰，已留在岸边'), 2400);
+      }
+      else if (m.reason === 'released') showBanner(tr('已松手'), 1500);
+      else if (m.reason === 'disconnect') showBanner(tr('对方已离开，手松开了'), 1800);
+      syncActionDockUI();
+      syncPatrolStatusHud();
+    } else if (m.t === 'hh_err' && m.m) {
+      showBanner(tr(m.m), 2200);
     } else if (m.t === 'vseats') {
       const cnt = Math.max(1, Number(m.count || 1));
       const maxS = Math.max(2, Number(m.max || 4));
@@ -8184,6 +8383,7 @@ export function initCampusGameUI(opts) {
   }
 
   function detachAndCloseWS(code = 1000) {
+    resetLocalHandHoldState();
     if (player.isPassenger && player.isPassenger()) {
       player.exitPassengerVehicle({ notifyServer: false });
     }
@@ -8283,9 +8483,9 @@ export function initCampusGameUI(opts) {
       syncOnlineCountUI(null, false);
       connectWS();
     },
-    say(text, ch = 'world') {
+    say(text) {
       if (!ws || ws.readyState !== 1 || !myId) return false;
-      sendWS({ t: 'say', ch: (ch === 'map' || ch === 'nearby') ? ch : 'world', s: text });
+      sendWS({ t: 'say', ch: 'nearby', s: text });
       return true;
     },
     whisper(to, text) {
@@ -8312,12 +8512,15 @@ export function initCampusGameUI(opts) {
       sendWS({ t: 'sign', s: selfState.sign });
       return true;
     },
-    skinChanged() {
-      sendWS({ t: 'skin' });
+    skinChanged(guestCode = '') {
+      if (guestCode) sendWS({ t: 'skin', o: guestCode });
+      else sendWS({ t: 'skin' });
     },
     actionChanged(act) {
       lastSentKey = '';
-      sendWS({ t: 'act', a: String(act || '') });
+      const a = String(act || '');
+      if (a === 'call_react' || isBenchSeatAction(a)) return;
+      sendWS({ t: 'act', a });
     },
     getRemoteList() {
       const arr = [];
@@ -8368,169 +8571,43 @@ export function initCampusGameUI(opts) {
   let _lastPatrolHudHtml = '';
 
   const hudPatrolDotsEl = document.getElementById('hud-patrol-dots');
-  let _lastHudDotsKey = '';
-  let _claimFlyAnimLock = false;
-
-  // 点数满 5 点时点击小地图下方圆点：展开动作栏，5 颗流光能量球沿弧线飞入「起飞」按钮并 +1min！
-  function playPointsToFlyAnimation() {
-    if (!patrolCtrl || !hudPatrolDotsEl) return;
-    if (_claimFlyAnimLock) return;
-    const pts = Math.max(0, Math.floor(patrolCtrl.state.points || 0));
-    if (pts < 5) {
-      showBanner(`差 ${5 - pts} 点可充能`);
-      return;
-    }
-    _claimFlyAnimLock = true;
-    setTimeout(() => { _claimFlyAnimLock = false; }, 650);
-
-    // 1) 记录 5 颗起点圆球屏幕坐标（优先取点亮的圆点）
-    const litDots = Array.from(hudPatrolDotsEl.querySelectorAll('.oh-dot.is-gold, .oh-dot.is-green'));
-    const fallbackRect = hudPatrolDotsEl.getBoundingClientRect();
-    const starts = [];
-    for (let i = 0; i < 5; i++) {
-      const dotEl = litDots[litDots.length - 1 - i] || litDots[i];
-      const r = dotEl ? dotEl.getBoundingClientRect() : fallbackRect;
-      starts.push({
-        x: r.left + r.width * 0.5,
-        y: r.top + r.height * 0.5,
-        isGreen: i === 0 || (dotEl && dotEl.classList.contains('is-green')),
-      });
-    }
-
-    // 2) 自动展开动作栏，精准瞄准「起飞」按键
-    if (!actionTrayOpen) setActionTrayOpen(true);
-    requestAnimationFrame(() => {
-      const flyTarget = document.querySelector('#action-tray [data-action="patrol_fly"]') || document.getElementById('btn-action-dock');
-      const trRect = flyTarget ? flyTarget.getBoundingClientRect() : { left: window.innerWidth * 0.5, top: window.innerHeight - 60, width: 60, height: 30 };
-      const tx = trRect.left + trRect.width * 0.5;
-      const ty = trRect.top + trRect.height * 0.5;
-
-      let landed = 0;
-      starts.forEach((stPt, idx) => {
-        const orb = document.createElement('span');
-        orb.className = `patrol-fly-orb${stPt.isGreen ? ' is-green' : ''}`;
-        document.body.appendChild(orb);
-        const delay = idx * 52;
-        const dur = 500 + idx * 24;
-        // 抛物弧线控制点：略向外上方/中弧弯曲，飞向底部「起飞」更灵动
-        const ctrlX = (stPt.x + tx) * 0.5 + (idx - 2) * 28;
-        const ctrlY = Math.min(stPt.y, ty) - 24 + idx * 18;
-        const t0 = performance.now() + delay;
-
-        const step = (nowMs) => {
-          const elapsed = nowMs - t0;
-          if (elapsed < 0) {
-            orb.style.opacity = '0';
-            requestAnimationFrame(step);
-            return;
-          }
-          const p = Math.min(1, elapsed / dur);
-          const ease = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) * 0.5;
-          const inv = 1 - ease;
-          const x = inv * inv * stPt.x + 2 * inv * ease * ctrlX + ease * ease * tx;
-          const y = inv * inv * stPt.y + 2 * inv * ease * ctrlY + ease * ease * ty;
-          const sc = 0.85 + Math.sin(p * Math.PI) * 0.55;
-          orb.style.opacity = String(p > 0.88 ? Math.max(0, (1 - p) / 0.12) : 1);
-          orb.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) scale(${sc.toFixed(2)})`;
-          if (p < 1) {
-            requestAnimationFrame(step);
-          } else {
-            orb.remove();
-            landed += 1;
-            if (landed === starts.length) {
-              // 全部 5 颗能量球抵达「起飞」：服务端正式扣除 5 点并 +1min，按钮金光闪烁 + 上浮 +1min！
-              patrolCtrl.claimFlyFromPoints();
-              if (flyTarget) {
-                flyTarget.classList.remove('claim-flash');
-                void flyTarget.offsetWidth;
-                flyTarget.classList.add('claim-flash');
-                setTimeout(() => flyTarget.classList.remove('claim-flash'), 620);
-                const pop = document.createElement('span');
-                pop.className = 'patrol-fly-plus';
-                pop.textContent = '+1min';
-                pop.style.left = `${Math.round(tx)}px`;
-                pop.style.top = `${Math.round(trRect.top - 4)}px`;
-                document.body.appendChild(pop);
-                setTimeout(() => pop.remove(), 920);
-              }
-            }
-          }
-        };
-        requestAnimationFrame(step);
-      });
-    });
-  }
-
   if (hudPatrolDotsEl) {
-    hudPatrolDotsEl.addEventListener('pointerdown', (e) => e.stopPropagation());
-    hudPatrolDotsEl.addEventListener('click', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      playPointsToFlyAnimation();
-    });
+    hudPatrolDotsEl.hidden = true;
+    hudPatrolDotsEl.innerHTML = '';
+    hudPatrolDotsEl.classList.remove('can-claim');
   }
 
   function syncPatrolStatusHud() {
     if (!patrolCtrl || !patrolStatusHudEl) return;
     const st = patrolCtrl.state;
-    // 左上角小地图正下方显示本人的巡逻 10 格点槽（第 5、10 格绿色；右侧直接显示当前精确总点数，每满 5 点点击结算 -5 飞向「起飞」+1min）
-    if (hudPatrolDotsEl) {
-      const pCount = st && st.points > 0 ? Math.floor(st.points) : 0;
-      const dKey = String(pCount);
-      if (dKey !== _lastHudDotsKey) {
-        _lastHudDotsKey = dKey;
-        if (pCount > 0) {
-          const hasUnder = pCount > 10;
-          const rem = pCount % 10;
-          const litCount = rem === 0 ? 10 : rem;
-          let dh = '<span class="hud-patrol-dots-row">';
-          for (let i = 1; i <= 10; i++) {
-            const lit = i <= litCount;
-            const cls = lit
-              ? ((i === 5 || i === 10) ? 'oh-dot is-green' : 'oh-dot is-gold')
-              : (hasUnder ? 'oh-dot is-under' : 'oh-dot');
-            dh += `<span class="${cls}"></span>`;
-          }
-          dh += '</span>';
-          dh += `<span class="oh-dot-num">${pCount}</span>`;
-          hudPatrolDotsEl.innerHTML = dh;
-          const canClaim = pCount >= 5;
-          hudPatrolDotsEl.classList.toggle('can-claim', canClaim);
-          hudPatrolDotsEl.title = tr(canClaim
-            ? `当前 ${pCount} 点 · 点击消耗 5 点充能 +1min 起飞时间`
-            : `执法金点：${pCount}/5（满 5 点可点击充能 +1min 起飞时间）`);
-          hudPatrolDotsEl.hidden = false;
-        } else {
-          hudPatrolDotsEl.innerHTML = '';
-          hudPatrolDotsEl.classList.remove('can-claim');
-          hudPatrolDotsEl.title = '';
-          hudPatrolDotsEl.hidden = true;
-        }
-      }
+    // 起飞与捶地已全面免费无限开放，不再显示左上角小地图下方充能点槽
+    if (hudPatrolDotsEl && !hudPatrolDotsEl.hidden) {
+      hudPatrolDotsEl.innerHTML = '';
+      hudPatrolDotsEl.classList.remove('can-claim');
+      hudPatrolDotsEl.title = '';
+      hudPatrolDotsEl.hidden = true;
     }
     // 严格只保留唯一顶部提示条：按最高优先级挑 1 条巡逻常驻状态交给统一 #banner 渲染，彻底杜绝双条叠加冗余 UI
     let nextPersist = null;
     if (st.faintRemSec > 0) {
       nextPersist = { text: `眩晕 ${Math.ceil(st.faintRemSec)}s`, tone: 'dizzy', btnLabel: '', btnAct: '' };
-    } else if (patrolCtrl.isAlarmed()) {
-      const txt = st.alarmInZone
-        ? '禁行区警报中'
-        : `警报 ${formatCompactActionTime(st.alarmRemSec)}`;
-      nextPersist = { text: txt, tone: 'alarm', btnLabel: '', btnAct: '' };
     } else if (st.noSmokeRemSec > 0) {
       nextPersist = { text: `无烟罚走 ${formatCompactActionTime(st.noSmokeRemSec)}`, tone: 'penalty', btnLabel: '', btnAct: '' };
-    } else if (st.noVehRemSec > 0) {
-      nextPersist = { text: `禁车 ${formatCompactActionTime(st.noVehRemSec)}`, tone: 'penalty', btnLabel: '', btnAct: '' };
     } else if (st.smokingRemSec > 0) {
       nextPersist = { text: `吸烟中 ${Math.ceil(st.smokingRemSec)}s`, tone: '', btnLabel: '', btnAct: '' };
+    } else if (patrolCtrl.isCarrying() && patrolCtrl.isFlying()) {
+      nextPersist = { text: '牵手飞行中', tone: 'fly', btnLabel: '', btnAct: '' };
     } else if (patrolCtrl.isCarrying()) {
       nextPersist = { text: `牵手 ${st.carryPartnerName || '同学'}`, tone: 'carry', btnLabel: '松手', btnAct: 'stop-carry' };
     } else if (patrolCtrl.isCarried()) {
-      nextPersist = { text: `被 ${st.carriedByName || '同学'} 牵手`, tone: 'carry', btnLabel: '松手', btnAct: 'stop-carry' };
+      nextPersist = st.carryMode === 'fly'
+        ? { text: '被牵手飞行中', tone: 'carry', btnLabel: '脱离', btnAct: 'stop-carry' }
+        : { text: `被 ${st.carriedByName || '同学'} 牵手`, tone: 'carry', btnLabel: '松手', btnAct: 'stop-carry' };
+    } else if (getSelfHandCount() > 0) {
+      const cnt = getSelfHandCount();
+      nextPersist = { text: `牵手中 (${cnt}/2)`, tone: 'carry', btnLabel: '松手', btnAct: 'stop-handhold' };
     } else if (patrolCtrl.isFlying()) {
-      nextPersist = { text: `起飞中 ${formatCompactActionTime(st.flySec)}`, tone: 'fly', btnLabel: '停飞', btnAct: 'stop-fly' };
-    } else if (patrolCtrl.isBouncing()) {
-      nextPersist = { text: `弹跳中 ${formatCompactActionTime(st.bounceSec)}`, tone: 'bounce', btnLabel: '关闭', btnAct: 'stop-bounce' };
+      nextPersist = { text: '起飞中', tone: 'fly', btnLabel: '', btnAct: '' };
     } else if (st.smellRemSec > 0) {
       nextPersist = { text: `烟味 ${formatCompactActionTime(st.smellRemSec)}`, tone: 'smell', btnLabel: '', btnAct: '' };
     }
@@ -8551,6 +8628,7 @@ export function initCampusGameUI(opts) {
     if (act === 'stop-fly') patrolCtrl.toggleFly(player.isRiding && player.isRiding());
     else if (act === 'stop-bounce') patrolCtrl.toggleBounce(player.isRiding && player.isRiding());
     else if (act === 'stop-carry') patrolCtrl.stopCarry();
+    else if (act === 'stop-handhold') releaseHands(0);
   });
 
   // 吸烟完成时：自动展开动作栏，暖金能量球从「吸烟」飞入「捶地」按钮并触发闪烁 + 上浮 +3！
@@ -8616,18 +8694,10 @@ export function initCampusGameUI(opts) {
     sendWS,
     isWsConnected: () => !!(ws && ws.readyState === 1),
     showBanner,
-    onForceDismount: () => {
-      if (player.isRiding && player.isRiding()) {
-        player.dismountVehicle({ instant: false });
-      }
-    },
-    onZoneReject: (rx, rz) => {
-      if (Number.isFinite(rx) && Number.isFinite(rz)) {
-        player.teleport(rx, rz, player.facingYaw);
-        if (typeof getGroundY === 'function') {
-          player.position.y = getGroundY(rx, rz, player.position.y);
-        }
-      }
+    onCarryStart: () => {
+      playEmoteSfx('hand_hold');
+      emoteFx.spawnHandHoldLink({ x: player.position.x, y: player.position.y, z: player.position.z });
+      syncActionDockUI();
     },
     onGuardianLiverySync: (isGuardian) => {
       if (player.setVehiclePoliceLivery) player.setVehiclePoliceLivery(isGuardian);
@@ -8645,50 +8715,22 @@ export function initCampusGameUI(opts) {
       }
       syncActionDockUI();
     },
-    onSmokeDone: (addedCount) => {
-      playSmokeToPoundAnimation(addedCount);
-    },
-    onPoundEmpty: () => {
-      const btn = document.querySelector('#action-tray [data-action="patrol_smoke"]');
-      if (!btn) return;
-      btn.classList.remove('is-guide-flash');
-      void btn.offsetWidth;
-      btn.classList.add('is-guide-flash');
-      clearTimeout(btn._guideFlashTimer);
-      btn._guideFlashTimer = setTimeout(() => {
-        btn.classList.remove('is-guide-flash');
-      }, 2600);
-    },
-    onBounceEmpty: () => {
-      const btn = document.getElementById('btn-bug-report');
-      if (!btn) return;
-      btn.classList.remove('is-guide-flash');
-      void btn.offsetWidth;
-      btn.classList.add('is-guide-flash');
-      clearTimeout(btn._guideFlashTimer);
-      btn._guideFlashTimer = setTimeout(() => {
-        btn.classList.remove('is-guide-flash');
-      }, 2600);
-    },
-    onFlyEmpty: () => {
-      const dot = document.querySelector('#action-tray [data-action="patrol_fly"] .patrol-info-dot');
-      if (!dot) return;
-      dot.classList.remove('is-guide-flash');
-      void dot.offsetWidth;
-      dot.classList.add('is-guide-flash');
-      clearTimeout(dot._guideFlashTimer);
-      dot._guideFlashTimer = setTimeout(() => {
-        dot.classList.remove('is-guide-flash');
-      }, 3000);
-    },
+    onSmokeDone: () => {},
+    onPoundEmpty: () => {},
+    onBounceEmpty: () => {},
+    onFlyEmpty: () => {},
     onStateChange: () => {
       syncPatrolStatusHud();
       if (actionTrayOpen) syncPatrolActionButtons();
     },
   });
 
-  player.onFallFaint = (dropH) => {
-    if (patrolCtrl) patrolCtrl.triggerFallFaint(dropH);
+  player.onFallFaint = null;
+  player.onAutoEnterFlight = () => {
+    if (patrolCtrl) {
+      patrolCtrl.enterAutoFly();
+      syncActionDockUI();
+    }
   };
   player.onFlyAutoLand = (isRoof) => {
     if (patrolCtrl && patrolCtrl.isFlying()) {
@@ -8704,144 +8746,78 @@ export function initCampusGameUI(opts) {
     }
   };
 
-  // ---- 底部居中上拉式校园聊天轻浮条（与动作、照相模式无缝并排；支持世界/地图/附近/私聊、最近3位私聊快捷切换、独立冷却与时间点击复制） ----
+  // ---- 底部居中上拉式快捷预设短语栏（仅保留附近频道，4 组 18 条预设短语一键发送） ----
   const chatDockEl = document.getElementById('chat-dock');
   const chatHandleEl = document.getElementById('chat-handle');
   const chatPanelEl = document.getElementById('chat-panel');
   const chatPaneEl = document.getElementById('chat-pane');
   const chatHistoryEl = document.getElementById('chat-history');
-  const chatPmSuggestEl = document.getElementById('chat-pm-suggest');
-  const chatPmBarEl = document.getElementById('chat-pm-bar');
-  const chatPmBarToEl = document.getElementById('chat-pm-bar-to');
-  const chatPmBarChgEl = document.getElementById('chat-pm-bar-chg');
-  const chatPmBarXEl = document.getElementById('chat-pm-bar-x');
-  const chatChannelBtnEl = document.getElementById('chat-channel-btn');
-  const chatChannelLblEl = document.getElementById('chat-channel-lbl');
-  const chatChannelMenuEl = document.getElementById('chat-channel-menu');
-  const chatInputRowEl = document.getElementById('chat-input-row');
-  const chatInputEl = document.getElementById('chat-input');
-  const chatSendBtnEl = document.getElementById('chat-send-btn');
+  const chatPresetToolbarEl = document.getElementById('chat-preset-toolbar');
+  const chatPresetGridEl = document.getElementById('chat-preset-grid');
   const chatUnreadEl = document.getElementById('chat-unread-badge');
   const actionDockEl = document.getElementById('action-dock');
   const btnActionDockEl = document.getElementById('btn-action-dock');
   const bottomDockToggleEl = document.getElementById('bottom-dock-toggle');
   const actionTrayEl = document.getElementById('action-tray');
 
-  const CHAT_CHANNELS = [
-    { id: 'world', label: '世界', cdHint: '10s' },
-    { id: 'map', label: '地图', cdHint: '5s' },
-    { id: 'nearby', label: '附近', cdHint: '可见·无CD' },
-    { id: 'pm', label: '私聊', cdHint: '无CD' },
+  const CHAT_CH_LABEL = { nearby: '附近' };
+
+  const PRESET_PHRASE_GROUPS = [
+    {
+      id: 'greet',
+      label: '打招呼',
+      phrases: [
+        'Hi！',
+        '怀念母校！',
+        '外校来串门的！',
+        '梦校打卡！冲鸭！',
+        '这里也太好看了吧',
+        '谢谢带路！',
+      ],
+    },
+    {
+      id: 'social',
+      label: '互动',
+      phrases: [
+        '来拍张合照吧！',
+        '跟我来，这边超好看！',
+        '上车，一起逛校园！',
+        '你的穿搭好好看！',
+      ],
+    },
+    {
+      id: 'daily',
+      label: '日常',
+      phrases: [
+        '去图书馆卷了',
+        '今天去哪干饭？',
+        '早八人，启动！',
+        '许愿不挂科',
+        '刚下课，出来放风',
+        '我迷路了，救命！',
+      ],
+    },
+    {
+      id: 'farewell',
+      label: '道别',
+      phrases: [
+        '下次再一起逛！',
+        '前程似锦！',
+      ],
+    },
   ];
-  const CHAT_CH_LABEL = { world: '世界', map: '地图', nearby: '附近', pm: '私聊' };
-  const RECENT_PM_KEY = 'campus_recent_pm_v1';
+  const PRESET_PHRASE_SET = new Set(PRESET_PHRASE_GROUPS.flatMap((g) => g.phrases));
 
   let chatOpen = false;
   let actionTrayOpen = false;
   let lastBottomTab = 'chat';
   let chatUnread = 0;
-  let chatUnreadHasPm = false;
-  let lastPmPartner = '';
-  let recentPmPartners = [];
-  let chatChannelMenuOpen = false;
-  let pmCheckInFlight = false;
-  let pmCheckTimer = null;
-  let lastSubmittedDraft = '';
-  const chatCdMs = { world: 10000, map: 5000, nearby: 0, pm: 0 };
-  const chatCdUntil = { world: 0, map: 0, nearby: 0, pm: 0 };
+  let activePresetGroup = 'all';
+  const chatCdMs = { world: 10000, map: 5000, nearby: 2000 };
+  const chatCdUntil = { world: 0, map: 0, nearby: 0 };
   let lastOlReqAt = 0;
   let wsOnlineDirectory = [];
-  let pmSuggestItems = [];
-  let pmSuggestIndex = 0;
-  let chatVerifyChecking = false;
   const chatMessages = [];
-
-  function loadRecentPmPartners() {
-    if (isGuestMode()) { recentPmPartners = []; return; }
-    try {
-      const raw = JSON.parse(scopedGetItem(RECENT_PM_KEY) || '[]');
-      if (Array.isArray(raw)) {
-        const selfLow = String(me?.name || '').trim().toLowerCase();
-        const seen = new Set();
-        recentPmPartners = [];
-        for (const item of raw) {
-          const nm = String(item || '').trim();
-          const low = nm.toLowerCase();
-          if (!nm || nm === '访客' || (selfLow && low === selfLow) || seen.has(low)) continue;
-          seen.add(low);
-          recentPmPartners.push(nm);
-          if (recentPmPartners.length >= 3) break;
-        }
-        if (recentPmPartners[0] && !lastPmPartner) lastPmPartner = recentPmPartners[0];
-      }
-    } catch { recentPmPartners = []; }
-  }
-
-  function recordRecentPmPartner(name) {
-    const nm = String(name || '').trim();
-    if (!nm || nm === '访客') return;
-    const low = nm.toLowerCase();
-    const selfLow = String(me?.name || '').trim().toLowerCase();
-    if (selfLow && low === selfLow) return;
-    recentPmPartners = [nm, ...recentPmPartners.filter((x) => x.toLowerCase() !== low)].slice(0, 3);
-    if (!isGuestMode()) {
-      try { scopedSetItem(RECENT_PM_KEY, JSON.stringify(recentPmPartners)); } catch {}
-    }
-    if (chatChannelMenuOpen) renderChatChannelMenu();
-  }
-
-  function copyTextToClipboard(text) {
-    const s = String(text ?? '');
-    if (!s) return Promise.resolve(false);
-    if (window.isSecureContext && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-      return navigator.clipboard.writeText(s).then(() => true).catch(() => fallbackCopyText(s));
-    }
-    return Promise.resolve(fallbackCopyText(s));
-  }
-
-  function fallbackCopyText(s) {
-    try {
-      const ta = document.createElement('textarea');
-      ta.value = s;
-      ta.setAttribute('readonly', '');
-      ta.style.cssText = 'position:fixed;top:0;left:0;width:2em;height:2em;padding:0;border:0;opacity:0;';
-      document.body.appendChild(ta);
-      ta.focus({ preventScroll: true });
-      ta.select();
-      try { ta.setSelectionRange(0, s.length); } catch {}
-      const ok = document.execCommand('copy');
-      ta.remove();
-      return !!ok;
-    } catch {
-      return false;
-    }
-  }
-
-  // 未认证/游客在聊天栏底部展示轻量提示条（切至私聊时自动隐退，认证通过后完全隐藏）
-  let chatVerifyBarEl = null;
-  let chatVerifyBarTxtEl = null;
-  let chatVerifyBarBtnEl = null;
-  if (chatPaneEl && chatInputRowEl) {
-    chatVerifyBarEl = el('div', 'chat-verify-bar');
-    chatVerifyBarEl.id = 'chat-verify-bar';
-    chatVerifyBarEl.hidden = true;
-    chatVerifyBarTxtEl = el('span', 'chat-verify-bar-txt');
-    chatVerifyBarBtnEl = el('button', 'chat-verify-bar-btn');
-    chatVerifyBarBtnEl.type = 'button';
-    chatVerifyBarBtnEl.addEventListener('click', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      if (isGuestMode()) {
-        requireAuth('登录并完成北航身份认证后即可在公屏发言', () => {
-          syncChatInputPlaceholder();
-        });
-      } else {
-        showVerif();
-      }
-    });
-    chatVerifyBarEl.append(chatVerifyBarTxtEl, chatVerifyBarBtnEl);
-    chatPaneEl.insertBefore(chatVerifyBarEl, chatInputRowEl);
-  }
 
   function formatChatTime(ts) {
     const d = new Date(ts || Date.now());
@@ -8855,7 +8831,7 @@ export function initCampusGameUI(opts) {
     if (chatUnread > 0 && !chatOpen) {
       chatUnreadEl.hidden = false;
       chatUnreadEl.textContent = chatUnread > 99 ? '99+' : String(chatUnread);
-      chatUnreadEl.classList.toggle('has-pm', chatUnreadHasPm);
+      chatUnreadEl.classList.remove('has-pm');
     } else {
       chatUnreadEl.hidden = true;
       chatUnreadEl.textContent = '0';
@@ -8863,472 +8839,75 @@ export function initCampusGameUI(opts) {
     }
   }
 
-  function syncChatVerifyBar() {
-    if (!chatVerifyBarEl || !chatVerifyBarTxtEl || !chatVerifyBarBtnEl) return;
-    const inPm = chatChannel === 'pm' || !!(chatInputEl && parseChatSlashCommand(chatInputEl.value));
-    if (isVerifiedUser() || inPm) {
-      chatVerifyBarEl.hidden = true;
-      return;
+  function selectChatChannel() {
+    chatChannel = 'nearby';
+    renderPresetToolbar();
+  }
+
+  function sendPresetPhrase(phrase, btnEl = null) {
+    const clean = String(phrase || '').trim();
+    if (!PRESET_PHRASE_SET.has(clean)) return false;
+    const ch = 'nearby';
+    const cdUntil = chatCdUntil[ch] || 0;
+    if (cdUntil > Date.now()) {
+      const remSec = Math.max(1, Math.ceil((cdUntil - Date.now()) / 1000));
+      showBanner(`冷却中 ${remSec} 秒后可发出`);
+      return false;
     }
-    if (isGuestMode()) {
-      chatVerifyBarTxtEl.textContent = tr('登录并完成北航认证后可公屏发言');
-      chatVerifyBarBtnEl.textContent = tr('登录 / 认证');
-      chatVerifyBarBtnEl.hidden = false;
-    } else {
-      const vs = me?.v || me?.vstatus || 'none';
-      if (vs === 'pending') {
-        chatVerifyBarTxtEl.textContent = tr('身份认证审核中 · 通过后可公屏发言（可切私聊）');
-        chatVerifyBarBtnEl.hidden = true;
-      } else {
-        chatVerifyBarTxtEl.textContent = tr('未认证仅可浏览公屏与私聊');
-        chatVerifyBarBtnEl.textContent = tr('去认证');
-        chatVerifyBarBtnEl.hidden = false;
+    if (!online.say(clean, ch)) {
+      wakeWS();
+      showBanner('正在连接校园联机，请稍后再试');
+      return false;
+    }
+    if (chatCdMs[ch] > 0) {
+      chatCdUntil[ch] = Date.now() + chatCdMs[ch];
+    }
+    if (btnEl) {
+      btnEl.classList.add('is-sent');
+      clearTimeout(btnEl._sentTimer);
+      btnEl._sentTimer = setTimeout(() => btnEl.classList.remove('is-sent'), 420);
+    }
+    return true;
+  }
+
+  function renderPresetToolbar() {
+    if (!chatPresetToolbarEl) return;
+    chatPresetToolbarEl.hidden = true;
+    chatPresetToolbarEl.textContent = '';
+  }
+
+  function renderPresetGrid() {
+    if (!chatPresetGridEl) return;
+    chatPresetGridEl.textContent = '';
+    for (const grp of PRESET_PHRASE_GROUPS) {
+      const sec = el('div', 'chat-preset-sec');
+      sec.appendChild(el('div', 'chat-preset-sec-lbl', tr(grp.label)));
+      const list = el('div', 'chat-preset-list');
+      for (const phrase of grp.phrases) {
+        const b = el('button', 'chat-preset-btn', tr(phrase));
+        b.type = 'button';
+        b.dataset.phrase = phrase;
+        b.title = tr(phrase);
+        b.onclick = (e) => {
+          e.stopPropagation();
+          sendPresetPhrase(phrase, b);
+        };
+        list.appendChild(b);
       }
+      sec.appendChild(list);
+      chatPresetGridEl.appendChild(sec);
     }
-    chatVerifyBarEl.hidden = false;
   }
 
   function syncChatInputPlaceholder() {
-    setI18nAttr(chatInputEl, 'placeholder', getChatInputPlaceholder());
-    syncChatVerifyBar();
-    if (!chatMessages.length) renderCampusChatHistory(false);
+    renderPresetToolbar();
+    renderPresetGrid();
   }
 
-  function setChatChannelMenuOpen(next) {
-    const want = !!next && chatOpen;
-    chatChannelMenuOpen = want;
-    if (chatChannelBtnEl) chatChannelBtnEl.setAttribute('aria-expanded', want ? 'true' : 'false');
-    if (!chatChannelMenuEl) return;
-    if (want) {
-      renderChatChannelMenu();
-      chatChannelMenuEl.hidden = false;
-    } else {
-      chatChannelMenuEl.hidden = true;
-    }
-  }
-
-  function renderChatChannelMenu() {
-    if (!chatChannelMenuEl) return;
-    chatChannelMenuEl.textContent = '';
-    for (const ch of CHAT_CHANNELS) {
-      const btn = el('button', `chat-ch-opt ch-${ch.id}${chatChannel === ch.id && (ch.id !== 'pm' || !pmTarget) ? ' active' : ''}`);
-      btn.type = 'button';
-      btn.setAttribute('role', 'menuitemradio');
-      btn.setAttribute('aria-checked', chatChannel === ch.id ? 'true' : 'false');
-      const left = el('span', 'chat-ch-opt-l');
-      left.append(el('span', `chat-ch-dot ch-${ch.id}`), el('span', 'chat-ch-opt-name', tr(ch.label)));
-      const right = el('span', 'chat-ch-opt-cd', tr(ch.cdHint));
-      btn.append(left, right);
-      btn.addEventListener('pointerdown', (ev) => {
-        ev.preventDefault();
-        ev.stopPropagation();
-        selectChatChannel(ch.id, '');
-      });
-      chatChannelMenuEl.appendChild(btn);
-    }
-    if (recentPmPartners.length > 0) {
-      chatChannelMenuEl.appendChild(el('div', 'chat-ch-sep'));
-      chatChannelMenuEl.appendChild(el('div', 'chat-ch-recent-hd', tr('最近私聊')));
-      for (const partner of recentPmPartners.slice(0, 3)) {
-        const isAct = chatChannel === 'pm' && pmTarget.toLowerCase() === partner.toLowerCase();
-        const rb = el('button', `chat-ch-opt chat-ch-recent-opt${isAct ? ' active' : ''}`);
-        rb.type = 'button';
-        rb.setAttribute('role', 'menuitem');
-        const left = el('span', 'chat-ch-opt-l');
-        left.append(el('span', 'chat-ch-dot ch-pm'), el('span', 'chat-ch-opt-name', partner));
-        const right = el('span', 'chat-ch-opt-cd', tr('密聊'));
-        rb.append(left, right);
-        rb.addEventListener('pointerdown', (ev) => {
-          ev.preventDefault();
-          ev.stopPropagation();
-          selectChatChannel('pm', partner);
-        });
-        chatChannelMenuEl.appendChild(rb);
-      }
-    }
-  }
-
-  function syncChatChannelUI() {
-    if (chatChannelBtnEl) {
-      chatChannelBtnEl.className = `chat-ch-btn ch-${chatChannel}`;
-    }
-    if (chatChannelLblEl) {
-      chatChannelLblEl.textContent = tr(CHAT_CH_LABEL[chatChannel] || '世界');
-    }
-    if (chatSendBtnEl) {
-      const awaitingId = chatChannel === 'pm' && !pmTarget;
-      chatSendBtnEl.textContent = tr(awaitingId ? '确认' : '发送');
-    }
-    setI18nAttr(chatInputEl, 'placeholder', getChatInputPlaceholder());
-    syncChatPmAssistUI();
-  }
-
-  function selectChatChannel(chId, targetName = '') {
-    const nextCh = (chId === 'map' || chId === 'nearby' || chId === 'pm') ? chId : 'world';
-    setChatChannelMenuOpen(false);
-    if (nextCh === 'pm') {
-      if (isGuestMode()) {
-        requireAuth('登录后即可发送校园私聊消息', () => {
-          syncChatInputPlaceholder();
-          selectChatChannel('pm', targetName);
-        });
-        return;
-      }
-      chatChannel = 'pm';
-      const clean = String(targetName || '').trim();
-      pmTarget = clean;
-      if (chatInputEl) {
-        if (!clean) chatInputEl.value = '';
-        else if (chatInputEl.value.trim().startsWith('/') || chatInputEl.value.trim().startsWith('／')) chatInputEl.value = '';
-        chatInputEl.focus();
-      }
-      online.requestOnlineList();
-    } else {
-      chatChannel = nextCh;
-      prevPublicChannel = nextCh;
-      pmTarget = '';
-      if (chatInputEl) chatInputEl.focus();
-    }
-    syncChatChannelUI();
-  }
-
-  if (chatChannelBtnEl) {
-    chatChannelBtnEl.addEventListener('click', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      setChatChannelMenuOpen(!chatChannelMenuOpen);
-    });
-  }
-  window.addEventListener('pointerdown', (e) => {
-    if (!chatChannelMenuOpen) return;
-    if (chatChannelMenuEl?.contains(e.target) || chatChannelBtnEl?.contains(e.target)) return;
-    setChatChannelMenuOpen(false);
-  });
-
-  // 解析 /ID 私聊指令（保留快捷输入兼容）：支持 /昵称 消息、/8位数字ID 消息、/r 回复
-  function parseChatSlashCommand(raw) {
-    const s = String(raw == null ? '' : raw);
-    const trimmedStart = s.replace(/^\s+/, '');
-    if (!trimmedStart.startsWith('/') && !trimmedStart.startsWith('／')) return null;
-    const rest = trimmedStart.slice(1);
-    if (!rest) return { stage: 'pick', query: '', target: '', body: '', isReply: false };
-    const spIdx = rest.search(/\s/);
-    if (spIdx < 0) {
-      return { stage: 'pick', query: rest, target: rest, body: '', isReply: rest.toLowerCase() === 'r' };
-    }
-    const token = rest.slice(0, spIdx);
-    const body = rest.slice(spIdx + 1).trim();
-    if (token.toLowerCase() === 'r') {
-      const replyTo = lastPmPartner || recentPmPartners[0] || '';
-      if (replyTo) {
-        return { stage: 'compose', query: token, target: replyTo, body, isReply: true };
-      }
-      return { stage: 'no-reply', query: token, target: '', body, isReply: true };
-    }
-    return { stage: 'compose', query: token, target: token, body, isReply: false };
-  }
-
-  function getPmCandidateList(query) {
-    const q = String(query || '').trim().toLowerCase();
-    const selfNameLow = String(me?.name || '').toLowerCase();
-    const selfUid = Number(me?.id || 0);
-    const map = new Map();
-    const upsert = (name, gid, isFriend) => {
-      const nm = String(name || '').trim();
-      if (!nm || nm === '访客') return;
-      const key = nm.toLowerCase();
-      if (selfNameLow && key === selfNameLow) return;
-      const prev = map.get(key);
-      if (prev) {
-        if (gid && !prev.gid) prev.gid = String(gid);
-        if (isFriend) prev.isFriend = true;
-      } else {
-        map.set(key, { name: nm, gid: String(gid || ''), isFriend: !!isFriend });
-      }
-    };
-    if (Array.isArray(friendsState?.friends)) {
-      for (const f of friendsState.friends) {
-        if (f && f.presence?.online && Number(f.id) !== selfUid) upsert(f.name, f.gid, true);
-      }
-    }
-    for (const u of wsOnlineDirectory) {
-      if (u && Number(u.id) !== selfUid) upsert(u.name, u.gid, false);
-    }
-    for (const r of online.getRemoteList()) {
-      if (r && r.name) upsert(r.name, '', false);
-    }
-    let arr = Array.from(map.values());
-    if (q) {
-      arr = arr.filter((x) => x.name.toLowerCase().includes(q) || (x.gid && x.gid.includes(q)));
-    }
-    arr.sort((a, b) => {
-      if (a.isFriend !== b.isFriend) return a.isFriend ? -1 : 1;
-      if (q) {
-        const aPre = a.name.toLowerCase().startsWith(q) || a.gid.startsWith(q);
-        const bPre = b.name.toLowerCase().startsWith(q) || b.gid.startsWith(q);
-        if (aPre !== bPre) return aPre ? -1 : 1;
-      }
-      return a.name.localeCompare(b.name, 'zh-CN');
-    });
-    return arr.slice(0, 6);
-  }
-
-  function applyPmTargetToInput(targetName, keepBody = '') {
-    if (!chatInputEl) return;
-    const cleanTarget = String(targetName || '').trim();
-    if (!cleanTarget) return;
-    chatChannel = 'pm';
-    pmTarget = cleanTarget;
-    chatInputEl.value = keepBody || '';
-    chatInputEl.focus();
-    const len = chatInputEl.value.length;
-    try { chatInputEl.setSelectionRange(len, len); } catch {}
-    syncChatChannelUI();
-  }
-
-  function hideChatPmSuggest() {
-    pmSuggestItems = [];
-    pmSuggestIndex = 0;
-    if (chatPmSuggestEl) {
-      chatPmSuggestEl.hidden = true;
-      chatPmSuggestEl.textContent = '';
-    }
-  }
-
-  function renderChatPmSuggest(query) {
-    if (!chatPmSuggestEl) return;
-    const list = getPmCandidateList(query);
-    pmSuggestItems = list;
-    if (pmSuggestIndex >= list.length) pmSuggestIndex = 0;
-    chatPmSuggestEl.textContent = '';
-    if (list.length) {
-      list.forEach((cand, idx) => {
-        const opt = el('button', `chat-pm-opt${idx === pmSuggestIndex ? ' active' : ''}`);
-        opt.type = 'button';
-        opt.setAttribute('role', 'option');
-        opt.setAttribute('aria-selected', idx === pmSuggestIndex ? 'true' : 'false');
-        const left = el('span', 'chat-pm-opt-l');
-        left.append(el('span', 'chat-pm-dot'), el('span', 'chat-pm-opt-name', cand.name));
-        const right = el('span', 'chat-pm-opt-r');
-        if (cand.gid) right.appendChild(el('span', 'chat-pm-opt-gid', cand.gid));
-        if (cand.isFriend) right.appendChild(el('span', 'chat-pm-opt-fr', '好友'));
-        opt.append(left, right);
-        opt.addEventListener('pointerdown', (ev) => {
-          ev.preventDefault();
-          ev.stopPropagation();
-          applyPmTargetToInput(cand.name);
-        });
-        chatPmSuggestEl.appendChild(opt);
-      });
-    } else if (!query) {
-      chatPmSuggestEl.appendChild(el('div', 'chat-pm-hint', tr('请输入私聊对象的昵称 ID 或 8 位校园号，回车确认')));
-    } else {
-      chatPmSuggestEl.hidden = true;
-      return;
-    }
-    chatPmSuggestEl.hidden = false;
-  }
-
-  function syncChatPmAssistUI() {
-    if (!chatInputEl) return;
-    const cmd = parseChatSlashCommand(chatInputEl.value);
-    const inPm = chatChannel === 'pm' || !!cmd;
-    if (chatInputRowEl) chatInputRowEl.classList.toggle('is-pm-mode', inPm);
-    syncChatVerifyBar();
-    if (!chatOpen) {
-      hideChatPmSuggest();
-      if (chatPmBarEl) chatPmBarEl.hidden = true;
-      return;
-    }
-    if (chatChannel === 'pm') {
-      if (!pmTarget) {
-        online.requestOnlineList();
-        const q = chatInputEl.value.trim().replace(/^[/／]+/, '');
-        if (q || wsOnlineDirectory.length > 0 || online.getRemoteList().length > 0) {
-          renderChatPmSuggest(q);
-        } else {
-          hideChatPmSuggest();
-        }
-        if (chatPmBarEl && chatPmBarToEl) {
-          setI18nText(chatPmBarToEl, '请先输入对方 ID（昵称或校园号）');
-          if (chatPmBarChgEl) chatPmBarChgEl.hidden = true;
-          chatPmBarEl.hidden = false;
-        }
-      } else {
-        hideChatPmSuggest();
-        if (chatPmBarEl && chatPmBarToEl) {
-          setI18nText(chatPmBarToEl, `发送给：${pmTarget}`);
-          if (chatPmBarChgEl) chatPmBarChgEl.hidden = false;
-          chatPmBarEl.hidden = false;
-        }
-      }
-      return;
-    }
-    if (!cmd) {
-      hideChatPmSuggest();
-      if (chatPmBarEl) chatPmBarEl.hidden = true;
-      return;
-    }
-    if (cmd.stage === 'pick') {
-      online.requestOnlineList();
-      if (chatPmBarEl) chatPmBarEl.hidden = true;
-      renderChatPmSuggest(cmd.query);
-    } else if (cmd.stage === 'compose') {
-      hideChatPmSuggest();
-      if (chatPmBarEl && chatPmBarToEl) {
-        setI18nText(
-          chatPmBarToEl,
-          cmd.isReply ? `快速回复：${cmd.target}` : `发送给：${cmd.target}`,
-        );
-        if (chatPmBarChgEl) chatPmBarChgEl.hidden = true;
-        chatPmBarEl.hidden = false;
-      }
-    } else if (cmd.stage === 'no-reply') {
-      hideChatPmSuggest();
-      if (chatPmBarEl && chatPmBarToEl) {
-        setI18nText(chatPmBarToEl, '暂无最近私聊对象，请直接输入对方 ID');
-        if (chatPmBarChgEl) chatPmBarChgEl.hidden = true;
-        chatPmBarEl.hidden = false;
-      }
-    }
-  }
-
-  function openPrivateChatPrompt(targetName = '') {
-    if (isGuestMode()) {
-      requireAuth('登录后即可发送校园私聊消息', () => {
-        syncChatInputPlaceholder();
-        openPrivateChatPrompt(targetName);
-      });
-      return;
-    }
-    if (isForumOpen()) closeForumDrawer();
-    if (isSinglePageBladeMode() && hasAnyBladeOpen()) closeAllBlades();
-    setChatOpen(true);
-    selectChatChannel('pm', targetName);
-  }
-
-  function renderCampusChatHistory(forceScrollBottom = false) {
-    if (!chatHistoryEl) return;
-    const nearBottom = forceScrollBottom || (chatHistoryEl.scrollHeight - chatHistoryEl.scrollTop - chatHistoryEl.clientHeight < 36);
-    chatHistoryEl.textContent = '';
-    if (!chatMessages.length) {
-      const emptyTip = isGuestMode()
-        ? '暂无聊天消息，登录并完成北航身份认证后可发言'
-        : (isVerifiedUser()
-          ? '暂无聊天消息，点击左侧切换世界 / 地图 / 附近 / 私聊'
-          : '暂无聊天消息，完成北航身份认证后可公屏发言，或切换私聊');
-      chatHistoryEl.appendChild(el('div', 'chat-empty', emptyTip));
-      return;
-    }
-    for (const item of chatMessages) {
-      const isPm = item.kind === 'pm';
-      const ch = isPm ? 'pm' : ((item.channel === 'map' || item.channel === 'nearby') ? item.channel : 'world');
-      const cls = isPm
-        ? (item.isMe ? 'chat-msg pm me' : 'chat-msg pm')
-        : (item.isMe ? `chat-msg ch-${ch} me` : `chat-msg ch-${ch}`);
-      const row = el('div', cls);
-
-      // 聊天时间加半角 []，点击时间区域一键复制消息内容
-      const timeEl = el('span', 'chat-msg-time clickable', formatChatTime(item.ts));
-      timeEl.title = tr('点击复制这条聊天内容');
-      timeEl.setAttribute('role', 'button');
-      timeEl.setAttribute('tabindex', '0');
-      const doCopy = (e) => {
-        e.stopPropagation();
-        e.preventDefault();
-        copyTextToClipboard(item.text).then((ok) => {
-          showBanner(ok ? '已复制聊天内容' : '复制失败，请手动选中复制');
-        });
-      };
-      timeEl.onclick = doCopy;
-      timeEl.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') doCopy(e); };
-      row.appendChild(timeEl);
-
-      if (isPm) {
-        row.appendChild(el('span', 'chat-pm-tag', tr('私聊')));
-        const partner = item.isMe ? item.to : item.from;
-        const label = tr(item.isMe ? `我 → ${item.to}：` : `${item.from} → 我：`);
-        const nmEl = el('span', 'chat-msg-name clickable', label);
-        nmEl.title = tr(`点击查看 ${partner} 个人主页`);
-        nmEl.onclick = (e) => {
-          e.stopPropagation();
-          openProfileByUserIdOrName(item.userId || 0, partner);
-        };
-        row.appendChild(nmEl);
-      } else {
-        row.appendChild(el('span', `chat-ch-tag ch-${ch}`, tr(CHAT_CH_LABEL[ch] || '世界')));
-        const canClick = !item.isMe && item.name && item.name !== '访客';
-        const dispName = item.name === '访客' ? tr('访客') : item.name;
-        const nmEl = el('span', canClick ? 'chat-msg-name clickable' : 'chat-msg-name', getLang() === 'zh' ? `${dispName}：` : `${dispName}:`);
-        if (canClick) {
-          nmEl.title = tr(`点击查看 ${item.name} 个人主页`);
-          nmEl.onclick = (e) => {
-            e.stopPropagation();
-            openProfileByUserIdOrName(item.userId || 0, item.name);
-          };
-        }
-        row.appendChild(nmEl);
-      }
-      // 聊天正文保持纯粹可复制文本，不再弹出「密聊/举报」菜单
-      row.appendChild(el('span', 'chat-msg-text', item.text));
-      chatHistoryEl.appendChild(row);
-    }
-    if (nearBottom) {
-      chatHistoryEl.scrollTop = chatHistoryEl.scrollHeight;
-    }
-  }
-
-  function loadCampusChatHistory(list) {
-    if (!Array.isArray(list)) return;
-    const seen = new Set(chatMessages.map((x) => `${x.kind || 'public'}|${x.channel || 'world'}|${x.ts}|${x.name}|${x.text}`));
-    let added = false;
-    for (const r of list) {
-      if (!r || !r.s) continue;
-      const ch = (r.ch === 'map' || r.ch === 'nearby') ? r.ch : 'world';
-      const nm = String(r.n || '同学');
-      const txt = String(r.s);
-      const ts = Number(r.ts) || Date.now();
-      const key = `public|${ch}|${ts}|${nm}|${txt}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      chatMessages.push({
-        kind: 'public',
-        channel: ch,
-        name: nm,
-        text: txt,
-        ts,
-        isMe: !isGuestMode() && !!me?.name && nm === me.name,
-      });
-      added = true;
-    }
-    if (chatMessages.length > 80) chatMessages.splice(0, chatMessages.length - 80);
-    if (added) renderCampusChatHistory(true);
-  }
-
-  function appendCampusChatMessage(item) {
-    if (!item || !item.text) return;
-    const isPm = item.kind === 'pm';
-    const ch = isPm ? 'pm' : ((item.channel === 'map' || item.channel === 'nearby') ? item.channel : 'world');
-    chatMessages.push({
-      kind: isPm ? 'pm' : 'public',
-      channel: ch,
-      from: String(item.from || item.name || '同学'),
-      fromGid: String(item.fromGid || ''),
-      to: String(item.to || ''),
-      toGid: String(item.toGid || ''),
-      name: String(item.name || item.from || '同学'),
-      text: String(item.text),
-      ts: Number(item.ts) || Date.now(),
-      isMe: !!item.isMe,
-    });
-    if (chatMessages.length > 80) chatMessages.splice(0, chatMessages.length - 80);
-    if (!chatOpen && !item.isMe) {
-      chatUnread++;
-      if (isPm) chatUnreadHasPm = true;
-      syncChatUnreadUI();
-    }
-    renderCampusChatHistory(!!item.isMe);
-  }
+  // 已移除底部聊天记录栏与空态说明文字，仅保留角色头顶气泡与预设短语点击发送
+  function renderCampusChatHistory() {}
+  function loadCampusChatHistory() {}
+  function appendCampusChatMessage() {}
 
   function syncBottomDockContainer() {
     const anyOpen = chatOpen || actionTrayOpen;
@@ -9350,7 +8929,7 @@ export function initCampusGameUI(opts) {
     if (actionDockEl) actionDockEl.classList.toggle('open', actionTrayOpen);
     if (chatHandleEl) {
       chatHandleEl.setAttribute('aria-expanded', chatOpen ? 'true' : 'false');
-      setI18nAttr(chatHandleEl, 'title', chatOpen ? '点击或下拉收起聊天框' : '点击或上拉打开聊天框');
+      setI18nAttr(chatHandleEl, 'title', chatOpen ? '点击或下拉收起快捷短语' : '点击或上拉打开快捷短语');
     }
     if (btnActionDockEl) {
       btnActionDockEl.setAttribute('aria-expanded', actionTrayOpen ? 'true' : 'false');
@@ -9367,49 +8946,17 @@ export function initCampusGameUI(opts) {
     chatOpen = want;
     if (want) lastBottomTab = 'chat';
     if (want && actionTrayOpen) actionTrayOpen = false;
-    if (!want) setChatChannelMenuOpen(false);
     syncBottomDockContainer();
     if (chatOpen) {
       chatUnread = 0;
-      chatUnreadHasPm = false;
       syncChatUnreadUI();
-      syncChatChannelUI();
+      renderPresetToolbar();
+      renderPresetGrid();
       renderCampusChatHistory(true);
-    } else {
-      hideChatPmSuggest();
-      if (chatPmBarEl) chatPmBarEl.hidden = true;
-      if (chatInputEl && document.activeElement === chatInputEl) {
-        chatInputEl.blur();
-      }
     }
   }
 
-  if (chatPmBarChgEl && chatInputEl) {
-    chatPmBarChgEl.addEventListener('click', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      pmTarget = '';
-      chatInputEl.value = '';
-      chatInputEl.focus();
-      online.requestOnlineList();
-      syncChatChannelUI();
-    });
-  }
-
-  if (chatPmBarXEl && chatInputEl) {
-    chatPmBarXEl.addEventListener('click', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      const cmd = parseChatSlashCommand(chatInputEl.value);
-      chatChannel = prevPublicChannel || 'world';
-      pmTarget = '';
-      if (cmd) chatInputEl.value = cmd.body || '';
-      chatInputEl.focus();
-      syncChatChannelUI();
-    });
-  }
-
-  // 移动端软键盘弹起实时感知（visualViewport），自动抬升底部聊天框/社团输入栏并隐藏底栏防遮挡
+  // 移动端软键盘弹起实时感知（visualViewport），用于搜索/编辑表单等输入框防遮挡
   if (typeof window !== 'undefined' && window.visualViewport) {
     const syncVirtualKeyboardInset = () => {
       const vv = window.visualViewport;
@@ -9437,12 +8984,13 @@ export function initCampusGameUI(opts) {
     let dragStartAnyOpen = false;
     let dragBaseH = 0;
     let dragMoved = false;
+    let lastPointerToggleAt = 0;
     const getExpandedPanelHeight = () => {
       const vw = window.innerWidth || 1280;
       const vh = window.innerHeight || 800;
-      if (vh <= 540 && vw > vh) return Math.min(156, Math.round(vh * 0.40));
-      if (vw <= 600 && vh > vw) return Math.min(220, Math.round(vh * 0.34));
-      return Math.min(198, Math.round(vh * 0.30));
+      if (vh <= 540 && vw > vh) return Math.min(210, Math.round(vh * 0.52));
+      if (vw <= 600 && vh > vw) return Math.min(304, Math.round(vh * 0.44));
+      return Math.min(312, Math.round(vh * 0.43));
     };
     chatHandleEl.addEventListener('pointerdown', (e) => {
       if (e.button !== 0 && e.pointerType === 'mouse') return;
@@ -9480,6 +9028,7 @@ export function initCampusGameUI(opts) {
       try { if (pid !== null) chatHandleEl.releasePointerCapture(pid); } catch {}
       chatDockEl.classList.remove('dragging');
       chatPanelEl.style.height = '';
+      lastPointerToggleAt = performance.now();
       if (canceled) { syncBottomDockContainer(); return; }
       if (!dragMoved) { setChatOpen(!dragStartChatOpen); return; }
       const dy = dragStartY - e.clientY;
@@ -9497,188 +9046,17 @@ export function initCampusGameUI(opts) {
     window.addEventListener('pointermove', onChatDragMove);
     window.addEventListener('pointerup', (e) => endChatDrag(e, false));
     window.addEventListener('pointercancel', (e) => endChatDrag(e, true));
-  }
-
-  if (chatInputEl) {
-    chatInputEl.addEventListener('focus', () => {
-      if (clearMovementKeys) clearMovementKeys();
-      syncChatPmAssistUI();
-    });
-    chatInputEl.addEventListener('input', () => {
-      pmSuggestIndex = 0;
-      syncChatPmAssistUI();
-    });
-    chatInputEl.addEventListener('keydown', (e) => {
-      e.stopPropagation();
-      const suggestOpen = !!(chatPmSuggestEl && !chatPmSuggestEl.hidden && pmSuggestItems.length > 0);
-      const curQuery = chatChannel === 'pm' && !pmTarget
-        ? chatInputEl.value.trim().replace(/^[/／]+/, '')
-        : (parseChatSlashCommand(chatInputEl.value)?.query || '');
-      if (suggestOpen && e.key === 'ArrowDown') {
-        e.preventDefault();
-        pmSuggestIndex = (pmSuggestIndex + 1) % pmSuggestItems.length;
-        renderChatPmSuggest(curQuery);
-        return;
-      }
-      if (suggestOpen && e.key === 'ArrowUp') {
-        e.preventDefault();
-        pmSuggestIndex = (pmSuggestIndex - 1 + pmSuggestItems.length) % pmSuggestItems.length;
-        renderChatPmSuggest(curQuery);
-        return;
-      }
-      if (suggestOpen && e.key === 'Tab') {
-        e.preventDefault();
-        const pick = pmSuggestItems[pmSuggestIndex] || pmSuggestItems[0];
-        if (pick) applyPmTargetToInput(pick.name);
-        return;
-      }
-      if (e.code === 'Escape') {
-        e.preventDefault();
-        if (chatChannelMenuOpen) {
-          setChatChannelMenuOpen(false);
-        } else if (chatPmSuggestEl && !chatPmSuggestEl.hidden) {
-          hideChatPmSuggest();
-        } else {
-          chatInputEl.blur();
-        }
-      }
-    });
-    chatInputEl.addEventListener('keyup', (e) => e.stopPropagation());
-  }
-
-  if (chatInputRowEl && chatInputEl) {
-    chatInputRowEl.addEventListener('submit', async (e) => {
+    chatHandleEl.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      setChatChannelMenuOpen(false);
-      const raw = chatInputEl.value;
-      const text = raw.trim();
-      if (!text) {
-        chatInputEl.focus();
-        return;
-      }
-      if (isGuestMode()) {
-        requireAuth('登录并完成北航身份认证后即可发言', () => {
-          syncChatChannelUI();
-          setChatOpen(true);
-          setTimeout(() => chatInputEl.focus(), 100);
-        });
-        return;
-      }
-      // 1) 私聊模式：第一次输入的是对方 ID，验证在线后锁定对象；之后直接发密聊（无 CD）
-      if (chatChannel === 'pm') {
-        if (!pmTarget) {
-          const cleanId = text.replace(/^[/／]+/, '').split(/\s+/)[0].trim();
-          if (!cleanId) {
-            showBanner('请输入私聊对象 ID');
-            chatInputEl.focus();
-            return;
-          }
-          if (pmCheckInFlight) return;
-          if (!online.checkPrivateTarget(cleanId)) {
-            wakeWS();
-            showBanner('正在连接校园联机聊天，请稍后再试');
-            return;
-          }
-          pmCheckInFlight = true;
-          if (pmCheckTimer) clearTimeout(pmCheckTimer);
-          pmCheckTimer = setTimeout(() => { pmCheckInFlight = false; pmCheckTimer = null; }, 4000);
-          return;
-        }
-        if (!online.whisper(pmTarget, text)) {
-          wakeWS();
-          showBanner('正在连接校园联机聊天，请稍后再试');
-          return;
-        }
-        chatInputEl.value = '';
-        syncChatPmAssistUI();
-        return;
-      }
-      // 2) 兼容 /ID 消息 快捷指令（绝不漏发到公屏）
-      const pmCmd = parseChatSlashCommand(raw);
-      if (pmCmd) {
-        if (pmCmd.stage === 'no-reply') {
-          showBanner('暂无可回复的私聊对象，请先切换私聊输入对方 ID');
-          chatInputEl.focus();
-          return;
-        }
-        if (pmCmd.stage === 'pick') {
-          const pickName = pmSuggestItems[pmSuggestIndex]?.name || pmCmd.target;
-          if (pickName) {
-            selectChatChannel('pm', '');
-            if (!online.checkPrivateTarget(pickName)) {
-              wakeWS();
-              showBanner('正在连接校园联机聊天，请稍后再试');
-            } else {
-              pmCheckInFlight = true;
-            }
-          } else {
-            selectChatChannel('pm', '');
-          }
-          return;
-        }
-        if (!pmCmd.body) {
-          showBanner('请输入私聊内容');
-          chatInputEl.focus();
-          return;
-        }
-        if (!online.whisper(pmCmd.target, pmCmd.body)) {
-          wakeWS();
-          showBanner('正在连接校园联机聊天，请稍后再试');
-          return;
-        }
-        chatInputEl.value = '';
-        syncChatPmAssistUI();
-        return;
-      }
-      // 3) 世界 / 地图 / 附近：校验北航校园身份认证
-      if (!isVerifiedUser()) {
-        if (chatVerifyChecking) return;
-        chatVerifyChecking = true;
-        try {
-          if (apiAvailable) {
-            try {
-              const fresh = await api('/api/me');
-              if (fresh && fresh.user) {
-                me = { ...fresh.user };
-                syncChatChannelUI();
-              }
-            } catch {}
-          }
-          if (!isVerifiedUser()) {
-            const vs = me?.v || me?.vstatus || 'none';
-            if (vs === 'pending') {
-              showBanner('你的校园身份认证正在审核中，通过后即可在公屏发言');
-            } else {
-              showBanner('未认证账号不能在公屏发言，请先完成北航校园身份认证');
-              showVerif();
-            }
-            return;
-          }
-        } finally {
-          chatVerifyChecking = false;
-        }
-      }
-      // 4) 分频道冷却检查（世界 10s / 地图 5s / 附近无 CD）；冷却中在通用提示位置显示「冷却中 x 秒后可发出」
-      const cdUntil = chatCdUntil[chatChannel] || 0;
-      if (cdUntil > Date.now()) {
-        const remSec = Math.max(1, Math.ceil((cdUntil - Date.now()) / 1000));
-        showBanner(`冷却中 ${remSec} 秒后可发出`);
-        return;
-      }
-      lastSubmittedDraft = text;
-      if (!online.say(text, chatChannel)) {
-        wakeWS();
-        showBanner('正在连接校园联机聊天，请稍后再试');
-        return;
-      }
-      chatInputEl.value = '';
-      syncChatPmAssistUI();
+      if (performance.now() - lastPointerToggleAt < 350) return;
+      setChatOpen(!chatOpen);
     });
   }
 
+  renderPresetToolbar();
+  renderPresetGrid();
   renderCampusChatHistory(false);
-  syncChatChannelUI();
   syncChatUnreadUI();
   const _isLocalDevChat = typeof window !== 'undefined' && (window.location?.hostname === '127.0.0.1' || window.location?.hostname === 'localhost');
   if (_isLocalDevChat) {
@@ -9689,51 +9067,1380 @@ export function initCampusGameUI(opts) {
       isOpen: () => chatOpen,
       getCount: () => chatMessages.length,
       getMessages: () => chatMessages.map((x) => ({ ...x })),
-      startPm: (target = '') => openPrivateChatPrompt(target),
-      setChannel: (ch, target = '') => selectChatChannel(ch, target),
+      setChannel: (ch) => selectChatChannel(ch),
       getChannel: () => chatChannel,
-      getPmTarget: () => pmTarget,
-      getRecentPm: () => recentPmPartners.slice(),
+      getPresets: () => PRESET_PHRASE_GROUPS.map((g) => ({ id: g.id, label: g.label, phrases: g.phrases.slice() })),
+      sendPreset: (phrase) => sendPresetPhrase(phrase),
       getCdState: () => ({ ms: { ...chatCdMs }, until: { ...chatCdUntil } }),
       setPhotoMode: (on) => setPhotoMode(on),
       isPhotoMode: () => photoModeActive,
     };
   }
 
-  // ---- 3D 方块小人互动动作面板（与聊天共用同一外框，坐下 / 表演 / 跳舞 / 招手 / 鼓掌 / 欢呼 / 鞠躬 / 躺平，支持快捷键 B / 1-8 与联机实时同步） ----
+  // ---- 3D 方块小人互动动作面板（与快捷短语共用同一外框，坐下 / 表演 / 跳舞 / 招手 / 鼓掌 / 欢呼 / 鞠躬 / 躺平，支持快捷键 B / 1-8 与联机实时同步） ----
   function setActionTrayOpen(nextOpen) {
     const want = !!nextOpen;
     actionTrayOpen = want;
     if (want) lastBottomTab = 'action';
     if (want && chatOpen) {
       chatOpen = false;
-      setChatChannelMenuOpen(false);
-      hideChatPmSuggest();
-      if (chatPmBarEl) chatPmBarEl.hidden = true;
-      if (chatInputEl && document.activeElement === chatInputEl) {
-        chatInputEl.blur();
-      }
     }
+    if (!want) cancelCallWaveCharge(true);
     syncBottomDockContainer();
     if (actionTrayOpen) renderActionTray();
   }
 
-  function syncActionDockUI() {
+  let _actionTrayBuiltLang = '';
+  let _patrolBtnRefs = null;
+  let _callBtnRefs = null;
+  let _handHoldBtnRef = null;
+  let _lastCallWaveFireAt = 0;
+
+  // ---- 自由双向牵手链（每人最多同时牵两只手 left/right；一人动另一人跟随；两人同时动则手分开） ----
+  const handHold = {
+    left: 0,
+    right: 0,
+    anchorId: 0,
+    moverId: 0,
+    chain: [],
+    chainSnow: [],
+    lastSentMoving: false,
+    lastSentMovingAt: 0,
+    lastIceReleaseAt: 0,
+  };
+
+  function isPartnerSnowOn(peerId) {
+    if (!peerId) return false;
+    const idx = handHold.chain.indexOf(peerId);
+    if (idx >= 0 && idx < handHold.chainSnow.length) {
+      return !!handHold.chainSnow[idx];
+    }
+    const o = others.get(peerId);
+    return !!o?.patrol?.sn;
+  }
+
+  function isRemoteEntryOnIce(entry) {
+    if (!entry) return false;
+    if (entry.action === 'skate' || entry.patrol?.ice) return true;
+    if (isOnFrozenIce && isOnFrozenIce(entry.wx, entry.wz, entry.gy ?? 0.08)) return true;
+    return false;
+  }
+
+  function getSelfHandCount() {
+    return (handHold.left > 0 ? 1 : 0) + (handHold.right > 0 ? 1 : 0);
+  }
+
+  function getSelfHandSides() {
+    if (handHold.left > 0 && handHold.right > 0) return 'both';
+    if (handHold.left > 0) return 'left';
+    if (handHold.right > 0) return 'right';
+    return '';
+  }
+
+  function getRemoteHandSides(o) {
+    const hl = o?.patrol?.hl > 0;
+    const hr = o?.patrol?.hr > 0;
+    if (hl && hr) return 'both';
+    if (hl) return 'left';
+    if (hr) return 'right';
+    return '';
+  }
+
+  function resetLocalHandHoldState() {
+    handHold.left = 0;
+    handHold.right = 0;
+    handHold.anchorId = 0;
+    handHold.moverId = 0;
+    handHold.chain = [];
+    handHold.chainSnow = [];
+    handHold.lastSentMoving = false;
+    handHold.lastSentMovingAt = 0;
+    handHold.lastIceReleaseAt = 0;
+    if (player) {
+      player.handHoldSides = '';
+      player.handHoldFollower = false;
+    }
+  }
+
+  function applyHandHoldStatePacket(m) {
+    const prevLeft = handHold.left;
+    const prevRight = handHold.right;
+    handHold.left = Math.max(0, Number(m.left) || 0);
+    handHold.right = Math.max(0, Number(m.right) || 0);
+    handHold.anchorId = Math.max(0, Number(m.anchorId) || 0);
+    handHold.moverId = Math.max(0, Number(m.moverId) || 0);
+    handHold.chain = Array.isArray(m.chain) ? m.chain.map((x) => Number(x) || 0).filter((x) => x > 0) : [];
+    handHold.chainSnow = Array.isArray(m.chainSnow) ? m.chainSnow.map((x) => (x ? 1 : 0)) : [];
+    for (const pid of [handHold.left, handHold.right]) {
+      if (pid > 0 && pid !== prevLeft && pid !== prevRight) {
+        const po = others.get(pid);
+        if (po && Number(po.userId) > 0) recordPlayerInteraction(po.userId, po);
+      }
+    }
+    const cnt = getSelfHandCount();
+    if (cnt === 0) {
+      handHold.lastSentMoving = false;
+      player.handHoldSides = '';
+      player.handHoldFollower = false;
+      if (player.getAction && player.getAction() === 'hand_hold') player.clearAction();
+      for (const o of others.values()) {
+        if (o && o.patrol && (o.patrol.hl === myId || o.patrol.hr === myId)) {
+          if (o.patrol.hl === myId) o.patrol.hl = 0;
+          if (o.patrol.hr === myId) o.patrol.hr = 0;
+          if (!o.patrol.hl && !o.patrol.hr) {
+            o.patrol.ha = 0;
+            o.patrol.hm = 0;
+          }
+        }
+      }
+    } else {
+      const curSelfAct = player.getAction ? player.getAction() : '';
+      if (curSelfAct === 'hand_hold' || curSelfAct === 'high_five') player.clearAction();
+      player.handHoldSides = getSelfHandSides();
+      player.handHoldFollower = handHold.moverId > 0 && handHold.moverId !== myId;
+      // 立即把链上相邻玩家的左右手与锚点同步到本地镜像，首帧即精确并肩不需等下一次 150ms tick
+      const ch = handHold.chain;
+      for (let i = 0; i < ch.length; i++) {
+        const cid = ch[i];
+        if (cid === myId) continue;
+        const o = others.get(cid);
+        if (!o) continue;
+        if (o.action === 'hand_hold' || o.action === 'high_five') {
+          o.action = '';
+          o.actionTime = 0;
+        }
+        o.patrol = o.patrol ? { ...o.patrol } : {};
+        o.patrol.hl = i > 0 ? ch[i - 1] : 0;
+        o.patrol.hr = i < ch.length - 1 ? ch[i + 1] : 0;
+        o.patrol.ha = handHold.anchorId;
+        o.patrol.hm = handHold.moverId;
+      }
+    }
+    syncActionDockUI();
+    syncPatrolStatusHud();
+  }
+
+  function resolveDuoActionTarget(kind, maxDist = 3.6, explicitTarget = null) {
+    const px = player.position.x;
+    const py = player.position.y;
+    const pz = player.position.z;
+    const chosen = explicitTarget || getSelectedRemoteTarget();
+    if (chosen) {
+      if (!chosen.inited || !others.has(chosen.id)) {
+        return { target: null, reason: kind === 'hand_hold' ? '需要靠近或选中另一位玩家才能牵手' : '需要靠近或选中另一位玩家才能触发双人动作' };
+      }
+      if (kind === 'hand_hold') {
+        if (chosen.id === handHold.left || chosen.id === handHold.right) {
+          return { target: chosen, alreadyLinked: true, reason: '' };
+        }
+        const myChainSet = new Set(handHold.chain);
+        if (myChainSet.has(chosen.id)) {
+          return { target: null, reason: '已在同一牵手队伍中' };
+        }
+        if (chosen.vehicleCtrl || chosen.isPassenger) {
+          return { target: null, reason: '对方正在骑行中' };
+        }
+        if (chosen.patrol && (chosen.patrol.sm || chosen.patrol.dz || chosen.patrol.fl || chosen.patrol.cl || chosen.patrol.cb)) {
+          return { target: null, reason: '对方当前无法牵手' };
+        }
+        const oHands = (chosen.patrol?.hl > 0 ? 1 : 0) + (chosen.patrol?.hr > 0 ? 1 : 0);
+        if (oHands >= 2) {
+          return { target: null, reason: '对方两只手都已经牵满啦' };
+        }
+        if (Math.abs((chosen.gy ?? 0.08) - py) > 2.6) {
+          return { target: null, reason: '高度差太大，走近一点再牵手' };
+        }
+        const d = Math.hypot((chosen.wx || 0) - px, (chosen.wz || 0) - pz);
+        if (d > maxDist) {
+          return { target: null, reason: '目标距离太远，请靠近后再牵手' };
+        }
+        return { target: chosen, reason: '' };
+      }
+      if (chosen.vehicleCtrl?.isCar || chosen.isPassenger || (chosen.patrol && (chosen.patrol.sm || chosen.patrol.dz))) {
+        return { target: null, reason: '对方当前无法触发该双人动作' };
+      }
+      if (Math.abs((chosen.gy ?? 0.08) - py) > 2.4) {
+        return { target: null, reason: '目标距离太远，请靠近后再触发双人动作' };
+      }
+      const d = Math.hypot((chosen.wx || 0) - px, (chosen.wz || 0) - pz);
+      if (d > maxDist) {
+        return { target: null, reason: '目标距离太远，请靠近后再触发双人动作' };
+      }
+      return { target: chosen, reason: '' };
+    }
+    const autoTarget = kind === 'hand_hold'
+      ? findEligibleHandHoldTarget(maxDist)
+      : findNearestSocialTarget(maxDist);
+    if (autoTarget) return { target: autoTarget, reason: '' };
+    return {
+      target: null,
+      reason: kind === 'hand_hold' ? '需要靠近或选中另一位玩家才能牵手' : '需要靠近或选中另一位玩家才能触发双人动作',
+    };
+  }
+
+  function hasAvailableDuoPartner(kind) {
+    if (kind === 'hand_hold') {
+      if (patrolCtrl && (patrolCtrl.isCarrying() || patrolCtrl.isCarried())) return true;
+      if (patrolCtrl?.isFlying()) {
+        if (!ws || ws.readyState !== 1) return false;
+        return Boolean(patrolCtrl.findCarryableTarget(online.getRemoteList(), player.position.x, player.position.y, player.position.z));
+      }
+      if (getSelfHandCount() > 0) return true;
+      if (!ws || ws.readyState !== 1) return false;
+      return Boolean(resolveDuoActionTarget('hand_hold', 6.5).target);
+    }
+    if (!ws || ws.readyState !== 1) return false;
+    const maxD = (kind === 'polaroid_selfie' || kind === 'high_five' || kind === 'give_flower') ? 6.5 : 3.6;
+    return Boolean(resolveDuoActionTarget(kind, maxD).target);
+  }
+
+  function findEligibleHandHoldTarget(maxDist = 3.6) {
+    if (getSelfHandCount() >= 2) return null;
+    const px = player.position.x;
+    const py = player.position.y;
+    const pz = player.position.z;
+    const myChainSet = new Set(handHold.chain);
+    let best = null;
+    let bestD = Infinity;
+    for (const o of others.values()) {
+      if (!o || !o.inited) continue;
+      if (o.id === handHold.left || o.id === handHold.right || myChainSet.has(o.id)) continue;
+      if (o.vehicleCtrl || o.isPassenger) continue;
+      if (o.patrol && (o.patrol.sm || o.patrol.dz || o.patrol.fl || o.patrol.cl || o.patrol.cb)) continue;
+      const oHands = (o.patrol?.hl > 0 ? 1 : 0) + (o.patrol?.hr > 0 ? 1 : 0);
+      if (oHands >= 2) continue;
+      if (Math.abs((o.gy ?? 0.08) - py) > 2.6) continue;
+      const d = Math.hypot((o.wx || 0) - px, (o.wz || 0) - pz);
+      if (d <= maxDist && d < bestD) {
+        bestD = d;
+        best = o;
+      }
+    }
+    return best;
+  }
+
+  function requestHandHoldTarget(targetEntry) {
+    if (!targetEntry || !targetEntry.id) return false;
+    if (!ws || ws.readyState !== 1) {
+      showBanner(tr('联机未连接，无法牵手同行'));
+      return false;
+    }
+    if (patrolCtrl?.isFlying()) {
+      return patrolCtrl.requestCarry(targetEntry.id, 'fly');
+    }
+    if (getSelfHandCount() >= 2) {
+      showBanner(tr('一个人最多同时牵两只手，请先松手'));
+      return false;
+    }
+    sendWS({ t: 'hh_req', id: targetEntry.id });
+    return true;
+  }
+
+  function releaseHands(targetId = 0) {
+    if (patrolCtrl && patrolCtrl.isCarryFlyLocked?.()) {
+      showBanner(tr('飞行牵手中不可主动松手，可平稳降落或由对方主动脱离'));
+      return;
+    }
+    if (patrolCtrl && (patrolCtrl.isCarrying() || patrolCtrl.isCarried())) {
+      patrolCtrl.stopCarry();
+    }
+    if (getSelfHandCount() > 0 && ws && ws.readyState === 1) {
+      sendWS({ t: 'hh_release', ...(targetId > 0 ? { id: targetId } : {}) });
+    }
+    if (!targetId) resetLocalHandHoldState();
+    syncActionDockUI();
+    syncPatrolStatusHud();
+  }
+
+  player.onHandHoldMoveInput = (movingNow) => {
+    if (getSelfHandCount() === 0) {
+      handHold.lastSentMoving = false;
+      player.handHoldFollower = false;
+      return;
+    }
+    const nowMs = performance.now();
+    if (movingNow) {
+      // 一旦本机主动输入移动，立即解除跟随锁：若对方没动则由我带走，若对方也在动则服务端立刻分开双手！
+      player.handHoldFollower = false;
+      if (!handHold.lastSentMoving || nowMs - handHold.lastSentMovingAt >= 260) {
+        handHold.lastSentMoving = true;
+        handHold.lastSentMovingAt = nowMs;
+        sendWS({ t: 'hh_mov', m: 1 });
+      }
+    } else if (handHold.lastSentMoving) {
+      handHold.lastSentMoving = false;
+      handHold.lastSentMovingAt = nowMs;
+      sendWS({ t: 'hh_mov', m: 0 });
+    }
+  };
+
+  // ---- 呼唤波纹（单击 10-20m 发光像素圆环 + 风铃/车铃清脆音效；长按 1 秒蓄力超大号波纹 + 远处屏幕边缘微光） ----
+  const CALL_CHARGE_MS = 1000;
+  const _callCharge = {
+    active: false,
+    chargingVisual: false,
+    readyPinged: false,
+    startedAt: 0,
+    pointerId: null,
+  };
+
+  function canPerformSocialEmote() {
+    if (!player || player.qteLocked) return false;
+    if (patrolCtrl && (patrolCtrl.isSmoking() || patrolCtrl.isFainted() || patrolCtrl.isCarried())) {
+      showBanner(tr('当前状态无法切换动作'));
+      return false;
+    }
+    if (player.isRiding && player.isRiding()) {
+      showBanner(tr('使用载具时无法发出动作'));
+      return false;
+    }
+    return true;
+  }
+
+  function findNearestSocialTarget(maxDist = 3.5) {
+    const px = player.position.x;
+    const py = player.position.y;
+    const pz = player.position.z;
+    let best = null;
+    let bestD = Infinity;
+    for (const o of others.values()) {
+      if (!o || !o.inited) continue;
+      if (o.vehicleCtrl?.isCar || o.isPassenger) continue;
+      if (o.patrol && (o.patrol.sm || o.patrol.dz)) continue;
+      if (Math.abs((o.gy ?? 0.08) - py) > 2.4) continue;
+      const d = Math.hypot((o.wx || 0) - px, (o.wz || 0) - pz);
+      if (d <= maxDist && d < bestD) {
+        bestD = d;
+        best = o;
+      }
+    }
+    return best;
+  }
+
+  function faceWorldPoint(tx, tz) {
+    if (!player || !Number.isFinite(tx) || !Number.isFinite(tz)) return;
+    const dx = tx - player.position.x;
+    const dz = tz - player.position.z;
+    if (dx * dx + dz * dz > 0.0025) {
+      player.facingYaw = Math.atan2(dx, dz);
+    }
+  }
+
+  // 实时跟踪场上扩散中的呼唤光圈：与 spawnCallWave 半径函数 1:1 同步，光圈波及每位其他玩家的瞬间触发回应动作与微光回响
+  const activeCallWaves = [];
+
+  function registerCallWaveImpact({ senderId = 0, wx = 0, wy = 0.08, wz = 0, charged = false } = {}) {
+    if (!Number.isFinite(wx) || !Number.isFinite(wz)) return;
+    const isSuper = !!charged;
+    activeCallWaves.push({
+      senderId: Number(senderId) || 0,
+      wx,
+      wy: Number.isFinite(wy) ? wy : 0.08,
+      wz,
+      charged: isSuper,
+      age: 0,
+      dur: isSuper ? 2.40 : 1.45,
+      maxR: isSuper ? 24.0 : 7.5,
+      pow: isSuper ? 1.85 : 1.75,
+      hitIds: new Set(),
+    });
+    if (activeCallWaves.length > 24) activeCallWaves.shift();
+  }
+
+  function triggerSelfCallWaveReaction(w) {
+    if (!player) return;
+    const px = player.position.x;
+    const py = player.position.y;
+    const pz = player.position.z;
+    emoteFx.spawnCallReactRipple({ x: px, y: py, z: pz, charged: w.charged });
+    if (player.qteLocked) return;
+    if (patrolCtrl && (patrolCtrl.isSmoking() || patrolCtrl.isFainted() || patrolCtrl.isCarried() || patrolCtrl.isFlying())) return;
+    if (player.vehicle?.isCar || (player.isPassenger && player.isPassenger())) return;
+
     const curAct = player.getAction ? player.getAction() : '';
+    const isIdleOnFoot = (
+      !player.isMoving &&
+      !(player.isRiding && player.isRiding()) &&
+      !(player.isSeatedOnBench && player.isSeatedOnBench()) &&
+      !player.handHoldFollower &&
+      getSelfHandCount() === 0 &&
+      (!curAct || curAct === 'call_react')
+    );
+    if (isIdleOnFoot && player.setAction) {
+      faceWorldPoint(w.wx, w.wz);
+      player.setAction('call_react', { toggle: false, seatMode: w.charged ? 'super' : '', silentNet: true });
+      return;
+    }
+    if (!(player.isRiding && player.isRiding()) && typeof player.triggerCallReactOverlay === 'function') {
+      player.triggerCallReactOverlay(w.charged, w.charged ? 1.05 : 0.92);
+    }
+  }
+
+  function triggerRemoteCallWaveReaction(o, w) {
+    if (!o || !o.inited || !o.mesh?.visible) return;
+    if (o.vehicleCtrl?.isCar || o.isPassenger) return;
+    if (o.patrol && (o.patrol.sm || o.patrol.dz || o.patrol.fl || o.patrol.cb)) return;
+    const ry = Number.isFinite(o.gy) ? o.gy : 0.08;
+    emoteFx.spawnCallReactRipple({ x: o.wx, y: ry, z: o.wz, charged: w.charged });
+    if (o.vehicleCtrl) return;
+
+    const movingNow = Math.hypot((o.targetX ?? o.wx) - o.wx, (o.targetZ ?? o.wz) - o.wz) > 0.08;
+    const remHands = getRemoteHandSides(o);
+    const isBench = isBenchSeatAction(o.action);
+    if (!movingNow && !remHands && !isBench && !(o.patrol?.cl > 0) && (!o.action || o.action === 'call_react')) {
+      const dx = w.wx - o.wx;
+      const dz = w.wz - o.wz;
+      if (dx * dx + dz * dz > 0.0025) {
+        o.targetYaw = Math.atan2(dx, dz);
+      }
+      o.action = 'call_react';
+      o.actionTime = 0;
+      o.actionSeatMode = w.charged ? 'super' : '';
+      return;
+    }
+    const ovDur = w.charged ? 1.05 : 0.92;
+    o.callReactDur = ovDur;
+    o.callReactTimer = ovDur;
+    o.callReactCharged = !!w.charged;
+  }
+
+  function updateActiveCallWaves(dt) {
+    if (!activeCallWaves.length) return;
+    const selfSenderId = myId != null ? myId : -1;
+    const step = Math.min(0.1, Math.max(0, dt || 0));
+    for (let i = activeCallWaves.length - 1; i >= 0; i--) {
+      const w = activeCallWaves[i];
+      w.age += step;
+      const p = Math.min(1, w.age / w.dur);
+      const easeOut = 1 - Math.pow(1 - p, w.pow);
+      const curR = 0.42 + easeOut * (w.maxR - 0.42);
+      const maxVert = w.charged ? 8.0 : 4.0;
+
+      // 1) 其他玩家呼唤的光圈波及自己
+      if (w.senderId !== selfSenderId && !w.hitIds.has('self')) {
+        const dSelf = Math.hypot(player.position.x - w.wx, player.position.z - w.wz);
+        if (dSelf <= curR && dSelf <= w.maxR + 0.35 && Math.abs(player.position.y - w.wy) <= maxVert) {
+          w.hitIds.add('self');
+          triggerSelfCallWaveReaction(w);
+        }
+      }
+
+      // 2) 任意玩家（含自己）呼唤的光圈波及其他在线玩家
+      for (const o of others.values()) {
+        if (!o || !o.inited || o.id === w.senderId || w.hitIds.has(o.id)) continue;
+        const dRem = Math.hypot((o.wx || 0) - w.wx, (o.wz || 0) - w.wz);
+        const oY = Number.isFinite(o.gy) ? o.gy : 0.08;
+        if (dRem <= curR && dRem <= w.maxR + 0.35 && Math.abs(oY - w.wy) <= maxVert) {
+          w.hitIds.add(o.id);
+          triggerRemoteCallWaveReaction(o, w);
+        }
+      }
+
+      if (w.age >= w.dur) {
+        activeCallWaves.splice(i, 1);
+      }
+    }
+  }
+
+  function fireCallWave(charged = false) {
+    if (!canPerformSocialEmote()) return '';
+    if (patrolCtrl?.isFlying()) {
+      showBanner(tr('飞行中不可中断，请缓慢降落至地面或屋顶'));
+      return '';
+    }
+    const nowMs = performance.now();
+    if (nowMs - _lastCallWaveFireAt < 550) return '';
+    _lastCallWaveFireAt = nowMs;
+    const isSuper = !!charged;
+    if (player.setAction) {
+      player.setAction('call_wave', { toggle: false, seatMode: isSuper ? 'super' : '' });
+    }
+    const px = player.position.x;
+    const py = player.position.y;
+    const pz = player.position.z;
+    emoteFx.spawnCallWave({ x: px, y: py, z: pz, charged: isSuper });
+    registerCallWaveImpact({ senderId: myId != null ? myId : -1, wx: px, wy: py, wz: pz, charged: isSuper });
+    playEmoteSfx(isSuper ? 'call_wave_super' : 'call_wave', { charged: isSuper });
+    if (ws && ws.readyState === 1) {
+      sendWS({
+        t: 'call_wave',
+        charge: isSuper ? 1 : 0,
+        wx: +px.toFixed(2),
+        wy: +py.toFixed(2),
+        wz: +pz.toFixed(2),
+      });
+    }
+    trackFeature('ui_action_emote');
+    showBanner(tr(isSuper ? '超大呼唤！远处的同学也能看到微光' : '呼唤'), isSuper ? 2200 : 1500);
+    syncActionDockUI();
+    return 'call_wave';
+  }
+
+  function resetCallChargeBtnVisual() {
+    if (!_callBtnRefs) return;
+    const { btn, fill, sub } = _callBtnRefs;
+    if (btn) {
+      btn.classList.remove('is-charging', 'is-charge-ready');
+      btn.style.removeProperty('--charge-p');
+    }
+    if (fill) fill.style.width = '0%';
+    if (sub) sub.textContent = tr('长按1s');
+  }
+
+  function onWindowCallPointerUp(e) {
+    if (!_callCharge.active) return;
+    if (_callCharge.pointerId !== null && e && e.pointerId !== undefined && e.pointerId !== _callCharge.pointerId) return;
+    finishCallWaveCharge();
+  }
+
+  function onWindowCallPointerCancel(e) {
+    if (!_callCharge.active) return;
+    if (_callCharge.pointerId !== null && e && e.pointerId !== undefined && e.pointerId !== _callCharge.pointerId) return;
+    cancelCallWaveCharge(true);
+  }
+
+  function startCallWaveCharge(pointerId = null) {
+    if (_callCharge.active) return;
+    if (!canPerformSocialEmote()) return;
+    if (patrolCtrl?.isFlying()) {
+      showBanner(tr('飞行中不可中断，请缓慢降落至地面或屋顶'));
+      return;
+    }
+    _callCharge.active = true;
+    _callCharge.chargingVisual = false;
+    _callCharge.readyPinged = false;
+    _callCharge.startedAt = performance.now();
+    _callCharge.pointerId = pointerId;
+    if (_callBtnRefs?.btn) _callBtnRefs.btn.classList.add('is-charging');
+    window.addEventListener('pointerup', onWindowCallPointerUp, true);
+    window.addEventListener('pointercancel', onWindowCallPointerCancel, true);
+    window.addEventListener('blur', onWindowCallPointerCancel);
+  }
+
+  function detachCallChargeListeners() {
+    window.removeEventListener('pointerup', onWindowCallPointerUp, true);
+    window.removeEventListener('pointercancel', onWindowCallPointerCancel, true);
+    window.removeEventListener('blur', onWindowCallPointerCancel);
+  }
+
+  function cancelCallWaveCharge(clearPose = true) {
+    if (!_callCharge.active && !_callCharge.chargingVisual) return;
+    _callCharge.active = false;
+    _callCharge.chargingVisual = false;
+    _callCharge.readyPinged = false;
+    _callCharge.pointerId = null;
+    detachCallChargeListeners();
+    setCallChargeAudio(false);
+    emoteFx.setCallChargeVisual(false);
+    resetCallChargeBtnVisual();
+    if (clearPose && player && player.getAction && player.getAction() === 'call_charge') {
+      player.clearAction();
+    }
+  }
+
+  function finishCallWaveCharge() {
+    if (!_callCharge.active) return;
+    const elapsed = performance.now() - _callCharge.startedAt;
+    const charged = elapsed >= CALL_CHARGE_MS;
+    cancelCallWaveCharge(false);
+    fireCallWave(charged);
+  }
+
+  function updateCallWaveCharge() {
+    if (!_callCharge.active) return;
+    if (!player || player.isMoving || (player.isRiding && player.isRiding()) || (patrolCtrl && (patrolCtrl.isSmoking() || patrolCtrl.isFainted() || patrolCtrl.isCarried()))) {
+      cancelCallWaveCharge(true);
+      return;
+    }
+    const elapsed = performance.now() - _callCharge.startedAt;
+    const p = Math.min(1, elapsed / CALL_CHARGE_MS);
+    if (elapsed >= 150 && !_callCharge.chargingVisual) {
+      _callCharge.chargingVisual = true;
+      setCallChargeAudio(true);
+      if (player.setAction && player.getAction() !== 'call_charge') {
+        player.setAction('call_charge', { toggle: false });
+      }
+    }
+    if (_callCharge.chargingVisual) {
+      emoteFx.setCallChargeVisual(true, {
+        x: player.position.x,
+        y: player.position.y,
+        z: player.position.z,
+        progress: p,
+      });
+    }
+    if (_callBtnRefs) {
+      const { btn, fill, sub } = _callBtnRefs;
+      if (fill) fill.style.width = `${Math.round(p * 100)}%`;
+      if (btn) btn.classList.toggle('is-charge-ready', p >= 1);
+      if (sub) sub.textContent = p >= 1 ? tr('松手!') : tr('蓄力中…');
+    }
+    if (p >= 1 && !_callCharge.readyPinged) {
+      _callCharge.readyPinged = true;
+      playCallChargeReadyPing();
+    }
+  }
+
+  function handleRemoteCallWave(m) {
+    const wx = Number(m.wx);
+    const wz = Number(m.wz);
+    if (!Number.isFinite(wx) || !Number.isFinite(wz)) return;
+    const wy = Number.isFinite(Number(m.wy)) ? Number(m.wy) : (getGroundY ? getGroundY(wx, wz) : 0.08);
+    const charged = !!m.charge;
+    const dist = Math.hypot(wx - player.position.x, wz - player.position.z);
+    const rem = others.get(Number(m.id));
+    if (rem && rem.inited && !rem.vehicleCtrl) {
+      rem.action = 'call_wave';
+      rem.actionTime = 0;
+      rem.actionSeatMode = charged ? 'super' : '';
+    }
+    emoteFx.spawnCallWave({ x: wx, y: wy, z: wz, charged });
+    registerCallWaveImpact({ senderId: Number(m.id) || 0, wx, wy, wz, charged });
+    playEmoteSfx(charged ? 'call_wave_super' : 'call_wave', {
+      dist,
+      maxDist: charged ? 125 : 32,
+      charged,
+    });
+    if (charged) {
+      const cam = typeof getCamera === 'function' ? getCamera() : null;
+      emoteFx.triggerDirectionalCallGlow({ wx, wz, charged: true, camera: cam, playerPos: player.position });
+    }
+  }
+
+  let lastRemoteActiveAnimMs = 0;
+
+  function handleRemoteJumpAct(m) {
+    const rem = others.get(Number(m.id));
+    if (!rem || !rem.inited) return;
+    if (rem.vehicleCtrl || rem.isPassenger || (rem.patrol && (rem.patrol.cb > 0 || rem.patrol.fl || rem.patrol.sm || rem.patrol.dz))) return;
+    const now = performance.now();
+    lastRemoteActiveAnimMs = now;
+    const kind = Number(m.k) === 2 ? 2 : (Number(m.k) === 3 ? 3 : 1);
+    const wx = Number(m.wx);
+    const wz = Number(m.wz);
+    if (Number.isFinite(wx) && Number.isFinite(wz) && Math.hypot(wx - rem.wx, wz - rem.wz) <= 6.5) {
+      // 起跳点精准校正：立即向真实浮点坐标贴近，避免 1.5m 格网误差导致原地偏移
+      rem.wx += (wx - rem.wx) * 0.55;
+      rem.wz += (wz - rem.wz) * 0.55;
+      rem.targetX = wx;
+      rem.targetZ = wz;
+    }
+    const yaw = Number(m.yaw);
+    if (Number.isFinite(yaw)) {
+      rem.targetYaw = yaw;
+      rem.jumpYaw = yaw;
+    } else {
+      rem.jumpYaw = rem.yaw;
+    }
+    const reqWy = Number(m.wy);
+    // 7 公寓楼层锚定：二段跳高空触发时继续沿用起跳层基准地面，绝不因高度超过 2.1m 被误算到上一层
+    const prevBaseHint = (rem.jumpSimActive && Number.isFinite(rem.jumpBaseSupportY))
+      ? rem.jumpBaseSupportY
+      : (rem.wx > 3600 ? (rem.gy ?? 0.16) : Math.max(rem.gy ?? 0.08, Number.isFinite(reqWy) ? reqWy : 0));
+    const baseSup = (rem.jumpSimActive && rem.wx > 3600 && Number.isFinite(rem.jumpBaseSupportY))
+      ? rem.jumpBaseSupportY
+      : getRemoteSupportY(rem.wx, rem.wz, prevBaseHint);
+    const curY = Number.isFinite(rem.jumpSimActive ? rem.jumpSimY : rem.gy)
+      ? (rem.jumpSimActive ? rem.jumpSimY : rem.gy)
+      : baseSup;
+    let startY = curY;
+    if (Number.isFinite(reqWy)) {
+      const clampedWy = Math.max(baseSup, reqWy);
+      // 二段跳或高度差 > 0.35m 时直接使用权威起跳高度，避免滞后 curY 把二段跳拉低导致空中提前触地截断前空翻
+      if (kind === 2 || Math.abs(clampedWy - curY) > 0.35) {
+        startY = clampedWy;
+      } else {
+        startY = curY * 0.2 + clampedWy * 0.8;
+      }
+    }
+    const rawVy = Number(m.vy);
+    const defVy = kind === 2 ? 6.4 : (kind === 3 ? 8.0 : 8.8);
+    const vy = Number.isFinite(rawVy) ? Math.max(4, Math.min(15, rawVy)) : defVy;
+    const rawVx = Number(m.vx);
+    const rawVz = Number(m.vz);
+    rem.jumpVx = Number.isFinite(rawVx) ? Math.max(-12, Math.min(12, rawVx)) : 0;
+    rem.jumpVz = Number.isFinite(rawVz) ? Math.max(-12, Math.min(12, rawVz)) : 0;
+
+    rem.jumpSimActive = true;
+    rem.jumpSimEndedMs = 0;
+    rem.jumpBaseSupportY = baseSup;
+    rem.jumpSimY = Math.max(baseSup, startY);
+    rem.jumpVy = vy;
+    rem.jumpCount = kind === 2 ? 2 : 1;
+    rem.jumpLeadSide = Number(m.lead) < 0 ? -1 : 1;
+    rem.landSquash = 0;
+    rem.lastJumpActMs = now;
+    rem.airPeakElev = Math.max(rem.airPeakElev || 0, rem.jumpSimY);
+    rem.airWasFalling = false;
+
+    if (kind === 2) {
+      rem.flipActive = true;
+      rem.flipTime = 0;
+      rem.flipDur = 0.46;
+      rem.skateSpinTimer = 0;
+      rem.doubleJumpFxTimer = 0.38;
+      rem.lastFallbackFlipMs = now;
+    } else if (kind === 3) {
+      rem.flipActive = false;
+      rem.flipTime = 0;
+      rem.skateSpinTimer = 0.56;
+      rem.skateSpinDur = 0.56;
+    } else {
+      rem.flipActive = false;
+      rem.flipTime = 0;
+      rem.skateSpinTimer = 0;
+    }
+    if (rem.action && rem.action !== 'smoke' && rem.action !== 'faint' && rem.action !== 'fly' && rem.action !== 'skate' && !isBenchSeatAction(rem.action) && !parseRemoteRideAction(rem.action)) {
+      rem.action = '';
+      rem.actionTime = 0;
+      rem.actionSeatMode = '';
+    }
+  }
+
+  function playSocialActVisuals(kind, { fx, fy, fz, yaw, tx, ty, tz, paired, dist = 0 }) {
+    // 击掌/送一束花保持清爽普通角色动作；发射爱心播放立体像素爱心；许愿放飞暖光孔明灯并返回实时跟踪句柄
+    if (kind === 'send_heart') {
+      emoteFx.spawnHeartBurst({ fx, fy, fz, yaw, tx, ty, tz, paired });
+    } else if (kind === 'wish') {
+      const tracker = emoteFx.spawnWishLantern({ x: fx, y: fy, z: fz, yaw });
+      playEmoteSfx('wish', { dist, maxDist: 28 });
+      return tracker;
+    }
+    return null;
+  }
+
+  let _shutterFlashEl = null;
+  function triggerScreenShutterFlash() {
+    if (typeof document === 'undefined') return;
+    if (!_shutterFlashEl) {
+      _shutterFlashEl = document.createElement('div');
+      _shutterFlashEl.className = 'xhs-shutter-flash';
+      _shutterFlashEl.setAttribute('aria-hidden', 'true');
+      document.body.appendChild(_shutterFlashEl);
+    }
+    _shutterFlashEl.classList.remove('is-firing');
+    void _shutterFlashEl.offsetWidth;
+    _shutterFlashEl.classList.add('is-firing');
+  }
+
+  // ---- 统一双人相向就位 + 精准相对站位交互引擎（击掌 / 牵手 / 送花 / 拍立得自拍） ----
+  const DUO_MEET_SPECS = {
+    high_five:       { mode: 'face',        gap: 0.78, maxRange: 6.5, holdMs: 1750, partnerMirror: true },
+    give_flower:     { mode: 'face',        gap: 1.04, maxRange: 6.5, holdMs: 2600, partnerMirror: false },
+    hand_hold:       { mode: 'side',        gap: 0.68, maxRange: 6.5, holdMs: 1400, partnerMirror: false },
+    polaroid_selfie: { mode: 'camera_side', gap: 0.88, maxRange: 6.5, holdMs: 2550, partnerMirror: true },
+  };
+
+  let _duoApproach = null;
+  function cancelDuoApproach(reason = '') {
+    if (!_duoApproach) return;
+    const wasWalking = _duoApproach.phase === 'walk';
+    _duoApproach = null;
+    if (wasWalking && player?.clearMoveGoal) player.clearMoveGoal();
+    if (reason) showBanner(tr(reason), 2400);
+    syncActionDockUI();
+  }
+
+  function computeDuoMeetPlan(kind, target) {
+    const spec = DUO_MEET_SPECS[kind] || DUO_MEET_SPECS.high_five;
+    const ax = player.position.x;
+    const az = player.position.z;
+    const bx = Number(target.wx) || ax;
+    const bz = Number(target.wz) || az;
+    const mx = (ax + bx) * 0.5;
+    const mz = (az + bz) * 0.5;
+    const dx = bx - ax;
+    const dz = bz - az;
+    const rawD = Math.hypot(dx, dz);
+    const ux = rawD > 0.05 ? (dx / rawD) : Math.sin(player.facingYaw || 0);
+    const uz = rawD > 0.05 ? (dz / rawD) : Math.cos(player.facingYaw || 0);
+    const half = spec.gap * 0.5;
+
+    if (spec.mode === 'face') {
+      const yawA = Math.atan2(ux, uz);
+      const yawB = Math.atan2(-ux, -uz);
+      return {
+        spec,
+        destAx: +(mx - ux * half).toFixed(2),
+        destAz: +(mz - uz * half).toFixed(2),
+        destBx: +(mx + ux * half).toFixed(2),
+        destBz: +(mz + uz * half).toFixed(2),
+        yawA: +yawA.toFixed(3),
+        yawB: +yawB.toFixed(3),
+      };
+    }
+
+    if (spec.mode === 'side') {
+      // 无交叉并肩算法：令 (cos(yaw), -sin(yaw)) === sideSign * (ux, uz)，两人直接直线走向中点两侧并肩，绝不互绕交叉
+      const sideSign = handHold.right === 0 ? 1 : -1;
+      const rx = ux * sideSign;
+      const rz = uz * sideSign;
+      const pairYaw = Math.atan2(-rz, rx);
+      return {
+        spec,
+        destAx: +(mx - ux * half).toFixed(2),
+        destAz: +(mz - uz * half).toFixed(2),
+        destBx: +(mx + ux * half).toFixed(2),
+        destBz: +(mz + uz * half).toFixed(2),
+        yawA: +pairYaw.toFixed(3),
+        yawB: +pairYaw.toFixed(3),
+      };
+    }
+
+    // camera_side（拍立得自拍）：两人相向走到中点并肩面向相机（发起方在 -localX，同伴在 +localX，相机居中零穿模）
+    const cam = typeof getCamera === 'function' ? getCamera() : null;
+    let selfieYaw = player.facingYaw || 0;
+    if (cam) {
+      const cdx = cam.position.x - mx;
+      const cdz = cam.position.z - mz;
+      if (cdx * cdx + cdz * cdz > 0.04) {
+        selfieYaw = Math.atan2(cdx, cdz);
+      }
+    }
+    const rx = Math.cos(selfieYaw);
+    const rz = -Math.sin(selfieYaw);
+    return {
+      spec,
+      destAx: +(mx - rx * half).toFixed(2),
+      destAz: +(mz - rz * half).toFixed(2),
+      destBx: +(mx + rx * half).toFixed(2),
+      destBz: +(mz + rz * half).toFixed(2),
+      yawA: +selfieYaw.toFixed(3),
+      yawB: +selfieYaw.toFixed(3),
+    };
+  }
+
+  function startDuoApproach(kind, target) {
+    if (!target || !target.id) return '';
+    const spec = DUO_MEET_SPECS[kind];
+    if (!spec) return '';
+    const targetUid = Number(target.userId || 0);
+    if (kind === 'polaroid_selfie' && !targetUid) {
+      showBanner(tr('对方为游客，登录后就能一起拍立得合影啦'), 2600);
+      return '';
+    }
+    if (_duoApproach) cancelDuoApproach('');
+    const plan = computeDuoMeetPlan(kind, target);
+    const nowMs = performance.now();
+    // 通知服务端让双方与旁观者同步开启高精度相向走位
+    if (ws && ws.readyState === 1) {
+      sendWS({
+        t: 'duo_meet',
+        kind,
+        to: target.id,
+        ax: plan.destAx,
+        az: plan.destAz,
+        bx: plan.destBx,
+        bz: plan.destBz,
+        yawA: plan.yawA,
+        yawB: plan.yawB,
+      });
+    }
+    // 发起方本地同步驱动同伴平滑走向目标点（消除 1.5m 格子量化延迟）
+    target.duoPosTarget = {
+      x: plan.destBx,
+      z: plan.destBz,
+      yaw: plan.yawB,
+      until: nowMs + 3400,
+    };
+    _duoApproach = {
+      role: 'initiator',
+      kind,
+      spec,
+      targetId: target.id,
+      targetUid,
+      phase: 'walk',
+      destX: plan.destAx,
+      destZ: plan.destAz,
+      partnerDestX: plan.destBx,
+      partnerDestZ: plan.destBz,
+      yaw: plan.yawA,
+      partnerYaw: plan.yawB,
+      elapsed: 0,
+      selfArrived: false,
+      selfArrivedAt: 0,
+      partnerReady: false,
+      fallbackWalked: false,
+      flashFired: false,
+      modalOpened: false,
+      meetPromise: null,
+    };
+    setActionTrayOpen(false);
+    const dist = Math.hypot(plan.destAx - player.position.x, plan.destAz - player.position.z);
+    if (dist > 0.16 && typeof player.setMoveGoal === 'function') {
+      player.setMoveGoal(plan.destAx, plan.destAz, false);
+    }
+    syncActionDockUI();
+    return kind;
+  }
+
+  function handleRemoteDuoMeet(m) {
+    const kind = String(m.kind || '').trim().toLowerCase();
+    if (!DUO_MEET_SPECS[kind]) return;
+    const fromId = Number(m.from) || 0;
+    const toId = Number(m.to) || 0;
+    const fromIsMe = myId != null && fromId === myId;
+    const toIsMe = myId != null && toId === myId;
+    const ax = Number(m.ax), az = Number(m.az);
+    const bx = Number(m.bx), bz = Number(m.bz);
+    const yawA = Number(m.yawA) || 0;
+    const yawB = Number(m.yawB) || 0;
+    if (!Number.isFinite(ax) || !Number.isFinite(az) || !Number.isFinite(bx) || !Number.isFinite(bz)) return;
+    const nowMs = performance.now();
+
+    if (!fromIsMe) {
+      const remFrom = others.get(fromId);
+      if (remFrom && remFrom.inited) {
+        remFrom.duoPosTarget = { x: ax, z: az, yaw: yawA, until: nowMs + 3400 };
+      }
+    }
+    if (!toIsMe) {
+      const remTo = others.get(toId);
+      if (remTo && remTo.inited) {
+        remTo.duoPosTarget = { x: bx, z: bz, yaw: yawB, until: nowMs + 3400 };
+      }
+    }
+    if (toIsMe) {
+      const busy = (
+        !player || player.qteLocked || player.hasManualMoveInput ||
+        (player.isRiding && player.isRiding()) ||
+        (player.isSeatedOnBench && player.isSeatedOnBench()) ||
+        (patrolCtrl && (patrolCtrl.isSmoking() || patrolCtrl.isFainted() || patrolCtrl.isCarried() || patrolCtrl.isFlying()))
+      );
+      if (busy) return;
+      if (_duoApproach && _duoApproach.role === 'initiator') return;
+      _duoApproach = {
+        role: 'partner',
+        kind,
+        spec: DUO_MEET_SPECS[kind],
+        targetId: fromId,
+        targetUid: Number(m.fromUid) || 0,
+        phase: 'walk',
+        destX: bx,
+        destZ: bz,
+        partnerDestX: ax,
+        partnerDestZ: az,
+        yaw: yawB,
+        partnerYaw: yawA,
+        elapsed: 0,
+        selfArrived: false,
+      };
+      const dist = Math.hypot(bx - player.position.x, bz - player.position.z);
+      if (dist > 0.16 && typeof player.setMoveGoal === 'function') {
+        player.setMoveGoal(bx, bz, false);
+      }
+    }
+  }
+
+  function handleRemoteDuoReady(m) {
+    const st = _duoApproach;
+    if (!st || st.role !== 'initiator' || st.phase !== 'walk') return;
+    if (Number(m.from) !== st.targetId) return;
+    st.partnerReady = true;
+    const rx = Number(m.x), rz = Number(m.z);
+    if (Number.isFinite(rx) && Number.isFinite(rz)) {
+      st.partnerDestX = rx;
+      st.partnerDestZ = rz;
+      const target = others.get(st.targetId);
+      if (target && target.inited) {
+        target.duoPosTarget = { x: rx, z: rz, yaw: st.partnerYaw, until: performance.now() + 2600 };
+      }
+    }
+  }
+
+  function executeDuoInteraction(st, target) {
+    const kind = st.kind;
+    const spec = st.spec || DUO_MEET_SPECS[kind];
+    if (typeof player.clearMoveGoal === 'function') player.clearMoveGoal();
+    player.facingYaw = st.yaw;
+    if (player.human) player.human.rotation.y = st.yaw;
+    sendPos(false);
+
+    const nowMs = performance.now();
+    const tx = Number(target.wx) || st.partnerDestX;
+    const ty = target.gy ?? player.position.y;
+    const tz = Number(target.wz) || st.partnerDestZ;
+    // 演出期间把同伴平滑锁定在高精浮点站位，杜绝 1.5m 格子回弹错位
+    target.duoPosTarget = { x: tx, z: tz, yaw: st.partnerYaw, until: nowMs + (spec?.holdMs || 2200) };
+
+    if (kind === 'hand_hold') {
+      _duoApproach = null;
+      requestHandHoldTarget(target);
+      trackFeature('ui_action_emote');
+      if (Number(target?.userId) > 0) recordPlayerInteraction(target.userId, target);
+      syncActionDockUI();
+      return;
+    }
+
+    player.setAction?.(kind, { toggle: false });
+    trackFeature('ui_action_emote');
+    if (Number(target?.userId) > 0) recordPlayerInteraction(target.userId, target);
+    if (kind === 'high_five' || kind === 'give_flower') {
+      playSocialActVisuals(kind, {
+        fx: player.position.x, fy: player.position.y, fz: player.position.z, yaw: st.yaw,
+        tx, ty, tz, paired: true, dist: 0,
+      });
+    }
+    if (ws && ws.readyState === 1) {
+      sendWS({
+        t: 'social_act',
+        kind,
+        to: target.id,
+        fx: +player.position.x.toFixed(2),
+        fy: +player.position.y.toFixed(2),
+        fz: +player.position.z.toFixed(2),
+        tx: +tx.toFixed(2),
+        ty: +ty.toFixed(2),
+        tz: +tz.toFixed(2),
+        yaw: +st.yaw.toFixed(3),
+      });
+    }
+
+    if (kind === 'polaroid_selfie') {
+      st.meetPromise = api('/api/friends/xhs-meet', { friendId: st.targetUid, nearby: true });
+      st.phase = 'pose';
+      st.elapsed = 0;
+      syncActionDockUI();
+      return;
+    }
+
+    const meta = getCharacterActionMeta(kind);
+    if (meta) showBanner(tr(meta.label));
+    _duoApproach = null;
+    syncActionDockUI();
+  }
+
+  function updateDuoApproach(dt) {
+    const st = _duoApproach;
+    if (!st || !player) return;
+    const step = Math.min(0.1, Math.max(0, Number(dt) || 0));
+    st.elapsed += step;
+
+    if (player.qteLocked || (player.isRiding && player.isRiding()) || (patrolCtrl && (patrolCtrl.isSmoking() || patrolCtrl.isFainted() || patrolCtrl.isCarried()))) {
+      cancelDuoApproach('');
+      return;
+    }
+    if (player.hasManualMoveInput) {
+      cancelDuoApproach('');
+      return;
+    }
+
+    // 同伴端：平滑走到相对落点 → 对齐朝向等待发起方触发动作（最多等 1.6s 自动退出）
+    if (st.role === 'partner') {
+      if (st.phase === 'walk') {
+        const distToDest = Math.hypot(st.destX - player.position.x, st.destZ - player.position.z);
+        const arrived = distToDest <= 0.34 || (!player.moveGoal && st.elapsed >= 0.14) || st.elapsed >= 2.2;
+        if (!arrived) return;
+        if (typeof player.clearMoveGoal === 'function') player.clearMoveGoal();
+        if (distToDest <= 0.55) {
+          const gyDest = typeof getGroundY === 'function' ? getGroundY(st.destX, st.destZ) : player.position.y;
+          player.position.x = st.destX;
+          player.position.z = st.destZ;
+          if (Number.isFinite(gyDest)) player.position.y = gyDest;
+          if (player.root) player.root.position.copy(player.position);
+        }
+        player.facingYaw = st.yaw;
+        if (player.human) player.human.rotation.y = st.yaw;
+        sendPos(false);
+        if (ws && ws.readyState === 1) {
+          sendWS({
+            t: 'duo_ready',
+            to: st.targetId,
+            kind: st.kind,
+            x: +player.position.x.toFixed(2),
+            z: +player.position.z.toFixed(2),
+          });
+        }
+        st.phase = 'ready';
+        st.elapsed = 0;
+        return;
+      }
+      if (st.phase === 'ready') {
+        player.facingYaw = st.yaw;
+        if (st.elapsed >= 1.6) {
+          _duoApproach = null;
+        }
+      }
+      return;
+    }
+
+    // 发起方端：平滑走向目标点，等同伴也到达相对点（或兜底走近同伴现位）后同步触发互动
+    if (st.phase === 'walk') {
+      const target = others.get(st.targetId);
+      if (!target || !target.inited) {
+        cancelDuoApproach('对方已离开，已取消互动');
+        return;
+      }
+      const distToTarget = Math.hypot((target.wx || 0) - player.position.x, (target.wz || 0) - player.position.z);
+      if (distToTarget > 8.8) {
+        cancelDuoApproach('距离太远，已取消互动');
+        return;
+      }
+      const distToDest = Math.hypot(st.destX - player.position.x, st.destZ - player.position.z);
+      if (!st.selfArrived && (distToDest <= 0.34 || (!player.moveGoal && st.elapsed >= 0.14) || st.elapsed >= 2.2)) {
+        st.selfArrived = true;
+        st.selfArrivedAt = st.elapsed;
+        if (typeof player.clearMoveGoal === 'function') player.clearMoveGoal();
+        if (distToDest <= 0.55) {
+          const gyDest = typeof getGroundY === 'function' ? getGroundY(st.destX, st.destZ) : player.position.y;
+          player.position.x = st.destX;
+          player.position.z = st.destZ;
+          if (Number.isFinite(gyDest)) player.position.y = gyDest;
+          if (player.root) player.root.position.copy(player.position);
+        }
+        player.facingYaw = st.yaw;
+        if (player.human) player.human.rotation.y = st.yaw;
+      }
+      if (!st.selfArrived) return;
+
+      const waitedAfterSelf = st.elapsed - st.selfArrivedAt;
+      // 真实等待同伴发回 duo_ready 到达信号（不再被本地 duoPosTarget 提前误判）；若同伴受阻/切后台，最多等 1.5s 后触发兜底
+      if (!st.partnerReady && waitedAfterSelf < 1.50 && st.elapsed < 2.8) {
+        player.facingYaw = st.yaw;
+        return;
+      }
+      const partnerDistToDest = Math.hypot((target.wx || 0) - st.partnerDestX, (target.wz || 0) - st.partnerDestZ);
+      if (st.partnerReady && partnerDistToDest > 0.16 && waitedAfterSelf < 1.75) {
+        player.facingYaw = st.yaw;
+        return;
+      }
+      // 若同伴未能到达（例如对方被障碍阻挡），发起方自动兜底走近同伴当前真实位置的相对落点
+      const curPairDist = Math.hypot((target.wx || 0) - player.position.x, (target.wz || 0) - player.position.z);
+      const wantGap = st.spec?.gap || 0.86;
+      if (!st.fallbackWalked && curPairDist > wantGap + 0.75) {
+        st.fallbackWalked = true;
+        st.selfArrived = false;
+        const dx = (target.wx || 0) - player.position.x;
+        const dz = (target.wz || 0) - player.position.z;
+        const d = Math.hypot(dx, dz) || 1;
+        if (st.spec?.mode === 'face') {
+          st.destX = +((target.wx || 0) - (dx / d) * wantGap).toFixed(2);
+          st.destZ = +((target.wz || 0) - (dz / d) * wantGap).toFixed(2);
+          st.yaw = +Math.atan2(dx, dz).toFixed(3);
+          st.partnerYaw = +Math.atan2(-dx, -dz).toFixed(3);
+        } else {
+          const sideSign = st.kind === 'hand_hold' && handHold.right !== 0 ? -1 : 1;
+          st.destX = +((target.wx || 0) - Math.cos(st.yaw) * wantGap * sideSign).toFixed(2);
+          st.destZ = +((target.wz || 0) + Math.sin(st.yaw) * wantGap * sideSign).toFixed(2);
+        }
+        st.partnerDestX = target.wx || st.partnerDestX;
+        st.partnerDestZ = target.wz || st.partnerDestZ;
+        if (typeof player.setMoveGoal === 'function') player.setMoveGoal(st.destX, st.destZ, false);
+        return;
+      }
+      if (curPairDist > 2.6) {
+        cancelDuoApproach('前方被阻挡，走近一点再发起互动吧');
+        return;
+      }
+      executeDuoInteraction(st, target);
+      return;
+    }
+
+    if (st.phase === 'pose' && st.kind === 'polaroid_selfie') {
+      player.facingYaw = st.yaw;
+      if (st.elapsed >= 0.90 && !st.flashFired) {
+        st.flashFired = true;
+        playEmoteSfx('polaroid_shutter', { dist: 0 });
+        emoteFx.spawnPolaroidFlash({
+          x: player.position.x,
+          y: player.position.y,
+          z: player.position.z,
+          yaw: st.yaw,
+        });
+        triggerScreenShutterFlash();
+      }
+      if (st.elapsed >= 1.50 && !st.modalOpened) {
+        st.modalOpened = true;
+        const p = st.meetPromise;
+        _duoApproach = null;
+        syncActionDockUI();
+        if (p) {
+          p.then(async (r) => {
+            const meet = r && r.meet ? r.meet : null;
+            if (!meet) throw new Error('未能生成合照，请稍后重试');
+            const rest = (friendsState.xhsMeets || []).filter((it) => Number(it.id) !== Number(meet.id));
+            friendsState.xhsMeets = [meet, ...rest].slice(0, 30);
+            if (isBladeOpen('friends') && friendsSubTab === 'list') renderFriendsBladeBody(false);
+            await xhsMeetCtrl.openModal(meet);
+          }).catch((e) => {
+            showBanner(e?.message || '生成合照失败，请稍后重试');
+          });
+        }
+      }
+    }
+  }
+
+  function handleRemoteSocialAct(m) {
+    const kind = String(m.kind || '').trim().toLowerCase();
+    const fromIsMe = myId != null && Number(m.from) === myId;
+    const toIsMe = myId != null && Number(m.to) === myId;
+    const remFrom = fromIsMe ? null : others.get(Number(m.from));
+    const remTo = toIsMe ? null : others.get(Number(m.to));
+    const paired = Number(m.to) > 0;
+    const spec = DUO_MEET_SPECS[kind] || null;
+
+    const fx = fromIsMe ? player.position.x : (Number.isFinite(Number(m.fx)) ? Number(m.fx) : (remFrom?.inited ? remFrom.wx : 0));
+    const fy = fromIsMe ? player.position.y : (remFrom?.inited ? (remFrom.gy ?? 0.08) : Number(m.fy) || 0.08);
+    const fz = fromIsMe ? player.position.z : (Number.isFinite(Number(m.fz)) ? Number(m.fz) : (remFrom?.inited ? remFrom.wz : 0));
+    const tx = toIsMe ? player.position.x : (Number.isFinite(Number(m.tx)) ? Number(m.tx) : (remTo?.inited ? remTo.wx : fx));
+    const ty = toIsMe ? player.position.y : (remTo?.inited ? (remTo.gy ?? 0.08) : Number(m.ty) || fy);
+    const tz = toIsMe ? player.position.z : (Number.isFinite(Number(m.tz)) ? Number(m.tz) : (remTo?.inited ? remTo.wz : fz));
+    const yaw = paired
+      ? Math.atan2(tx - fx, tz - fz)
+      : (fromIsMe ? player.facingYaw : (Number.isFinite(Number(m.yaw)) ? Number(m.yaw) : (remFrom?.yaw || 0)));
+
+    if (toIsMe && _duoApproach && _duoApproach.role === 'partner') {
+      if (player?.clearMoveGoal) player.clearMoveGoal();
+      _duoApproach = null;
+    }
+
+    const nowMs = performance.now();
+    if (kind === 'polaroid_selfie') {
+      const selfieYaw = Number.isFinite(Number(m.yaw)) ? Number(m.yaw) : yaw;
+      if (!fromIsMe && remFrom && remFrom.inited) {
+        remFrom.duoPosTarget = { x: fx, z: fz, yaw: selfieYaw, until: nowMs + 2550 };
+        remFrom.targetYaw = selfieYaw;
+        remFrom.action = 'polaroid_selfie';
+        remFrom.actionSeatMode = '';
+        remFrom.actionTime = 0;
+        const fromId = remFrom.id;
+        setTimeout(() => {
+          const curFrom = others.get(fromId);
+          const sx = curFrom?.inited ? curFrom.wx : fx;
+          const sy = curFrom?.inited ? (curFrom.gy ?? fy) : fy;
+          const sz = curFrom?.inited ? curFrom.wz : fz;
+          const distNow = Math.hypot(sx - player.position.x, sz - player.position.z);
+          emoteFx.spawnPolaroidFlash({ x: sx, y: sy, z: sz, yaw: selfieYaw });
+          playEmoteSfx('polaroid_shutter', { dist: distNow, maxDist: 22 });
+          if (toIsMe) triggerScreenShutterFlash();
+        }, 900);
+      }
+      if (paired && toIsMe && !player.hasManualMoveInput && !(player.isRiding && player.isRiding()) && !(patrolCtrl && (patrolCtrl.isSmoking() || patrolCtrl.isFainted() || patrolCtrl.isCarried()))) {
+        player.facingYaw = selfieYaw;
+        if (player.human) player.human.rotation.y = selfieYaw;
+        player.setAction?.('polaroid_selfie', { toggle: false, seatMode: 'partner' });
+      } else if (paired && remTo && remTo.inited) {
+        remTo.duoPosTarget = { x: tx, z: tz, yaw: selfieYaw, until: nowMs + 2550 };
+        remTo.targetYaw = selfieYaw;
+        remTo.action = 'polaroid_selfie';
+        remTo.actionSeatMode = 'partner';
+        remTo.actionTime = 0;
+      }
+      return;
+    }
+
+    // 发送者已在本地播放过视觉特效，此处仅对其他玩家/接收者触发避免双倍叠加
+    let remoteFxHandle = null;
+    if (!fromIsMe) {
+      const dist = Math.hypot((paired ? (fx + tx) * 0.5 : fx) - player.position.x, (paired ? (fz + tz) * 0.5 : fz) - player.position.z);
+      remoteFxHandle = playSocialActVisuals(kind, { fx, fy, fz, yaw, tx, ty, tz, paired, dist });
+    }
+
+    if (!fromIsMe && remFrom && remFrom.inited && kind === 'wish') {
+      remFrom.targetYaw = yaw;
+      remFrom.action = 'wish';
+      remFrom.actionSeatMode = 'world_fx';
+      remFrom.actionTime = 0;
+      remFrom.wishLanternTracker = remoteFxHandle;
+    }
+
+    // 双方与旁观者同步锁定高精相对站位、朝向彼此并播放成对双人动画（击掌同伴镜像举左手精准拍合）
+    const yawFrom = paired ? Math.atan2(tx - fx, tz - fz) : yaw;
+    const yawTo = paired ? Math.atan2(fx - tx, fz - tz) : yaw;
+    const holdMs = spec?.holdMs || 2400;
+    if (paired && !fromIsMe && remFrom && remFrom.inited && (kind === 'high_five' || kind === 'give_flower')) {
+      remFrom.duoPosTarget = { x: fx, z: fz, yaw: yawFrom, until: nowMs + holdMs };
+      remFrom.targetYaw = yawFrom;
+      remFrom.action = kind;
+      remFrom.actionSeatMode = '';
+      remFrom.actionTime = 0;
+    }
+    if (paired && toIsMe && !player.hasManualMoveInput && !(player.isRiding && player.isRiding()) && !(patrolCtrl && (patrolCtrl.isSmoking() || patrolCtrl.isFainted() || patrolCtrl.isCarried()))) {
+      player.facingYaw = yawTo;
+      if (player.human) player.human.rotation.y = yawTo;
+      if (kind === 'high_five') {
+        player.setAction?.('high_five', { toggle: false, seatMode: 'partner' });
+      }
+      const fromRemark = Number(m.fromUid) > 0 ? getFriendRemark(Number(m.fromUid)) : '';
+      const who = fromRemark || tr('同学');
+      const tipMap = {
+        high_five: `与 ${who} 击掌！`,
+        give_flower: `${who} 送了你一束花！`,
+        send_heart: `${who} 向你发射了心动爱心！`,
+      };
+      if (tipMap[kind]) showBanner(tr(tipMap[kind]), 2400);
+      if (Number(m.fromUid) > 0) recordPlayerInteraction(Number(m.fromUid), remFrom || null);
+    } else if (paired && remTo && remTo.inited) {
+      if (kind === 'high_five' || kind === 'give_flower') {
+        remTo.duoPosTarget = { x: tx, z: tz, yaw: yawTo, until: nowMs + holdMs };
+      }
+      remTo.targetYaw = yawTo;
+      if (kind === 'high_five') {
+        remTo.action = 'high_five';
+        remTo.actionSeatMode = 'partner';
+        remTo.actionTime = 0;
+      }
+    }
+  }
+
+  function syncActionDockUI() {
+    const rawCurAct = player.getAction ? player.getAction() : '';
+    const curAct = rawCurAct === 'call_react' ? '' : rawCurAct;
     const meta = getCharacterActionMeta(curAct);
-    if (actionDockEl) actionDockEl.classList.toggle('has-active', Boolean(meta));
+    const flyHold = !!(patrolCtrl && (patrolCtrl.isCarrying() || patrolCtrl.isCarried()));
+    const hhCount = getSelfHandCount();
+    const isHoldingHands = flyHold || hhCount > 0;
+    if (actionDockEl) actionDockEl.classList.toggle('has-active', Boolean(meta) || isHoldingHands);
     if (btnActionDockEl) {
       const lblEl = btnActionDockEl.querySelector('.action-handle-lbl');
       if (lblEl) {
-        const zh = meta ? meta.label : '动作';
+        const zh = isHoldingHands ? (hhCount > 0 ? `牵手 ${hhCount}/2` : '牵手中') : (meta ? meta.label : '动作');
         lblEl.dataset.i18nZh = zh;
         lblEl.textContent = tr(zh);
       }
     }
-    if (actionTrayOpen) renderActionTray();
+    if (actionTrayOpen && actionTrayEl) {
+      if (actionTrayEl.childElementCount === 0 || _actionTrayBuiltLang !== getLang()) {
+        renderActionTray();
+      } else {
+        // 就地刷新高亮态，绝不销毁正在长按蓄力的呼唤波纹按钮 DOM
+        actionTrayEl.querySelectorAll('.action-btn[data-action]').forEach((btn) => {
+          const aid = btn.dataset.action;
+          if (!aid || aid.startsWith('patrol_')) return;
+          if (aid === 'hand_hold') {
+            btn.classList.toggle('active', isHoldingHands);
+            btn.classList.toggle('is-no-target', !hasAvailableDuoPartner('hand_hold'));
+            const lbl = btn.querySelector('.action-btn-lbl');
+            const sub = btn.querySelector('.action-btn-sub');
+            const flyCarryLocked = !!(patrolCtrl && patrolCtrl.isCarryFlyLocked?.());
+            const flyCarryPartner = !!(patrolCtrl && patrolCtrl.isCarried() && patrolCtrl.state?.carryMode === 'fly');
+            if (lbl) {
+              lbl.textContent = flyCarryLocked
+                ? tr('带飞中')
+                : (flyCarryPartner
+                  ? tr('脱离')
+                  : (flyHold
+                    ? tr('松手')
+                    : (hhCount >= 2 ? tr('松手') : tr('牵手'))));
+            }
+            if (sub) {
+              sub.textContent = flyCarryLocked
+                ? tr('飞行中')
+                : (flyHold
+                  ? tr('同行中')
+                  : (hhCount >= 2 ? '2/2' : (hhCount === 1 ? '1/2' : '')));
+            }
+          } else {
+            btn.classList.toggle('active', curAct === aid || (aid === 'call_wave' && curAct === 'call_charge') || Boolean(_duoApproach && _duoApproach.kind === aid));
+            if (aid === 'high_five' || aid === 'polaroid_selfie') {
+              btn.classList.toggle('is-no-target', !hasAvailableDuoPartner(aid) && !(_duoApproach && _duoApproach.kind === aid));
+            }
+          }
+        });
+        syncPatrolActionButtons();
+      }
+    }
   }
-
-  let _patrolBtnRefs = null;
 
   function formatCompactActionTime(sec) {
     const s = Math.max(0, Math.ceil(Number(sec) || 0));
@@ -9745,24 +10452,17 @@ export function initCampusGameUI(opts) {
   function syncPatrolActionButtons() {
     if (!_patrolBtnRefs) return;
     const {
-      flyBtn, flySub, smokeBtn, smokeSub, bounceBtn, bounceSub, poundBtn, poundSub,
-      snowShovelBtn, snowShovelSub, snowCraftBtn, snowCraftSub, snowThrowBtn, snowThrowSub,
+      flyBtn, flySub, smokeBtn, smokeSub, poundBtn, poundSub,
     } = _patrolBtnRefs;
     if (patrolCtrl) {
       const st = patrolCtrl.state;
       const curAct = player.getAction ? player.getAction() : '';
       if (flyBtn && flySub) {
         const flying = patrolCtrl.isFlying();
-        const hasTime = st.flySec > 0.05;
         flyBtn.classList.toggle('active', flying);
-        flyBtn.classList.toggle('has-time', hasTime);
-        flyBtn.classList.toggle('is-empty', !hasTime);
-        flySub.textContent = hasTime
-          ? formatCompactActionTime(st.flySec)
-          : `${st.points % 5}/5`;
-        flyBtn.title = hasTime
-          ? `起飞（剩余 ${formatCompactActionTime(st.flySec)}，仅飞行时扣时，停飞暂停；当前能量 ${st.points} 点）`
-          : `暂无起飞时间！抓捕室外吸烟违纪满 5 点即可获得 1 分钟起飞时间（当前 ${st.points} 点）`;
+        flyBtn.classList.remove('has-time', 'is-empty');
+        flySub.textContent = '';
+        flyBtn.title = tr('起飞（随时自由起飞、无时长限制、有高度上限；空中不可中断，缓慢降落至地面或屋顶自动结束）');
       }
       if (smokeBtn && smokeSub) {
         const smoking = st.smokingRemSec > 0;
@@ -9774,92 +10474,131 @@ export function initCampusGameUI(opts) {
         else if (noSmoke) smokeSub.textContent = `禁${formatCompactActionTime(st.noSmokeRemSec)}`;
         else if (onCd) smokeSub.textContent = formatCompactActionTime(st.smokeCdRemSec);
         else smokeSub.textContent = '';
-        smokeBtn.title = tr('吸烟（CD 10分钟，读条15秒不可打断，完成后获3次捶地并附带1分钟烟味，周围10米同学会捂鼻；被抓将贴红牌举无烟校园牌3分钟且只能走路）');
-      }
-      if (bounceBtn && bounceSub) {
-        const bouncing = patrolCtrl.isBouncing();
-        const hasTime = st.bounceSec > 0.05;
-        bounceBtn.classList.toggle('active', bouncing);
-        bounceBtn.classList.toggle('has-time', hasTime);
-        bounceBtn.classList.toggle('is-empty', !hasTime);
-        bounceSub.textContent = hasTime
-          ? formatCompactActionTime(st.bounceSec)
-          : '0s';
-        bounceBtn.title = hasTime
-          ? tr(`弹跳 BUFF（剩余 ${formatCompactActionTime(st.bounceSec)}，仅开启时扣时，关闭暂停）`)
-          : tr('暂无弹跳 BUFF！提交 BUG 反馈或共创素材，被采纳即获 30 秒弹跳时间');
+        smokeBtn.title = tr('吸烟（CD 10分钟，读条15秒不可打断，完成后附带1分钟烟味，周围10米同学会捂鼻；被抓将贴红牌举无烟校园牌3分钟且只能走路）');
       }
       if (poundBtn && poundSub) {
         const pounding = curAct === 'pound';
-        const cnt = Math.max(0, Math.floor(st.poundCount || 0));
         poundBtn.classList.toggle('active', pounding);
-        poundBtn.classList.toggle('has-time', cnt > 0);
-        poundBtn.classList.toggle('is-empty', cnt <= 0 && !pounding);
-        poundSub.textContent = pounding ? tr('捶地中') : String(cnt);
-        poundBtn.title = cnt > 0
-          ? tr(`捶地（剩余 ${cnt} 次）：跪地不断捶打地面痛苦后悔`)
-          : tr('暂无「捶地」次数！完成一次室外「吸烟」动作即可获得 3 次');
+        poundBtn.classList.remove('has-time', 'is-empty');
+        poundSub.textContent = '';
+        poundBtn.title = tr('捶地：跪地不断捶打地面痛苦后悔');
       }
-    }
-    const sf = getSnowFightHudState ? getSnowFightHudState() : null;
-    if (snowShovelBtn && snowShovelSub) {
-      const shCd = sf ? (sf.shovelCdSec || 0) : 0;
-      const shTxt = shCd > 0 ? formatCompactActionTime(shCd) : '';
-      if (snowShovelSub.textContent !== shTxt) snowShovelSub.textContent = shTxt;
-      snowShovelBtn.classList.toggle('is-cooling', shCd > 0);
-      snowShovelBtn.title = shCd > 0
-        ? `铲雪人冷却中（剩余 ${formatCompactActionTime(shCd)}，CD 5 分钟）`
-        : '铲除挡在一级车行道上的雪人（CD 5 分钟）';
-    }
-    if (snowCraftBtn && snowCraftSub) {
-      const balls = sf ? sf.balls : 0;
-      const maxBalls = sf ? sf.maxBalls : 3;
-      const cdSec = sf ? sf.craftCdSec : 0;
-      const isCooling = balls < maxBalls && cdSec > 0;
-      const craftSubTxt = isCooling ? `${balls}/${maxBalls} · ${cdSec}s` : `${balls}/${maxBalls}`;
-      if (snowCraftSub.textContent !== craftSubTxt) snowCraftSub.textContent = craftSubTxt;
-      snowCraftBtn.classList.toggle('is-cooling', isCooling);
-      snowCraftBtn.classList.toggle('is-full', balls >= maxBalls);
-      snowCraftBtn.title = balls >= maxBalls
-        ? `雪球已满（${balls}/${maxBalls}），选中目标后点「扔雪球」`
-        : (isCooling
-          ? `搓雪球冷却中（${cdSec}s，当前 ${balls}/${maxBalls}）`
-          : `搓雪球（当前 ${balls}/${maxBalls}，30 秒 1 个，最多带 ${maxBalls} 个）`);
-    }
-    if (snowThrowBtn && snowThrowSub) {
-      const hasTgt = !!(sf && sf.hasTarget);
-      const balls = sf ? sf.balls : 0;
-      const maxBalls = sf ? sf.maxBalls : 3;
-      const throwSubTxt = `${balls}/${maxBalls}`;
-      if (snowThrowSub.textContent !== throwSubTxt) snowThrowSub.textContent = throwSubTxt;
-      snowThrowBtn.classList.toggle('has-target', hasTgt);
-      snowThrowBtn.classList.toggle('active', hasTgt && balls > 0);
-      snowThrowBtn.classList.toggle('is-empty', balls <= 0);
-      snowThrowBtn.title = balls <= 0
-        ? '暂无雪球，请先点击「搓雪球」'
-        : (hasTgt
-          ? `向选中目标扔雪球（当前 ${balls}/${maxBalls}）`
-          : `点击同学或行人选中目标后扔雪球（当前 ${balls}/${maxBalls}）`);
     }
   }
 
   function renderActionTray() {
     if (!actionTrayEl) return;
+    _actionTrayBuiltLang = getLang();
     const curAct = player.getAction ? player.getAction() : '';
+    const flyHold = !!(patrolCtrl && (patrolCtrl.isCarrying() || patrolCtrl.isCarried()));
+    const hhCount = getSelfHandCount();
+    const holdingAny = flyHold || hhCount > 0;
+    const actMap = new Map(CHARACTER_ACTIONS.map((a) => [a.id, a]));
     actionTrayEl.textContent = '';
-    for (const act of CHARACTER_ACTIONS) {
-      const b = el('button', `action-btn${curAct === act.id ? ' active' : ''}`);
+    _callBtnRefs = null;
+    _handHoldBtnRef = null;
+
+    // 全部 22 个动作按钮统一等宽等高 1 格（4 列网格，末尾空 2 格），与快捷短语框完全同尺寸零跳动
+    // 1) 呼唤波纹置顶第 1 格（单击波纹 / 长按 1s 蓄力超大波纹）
+    {
+      const callBtn = el('button', `action-btn action-btn-call${curAct === 'call_wave' || curAct === 'call_charge' ? ' active' : ''}`);
+      callBtn.type = 'button';
+      callBtn.dataset.action = 'call_wave';
+      callBtn.title = tr('单击原地轻跳发出呼唤，长按蓄力 1 秒松手发出大范围呼唤让远处同学感应微光');
+      const fill = el('span', 'action-call-fill');
+      const lbl = el('span', 'action-btn-lbl', tr('呼唤'));
+      const sub = el('span', 'action-btn-sub', tr('长按1s'));
+      callBtn.append(fill, lbl, sub);
+      callBtn.addEventListener('pointerdown', (e) => {
+        if (e.button !== undefined && e.button !== 0) return;
+        e.preventDefault();
+        e.stopPropagation();
+        startCallWaveCharge(e.pointerId ?? null);
+      });
+      callBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!_callCharge.active && performance.now() - _lastCallWaveFireAt > 300) {
+          fireCallWave(false);
+        }
+      });
+      callBtn.addEventListener('contextmenu', (e) => e.preventDefault());
+      actionTrayEl.appendChild(callBtn);
+      _callBtnRefs = { btn: callBtn, fill, sub };
+    }
+
+    // 2) 常规动作 + 可互动社交动作（击掌与牵手/更多交流共用暖粉互动色框并连续排列）
+    const interactiveIds = new Set(['high_five']);
+    const orderedIds = [
+      'sit', 'perform', 'dance', 'wave',
+      'clap', 'cheer', 'bow', 'sleep',
+      'laugh', 'shrug', 'sparkler', 'send_heart',
+      'wish', 'give_flower', 'high_five',
+    ];
+    for (let i = 0; i < orderedIds.length; i++) {
+      const act = actMap.get(orderedIds[i]);
+      if (!act) continue;
+      const isInteractive = interactiveIds.has(act.id);
+      const noDuoTarget = isInteractive && !hasAvailableDuoPartner(act.id);
+      const b = el('button', `action-btn${isInteractive ? ' action-btn-interactive' : ''}${noDuoTarget ? ' is-no-target' : ''}${curAct === act.id ? ' active' : ''}`);
       b.type = 'button';
       b.dataset.action = act.id;
-      b.title = tr(act.label);
-      b.append(
-        el('span', 'action-btn-lbl', tr(act.label)),
-      );
+      b.title = act.id === 'sparkler'
+        ? tr('放烟花（烟花棒）')
+        : (act.id === 'wish'
+          ? tr('许愿（放飞一个许愿灯）')
+          : (isInteractive ? tr(`${act.label}（双人动作，需靠近或选中另一位玩家）`) : tr(act.label)));
+      b.append(el('span', 'action-btn-lbl', tr(act.label)));
       b.onclick = (e) => {
         e.stopPropagation();
         triggerCharacterAction(act.id, { toggle: true });
       };
       actionTrayEl.appendChild(b);
+    }
+
+    // 3) 牵手（标准 1 格：与击掌同属双人暖粉框；必须有另一位真实玩家才可触发，最多牵两只手）
+    {
+      const noHoldTarget = !hasAvailableDuoPartner('hand_hold');
+      const holdBtn = el('button', `action-btn action-btn-interactive action-btn-hold${noHoldTarget ? ' is-no-target' : ''}${holdingAny ? ' active' : ''}`);
+      holdBtn.type = 'button';
+      holdBtn.dataset.action = 'hand_hold';
+      holdBtn.title = tr('靠近或选中另一位玩家牵手（最多同时牵两只手）；一人移动另一人跟随，两人同时移动则自动松手');
+      const flyCarryLocked = !!(patrolCtrl && patrolCtrl.isCarryFlyLocked?.());
+      const flyCarryPartner = !!(patrolCtrl && patrolCtrl.isCarried() && patrolCtrl.state?.carryMode === 'fly');
+      const holdLbl = el('span', 'action-btn-lbl', flyCarryLocked
+        ? tr('带飞中')
+        : (flyCarryPartner
+          ? tr('脱离')
+          : (flyHold
+            ? tr('松手')
+            : (hhCount >= 2 ? tr('松手') : tr('牵手')))));
+      const holdSub = el('span', 'action-btn-sub', flyCarryLocked
+        ? tr('飞行中')
+        : (flyHold
+          ? tr('同行中')
+          : (hhCount >= 2 ? '2/2' : (hhCount === 1 ? '1/2' : ''))));
+      holdBtn.append(holdLbl, holdSub);
+      holdBtn.onclick = (e) => {
+        e.stopPropagation();
+        triggerCharacterAction('hand_hold', { toggle: true });
+      };
+      actionTrayEl.appendChild(holdBtn);
+      _handHoldBtnRef = holdBtn;
+    }
+
+    // 4) 更多交流（拍立得并肩自拍：走到并肩拿出拍立得「啪」一下得到小红书双人合影与暗号）
+    {
+      const noPolaroidTarget = !hasAvailableDuoPartner('polaroid_selfie') && !(_duoApproach && _duoApproach.kind === 'polaroid_selfie');
+      const xhsActBtn = el('button', `action-btn action-btn-interactive action-btn-xhs${noPolaroidTarget ? ' is-no-target' : ''}${curAct === 'polaroid_selfie' || (_duoApproach && _duoApproach.kind === 'polaroid_selfie') ? ' active' : ''}`);
+      xhsActBtn.type = 'button';
+      xhsActBtn.dataset.action = 'polaroid_selfie';
+      xhsActBtn.title = tr('走到同学身旁并肩拿出拍立得自拍，啪一下生成合影与暗号');
+      xhsActBtn.append(el('span', 'action-btn-lbl', tr('更多交流')));
+      xhsActBtn.onclick = (e) => {
+        e.stopPropagation();
+        triggerCharacterAction('polaroid_selfie', { toggle: false });
+      };
+      actionTrayEl.appendChild(xhsActBtn);
     }
 
     // 玩法说明居中悬浮窗（起飞 / 吸烟 / 堆雪人 / 打雪仗各自独立精简，雪景说明纯文字无图标）
@@ -9879,68 +10618,30 @@ export function initCampusGameUI(opts) {
             <div class="patrol-rule-body">
               <div class="patrol-rule-pane" data-pane="fly">
                 <div class="patrol-rule-item">
-                  <div class="patrol-rule-tit">1. 攒能量点</div>
-                  <div class="patrol-rule-txt">认证同学靠近室外吸烟者点「抓捕」亮红牌 +1 点（禁行区开车抓捕已关闭，全校道路与广场均可自由骑行驾车）。</div>
+                  <div class="patrol-rule-tit">1. 自由起飞与降落</div>
+                  <div class="patrol-rule-txt">所有人随时可点击「起飞」升空，不限次数与时长（设有最高飞行高度限制）；空中飞行不可中断，须缓慢降落至地面或屋顶自动结束。</div>
                 </div>
                 <div class="patrol-rule-item">
-                  <div class="patrol-rule-tit">2. 满 5 点充能起飞</div>
-                  <div class="patrol-rule-txt">每满 5 点，点击左上角小地图下方点数即可充能 +60s 起飞时长。</div>
+                  <div class="patrol-rule-tit">2. 飞行与屋顶安全</div>
+                  <div class="patrol-rule-txt" id="patrol-rule-fly-ctrl">电脑按住 Space 升起、C / Ctrl 缓慢下降，手机按住「升起 / 下降」，触底自动落地；可停留在屋顶，离开高处屋顶边缘时将自动进入飞行缓慢下降；飞行中靠近同学可牵手带飞 1 人。</div>
                 </div>
                 <div class="patrol-rule-item">
-                  <div class="patrol-rule-tit">3. 飞行与牵手</div>
-                  <div class="patrol-rule-txt" id="patrol-rule-fly-ctrl">电脑按住 Space 升起、C / Ctrl 下降，手机按住「升起 / 下降」，触底自动落地；可上屋顶漫步，飞行中靠近同学可牵手带飞 1 人。</div>
-                </div>
-                <div class="patrol-rule-item">
-                  <div class="patrol-rule-tit">4. 金名与「校园卫士」</div>
-                  <div class="patrol-rule-txt">满 5 点解锁金名；满 50 点获「校园卫士」，骑电车变为执勤摩托（全场畅行、下车停留 1 分钟仅本人可骑回）。每次违纪扣除 5 点。</div>
+                  <div class="patrol-rule-tit">3. 金名与「校园卫士」</div>
+                  <div class="patrol-rule-txt">靠近室外吸烟者可点「抓捕」亮红牌并累计点数；满 5 点解锁金名，满 50 点获「校园卫士」，骑电车变为执勤摩托（全场畅行、下车停留 1 分钟仅本人可骑回）。每次违纪扣除 5 点。</div>
                 </div>
               </div>
               <div class="patrol-rule-pane" data-pane="smoke">
                 <div class="patrol-rule-item">
-                  <div class="patrol-rule-tit">1. 室外吸烟得捶地</div>
-                  <div class="patrol-rule-txt">仅限室外，冷却 10 分钟，持续 15 秒不可打断，吸完得 +3 次捶地动作次数。</div>
+                  <div class="patrol-rule-tit">1. 室外吸烟与烟味</div>
+                  <div class="patrol-rule-txt">仅限室外，冷却 10 分钟，持续 15 秒不可打断；吸完后会附带 1 分钟「烟味」状态，周围 10 米内的同学和行人都会自动捂着鼻子。</div>
                 </div>
                 <div class="patrol-rule-item">
-                  <div class="patrol-rule-tit">2. 烟味与捂鼻反应</div>
-                  <div class="patrol-rule-txt">吸完烟后会附带 1 分钟「烟味」状态，周围 10 米内的同学和行人都会自动捂着鼻子。</div>
+                  <div class="patrol-rule-tit">2. 被抓红牌处罚</div>
+                  <div class="patrol-rule-txt">吸烟属违纪，发起扣除 5 点；15 秒内被任意玩家亮红牌抓捕，将中断并脸贴红牌、举「无烟校园」牌 3 分钟（仅限走路）。</div>
                 </div>
                 <div class="patrol-rule-item">
-                  <div class="patrol-rule-tit">3. 被抓红牌处罚</div>
-                  <div class="patrol-rule-txt">吸烟属违纪，发起扣除 5 点；15 秒内被认证同学亮红牌抓捕，将中断并脸贴红牌、举「无烟校园」牌 3 分钟（仅限走路）。</div>
-                </div>
-                <div class="patrol-rule-item">
-                  <div class="patrol-rule-tit">4. 共创得弹跳与二段跳</div>
-                  <div class="patrol-rule-txt" id="patrol-rule-bounce-ctrl">提交 BUG 反馈、建议或共创素材被采纳后可获 +30s 弹跳时长；开启后脚底出现旋风气流，单按跳跃/空格一段跳，空中再按触发前空翻二段跳。</div>
-                </div>
-              </div>
-              <div class="patrol-rule-pane" data-pane="snowman">
-                <div class="patrol-rule-item">
-                  <div class="patrol-rule-tit">1. 放置与装扮</div>
-                  <div class="patrol-rule-txt">仅限学院路室外雪地。点击雪人可在旁边装扮眼镜、红/蓝围巾与礼帽/毛线帽，头顶署名显示 3 秒后渐隐。</div>
-                </div>
-                <div class="patrol-rule-item">
-                  <div class="patrol-rule-tit">2. 数量与时长</div>
-                  <div class="patrol-rule-txt">每人最多 5 个，堆第 6 个会融化第 1 个；每个存活 3 分钟。</div>
-                </div>
-              </div>
-              <div class="patrol-rule-pane" data-pane="snowshovel">
-                <div class="patrol-rule-item">
-                  <div class="patrol-rule-tit">1. 清理车行道</div>
-                  <div class="patrol-rule-txt">靠近挡在一级车行道上的雪人可点此铲除；自己堆的雪人在任意位置均可铲除。</div>
-                </div>
-                <div class="patrol-rule-item">
-                  <div class="patrol-rule-tit">2. 冷却时长</div>
-                  <div class="patrol-rule-txt">每次铲除雪人冷却 5 分钟。</div>
-                </div>
-              </div>
-              <div class="patrol-rule-pane" data-pane="snowball">
-                <div class="patrol-rule-item">
-                  <div class="patrol-rule-tit">1. 搓球与扔球</div>
-                  <div class="patrol-rule-txt">点「搓雪球」攒雪球（30 秒 1 个，最多带 3 个）；点击同学或行人脚底出现选择圈后，点「扔雪球」即可砸出（再点同一同学可打开个人主页加好友）。</div>
-                </div>
-                <div class="patrol-rule-item">
-                  <div class="patrol-rule-tit">2. 血条与昏倒</div>
-                  <div class="patrol-rule-txt">首次被砸显 5 格血条，30 秒回 1 格；归 0 昏倒，起身回满并带 10 秒保护。</div>
+                  <div class="patrol-rule-tit">3. 全员自由动作</div>
+                  <div class="patrol-rule-txt" id="patrol-rule-bounce-ctrl">「起飞」、「捶地」与空中二段跳均已全面开放，无需积攒次数或时长即可随时使用。</div>
                 </div>
               </div>
             </div>
@@ -9960,10 +10661,7 @@ export function initCampusGameUI(opts) {
         const selectPane = (tab) => {
           const titleMap = {
             fly: '起飞与执法',
-            smoke: '吸烟与捶地',
-            snowman: '堆雪人',
-            snowshovel: '铲雪人',
-            snowball: '打雪仗',
+            smoke: '无烟校园说明',
           };
           const useTab = Object.prototype.hasOwnProperty.call(titleMap, tab) ? tab : 'fly';
           const tEl = ov.querySelector('.patrol-rule-modal-title');
@@ -9976,16 +10674,16 @@ export function initCampusGameUI(opts) {
           const flyCtrlEl = ov.querySelector('#patrol-rule-fly-ctrl');
           if (flyCtrlEl) {
             const rawFlyCtrl = touchUI
-              ? '按住右侧「升起 / 下降」控制高度，触底自动落地；可上屋顶漫步，飞行中靠近同学可牵手带飞 1 人。'
-              : '电脑按住 Space 升起、C / Ctrl 下降，手机按住「升起 / 下降」，触底自动落地；可上屋顶漫步，飞行中靠近同学可牵手带飞 1 人。';
+              ? '按住右侧「升起 / 下降」控制高度，触底自动落地；可停留在屋顶，离开高处屋顶边缘时将自动进入飞行缓慢下降；飞行中靠近同学可牵手带飞 1 人。'
+              : '电脑按住 Space 升起、C / Ctrl 缓慢下降，手机按住「升起 / 下降」，触底自动落地；可停留在屋顶，离开高处屋顶边缘时将自动进入飞行缓慢下降；飞行中靠近同学可牵手带飞 1 人。';
             flyCtrlEl.dataset.i18nZh = rawFlyCtrl;
             flyCtrlEl.textContent = tr(rawFlyCtrl);
           }
           const bounceCtrlEl = ov.querySelector('#patrol-rule-bounce-ctrl');
           if (bounceCtrlEl) {
             const rawBounceCtrl = touchUI
-              ? '提交 BUG 反馈、建议或共创素材被采纳后可获 +30s 弹跳时长；开启后脚底出现旋风气流，点按「跳跃」一段跳，空中再点触发前空翻二段跳。'
-              : '提交 BUG 反馈、建议或共创素材被采纳后可获 +30s 弹跳时长；开启后脚底出现旋风气流，单按跳跃/空格一段跳，空中再按触发前空翻二段跳。';
+              ? '「起飞」、「捶地」与空中二段跳（点按「跳跃」空中再点）均已全面开放，无需积攒次数或时长即可随时使用。'
+              : '「起飞」、「捶地」与空中二段跳（按空格键空中再按）均已全面开放，无需积攒次数或时长即可随时使用。';
             bounceCtrlEl.dataset.i18nZh = rawBounceCtrl;
             bounceCtrlEl.textContent = tr(rawBounceCtrl);
           }
@@ -10043,93 +10741,36 @@ export function initCampusGameUI(opts) {
       patrolCtrl?.requestSmoke(player.isRiding && player.isRiding(), player.position.x >= 1100);
       syncPatrolActionButtons();
     }, 'smoke');
-    const bounce = mkPatrolBtn('patrol_bounce', '弹跳', 'patrol-bounce', () => {
-      patrolCtrl?.toggleBounce(player.isRiding && player.isRiding());
-      syncPatrolActionButtons();
-    });
     const pound = mkPatrolBtn('patrol_pound', '捶地', 'patrol-pound', () => {
       const already = (player.getAction ? player.getAction() : '') === 'pound';
       patrolCtrl?.requestPound(player.isRiding && player.isRiding(), already);
       syncPatrolActionButtons();
     });
 
+    actionTrayEl.classList.remove('has-snow-row');
     _patrolBtnRefs = {
       flyBtn: fly.btn, flySub: fly.sub,
       smokeBtn: smoke.btn, smokeSub: smoke.sub,
-      bounceBtn: bounce.btn, bounceSub: bounce.sub,
       poundBtn: pound.btn, poundSub: pound.sub,
     };
-    syncPatrolActionButtons();
-
-    // 第 4 行（限定雪景动作：堆雪人 / 铲雪人 / 搓雪球 / 扔雪球，4 列与上方严齐、无图标，均带「限定」角标 + 「!」玩法说明）
-    actionTrayEl.classList.add('has-snow-row');
-    const snowRow = el('div', 'action-snow-row');
-    const mkSnowBtn = (id, lblText, infoTopic, onClick, { withSub = false } = {}) => {
-      const b = el('button', 'action-btn action-btn-snow');
-      b.type = 'button';
-      b.dataset.action = id;
-      b.title = `${lblText}（限定）`;
-      const lbl = el('span', 'action-btn-lbl', tr(lblText));
-      const sub = withSub ? el('span', 'action-btn-timer', '') : null;
-      const badge = el('span', 'action-limited-badge', tr('限定'));
-      const info = el('span', 'patrol-info-dot', '!');
-      info.title = '玩法说明';
-      info.setAttribute('role', 'button');
-      info.setAttribute('aria-label', `${lblText}玩法说明`);
-      info.addEventListener('pointerdown', (e) => e.stopPropagation());
-      info.addEventListener('click', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        openPatrolRuleModal(infoTopic);
-      });
-      if (sub) b.append(lbl, sub, badge, info);
-      else b.append(lbl, badge, info);
-      b.onclick = (e) => {
-        e.stopPropagation();
-        onClick();
-      };
-      snowRow.appendChild(b);
-      return { btn: b, lbl, sub };
-    };
-    mkSnowBtn('snow_build', '堆雪人', 'snowman', () => {
-      if (typeof onBuildSnowman === 'function') onBuildSnowman();
-    });
-    const snowShovel = mkSnowBtn('snow_shovel', '铲雪人', 'snowshovel', () => {
-      if (typeof onShovelSnowman === 'function') {
-        onShovelSnowman();
-        syncPatrolActionButtons();
-      }
-    }, { withSub: true });
-    const snowCraft = mkSnowBtn('snow_craft', '搓雪球', 'snowball', () => {
-      if (typeof onCraftSnowball === 'function') {
-        onCraftSnowball();
-        syncPatrolActionButtons();
-      }
-    }, { withSub: true });
-    const snowThrow = mkSnowBtn('snow_throw', '扔雪球', 'snowball', () => {
-      if (typeof onThrowSnowball === 'function') {
-        const res = onThrowSnowball();
-        if (res === 'aim' && isMobileTouchUI()) setActionTrayOpen(false);
-        syncPatrolActionButtons();
-      } else if (typeof onSnowballAction === 'function') {
-        onSnowballAction();
-        syncPatrolActionButtons();
-      } else if (typeof onStartSnowballAim === 'function') {
-        if (onStartSnowballAim()) setActionTrayOpen(false);
-      }
-    }, { withSub: true });
-    actionTrayEl.appendChild(snowRow);
-    _patrolBtnRefs.snowShovelBtn = snowShovel.btn;
-    _patrolBtnRefs.snowShovelSub = snowShovel.sub;
-    _patrolBtnRefs.snowCraftBtn = snowCraft.btn;
-    _patrolBtnRefs.snowCraftSub = snowCraft.sub;
-    _patrolBtnRefs.snowThrowBtn = snowThrow.btn;
-    _patrolBtnRefs.snowThrowSub = snowThrow.sub;
     syncPatrolActionButtons();
   }
 
   function triggerCharacterAction(actionId, opts = { toggle: true }) {
     if (!player || player.qteLocked) return '';
+    if (player.isWishLocked && player.isWishLocked()) {
+      showBanner(tr('许愿放灯中，请目送灯升空'));
+      return '';
+    }
+    if (actionId === 'hand_hold' && patrolCtrl && (patrolCtrl.isCarrying() || patrolCtrl.isCarried())) {
+      if (patrolCtrl.isCarryFlyLocked?.()) {
+        showBanner(tr('飞行牵手中不可主动松手，可平稳降落或由对方主动脱离'));
+        return '';
+      }
+      patrolCtrl.stopCarry();
+      syncActionDockUI();
+      return '';
+    }
     if (patrolCtrl && (patrolCtrl.isSmoking() || patrolCtrl.isFainted() || patrolCtrl.isCarried())) {
       showBanner(tr('当前状态无法切换动作'));
       return '';
@@ -10146,14 +10787,226 @@ export function initCampusGameUI(opts) {
       patrolCtrl?.toggleFly(false);
       return patrolCtrl?.isFlying() ? 'fly' : '';
     }
+    if (patrolCtrl?.isFlying() && actionId !== 'hand_hold') {
+      showBanner(tr('飞行中不可中断，请缓慢降落至地面或屋顶'));
+      return '';
+    }
     if (actionId === 'pound') {
       const already = (player.getAction ? player.getAction() : '') === 'pound';
       patrolCtrl?.requestPound(false, already);
       return already ? '' : 'pound';
     }
-    if (patrolCtrl?.isFlying()) {
-      patrolCtrl.stopFlySilent();
+    if (actionId === 'call_wave') {
+      return fireCallWave(!!opts?.charged);
     }
+    if (actionId === 'hand_hold') {
+      const explicitTarget = opts?.targetEntry || null;
+      // 飞行携带中：领飞方不可主动松手，仅被牵方或地面模式可松手
+      if (patrolCtrl && (patrolCtrl.isCarrying() || patrolCtrl.isCarried())) {
+        if (patrolCtrl.isCarryFlyLocked?.()) {
+          showBanner(tr('飞行牵手中不可主动松手，可平稳降落或由对方主动脱离'));
+          return '';
+        }
+        patrolCtrl.stopCarry();
+        syncActionDockUI();
+        return '';
+      }
+      // 飞行中靠近或选中另一位玩家牵手带飞
+      if (patrolCtrl?.isFlying()) {
+        const selFly = explicitTarget || getSelectedRemoteTarget();
+        const flyTgt = selFly || patrolCtrl.findCarryableTarget(online.getRemoteList(), player.position.x, player.position.y, player.position.z);
+        if (flyTgt && ws && ws.readyState === 1) {
+          patrolCtrl.requestCarry(flyTgt.id, 'fly');
+          trackFeature('ui_action_emote');
+          return 'hand_hold';
+        }
+        showBanner(tr('靠近同学即可牵手带飞'));
+        return '';
+      }
+      const hhCnt = getSelfHandCount();
+      // 若当前选中的对象正是已牵手的同伴，再次点「牵手」即松开与 TA 的手
+      const selEntry = explicitTarget || getSelectedRemoteTarget();
+      if (selEntry && (handHold.left === selEntry.id || handHold.right === selEntry.id)) {
+        releaseHands(selEntry.id);
+        return '';
+      }
+      // 已牵满 2 只手：点击即松开
+      if (hhCnt >= 2 && !explicitTarget) {
+        releaseHands(0);
+        return '';
+      }
+      if (!ws || ws.readyState !== 1) {
+        if (hhCnt > 0) { releaseHands(0); return ''; }
+        showBanner(tr('联机未连接，无法牵手同行'));
+        syncActionDockUI();
+        return '';
+      }
+      const resolved = resolveDuoActionTarget('hand_hold', 6.5, explicitTarget);
+      if (resolved.target) {
+        return startDuoApproach('hand_hold', resolved.target);
+      }
+      // 已牵 1 只手且未选中其他目标：点击即松开当前这只手
+      if (hhCnt === 1 && !selEntry) {
+        releaseHands(0);
+        return '';
+      }
+      // 严格禁止单人原地触发牵手动作：没有第二位真实玩家时直接提示并拦截
+      showBanner(tr(resolved.reason || '需要靠近或选中另一位玩家才能牵手'));
+      syncActionDockUI();
+      return '';
+    }
+
+    // 更多交流（拍立得并肩自拍：双方相向走到并肩 → 举拍立得 → 啪一下闪光吐片 → 弹出小红书合影卡片并通知对方）
+    if (actionId === 'polaroid_selfie') {
+      if (_duoApproach && _duoApproach.kind === 'polaroid_selfie') return 'polaroid_selfie';
+      if (isGuestMode() || !hasServerSession) {
+        showBanner(tr('请先登录后使用更多交流'));
+        return '';
+      }
+      if (!ws || ws.readyState !== 1) {
+        showBanner(tr('联机未连接，无法发起更多交流'));
+        syncActionDockUI();
+        return '';
+      }
+      const resolved = resolveDuoActionTarget('polaroid_selfie', 6.5, opts?.targetEntry || null);
+      if (!resolved.target) {
+        showBanner(tr(resolved.reason || '请靠近或选中身旁一位同学，再发起更多交流'));
+        syncActionDockUI();
+        return '';
+      }
+      return startDuoApproach('polaroid_selfie', resolved.target);
+    }
+
+    // 击掌：严格双人互动动作，双方相向走到精准面对面相对位置后同步演出
+    const duoSocialActs = new Set(['high_five']);
+    if (duoSocialActs.has(actionId)) {
+      if (!ws || ws.readyState !== 1) {
+        showBanner(tr('联机未连接，无法触发双人动作'));
+        syncActionDockUI();
+        return '';
+      }
+      const resolved = resolveDuoActionTarget(actionId, 6.5, opts?.targetEntry || null);
+      if (!resolved.target) {
+        showBanner(tr(resolved.reason || '需要靠近或选中另一位玩家才能触发双人动作'));
+        syncActionDockUI();
+        return '';
+      }
+      return startDuoApproach(actionId, resolved.target);
+    }
+
+    // 许愿：单人自由施放，双手捧灯举起放飞一盏暖光孔明许愿灯（前5秒锁定移动，目光实时追随上升中的灯）并同步给周围在线玩家
+    if (actionId === 'wish') {
+      const next = player.setAction ? player.setAction('wish', { ...(opts || {}), toggle: false, seatMode: 'world_fx' }) : '';
+      if (next) {
+        trackFeature('ui_action_emote');
+        const px = player.position.x;
+        const py = player.position.y;
+        const pz = player.position.z;
+        const yaw = player.facingYaw || 0;
+        const lanternTracker = playSocialActVisuals('wish', {
+          fx: px, fy: py, fz: pz, yaw,
+          tx: px, ty: py, tz: pz,
+          paired: false, dist: 0,
+        });
+        if (player.setWishLanternTracker && lanternTracker) {
+          player.setWishLanternTracker(lanternTracker);
+        }
+        if (ws && ws.readyState === 1) {
+          sendWS({
+            t: 'social_act',
+            kind: 'wish',
+            to: 0,
+            fx: +px.toFixed(2),
+            fy: +py.toFixed(2),
+            fz: +pz.toFixed(2),
+            yaw: +yaw.toFixed(3),
+          });
+        }
+        showBanner(tr('许愿'));
+      }
+      syncActionDockUI();
+      return next;
+    }
+
+    // 送花：附近有选中或相邻同学时，双方先相向走到 1.04m 面对面递花；周围无人时仍支持单人原地捧花
+    if (actionId === 'give_flower') {
+      const prev = player.getAction ? player.getAction() : '';
+      if (prev === 'give_flower' && opts?.toggle !== false) {
+        player.clearAction?.();
+        syncActionDockUI();
+        return '';
+      }
+      if (ws && ws.readyState === 1) {
+        const resolved = resolveDuoActionTarget('give_flower', 6.5, opts?.targetEntry || null);
+        if (resolved.target) {
+          return startDuoApproach('give_flower', resolved.target);
+        }
+      }
+    }
+
+    // 送花 / 发射爱心：可单人自由施放；若已选中目标且在范围内则优先朝向选中玩家
+    const expressiveFxKinds = new Set(['give_flower', 'send_heart']);
+    if (expressiveFxKinds.has(actionId)) {
+      const prev = player.getAction ? player.getAction() : '';
+      const actOpts = actionId === 'send_heart' ? { ...(opts || {}), seatMode: 'world_fx' } : opts;
+      const next = player.setAction ? player.setAction(actionId, actOpts) : '';
+      if (next) {
+        trackFeature('ui_action_emote');
+        const px = player.position.x;
+        const py = player.position.y;
+        const pz = player.position.z;
+        let nearTarget = null;
+        const selEntry = getSelectedRemoteTarget();
+        const maxD = actionId === 'send_heart' ? 5.5 : 4.2;
+        if (selEntry && !selEntry.vehicleCtrl?.isCar && !selEntry.isPassenger && Math.abs((selEntry.gy ?? 0.08) - py) <= 2.0 && Math.hypot((selEntry.wx || 0) - px, (selEntry.wz || 0) - pz) <= maxD) {
+          nearTarget = selEntry;
+          faceWorldPoint(nearTarget.wx, nearTarget.wz);
+        } else if (actionId === 'send_heart') {
+          let bestScore = Infinity;
+          const fwdX = Math.sin(player.facingYaw || 0);
+          const fwdZ = Math.cos(player.facingYaw || 0);
+          for (const o of others.values()) {
+            if (!o || !o.inited || o.vehicleCtrl || o.isPassenger) continue;
+            if (Math.abs((o.gy ?? 0.08) - py) > 1.8) continue;
+            const dx = (o.wx || 0) - px;
+            const dz = (o.wz || 0) - pz;
+            const d = Math.hypot(dx, dz);
+            if (d > maxD) continue;
+            // 发射爱心优先朝正前方视野内的同学
+            const dot = d > 0.05 ? (dx * fwdX + dz * fwdZ) / d : 1;
+            const score = d * (dot >= 0.2 ? 0.65 : 1.35);
+            if (score < bestScore) { bestScore = score; nearTarget = o; }
+          }
+          if (nearTarget) faceWorldPoint(nearTarget.wx, nearTarget.wz);
+        }
+        playSocialActVisuals(actionId, {
+          fx: px, fy: py, fz: pz, yaw: player.facingYaw,
+          tx: nearTarget ? nearTarget.wx : px,
+          ty: nearTarget ? (nearTarget.gy ?? py) : py,
+          tz: nearTarget ? nearTarget.wz : pz,
+          paired: Boolean(nearTarget), dist: 0,
+        });
+        if (ws && ws.readyState === 1) {
+          sendWS({
+            t: 'social_act',
+            kind: actionId,
+            to: nearTarget ? nearTarget.id : 0,
+            fx: +px.toFixed(2),
+            fy: +py.toFixed(2),
+            fz: +pz.toFixed(2),
+            ...(nearTarget ? { tx: +nearTarget.wx.toFixed(2), ty: +(nearTarget.gy ?? py).toFixed(2), tz: +nearTarget.wz.toFixed(2) } : {}),
+          });
+        }
+        if (nearTarget && Number(nearTarget.userId) > 0) {
+          recordPlayerInteraction(nearTarget.userId, nearTarget);
+        }
+        const meta = getCharacterActionMeta(next);
+        if (meta && next !== prev) showBanner(tr(meta.label));
+      }
+      syncActionDockUI();
+      return next;
+    }
+
     const prev = player.getAction ? player.getAction() : '';
     const next = player.setAction ? player.setAction(actionId, opts) : '';
     if (next && next !== prev) {
@@ -10174,6 +11027,35 @@ export function initCampusGameUI(opts) {
   player.onActionChange = (act) => {
     syncActionDockUI();
     online.actionChanged(act);
+  };
+
+  player.onJump = (info) => {
+    if (!info || !ws || ws.readyState !== 1) return;
+    const kind = info.kind === 'double' ? 2 : (info.kind === 'skate_spin' ? 3 : 1);
+    const wx = Number.isFinite(info.x) ? +info.x.toFixed(2) : +player.position.x.toFixed(2);
+    const wy = Number.isFinite(info.y) ? +info.y.toFixed(2) : +player.position.y.toFixed(2);
+    const wz = Number.isFinite(info.z) ? +info.z.toFixed(2) : +player.position.z.toFixed(2);
+    const yaw = Number.isFinite(info.yaw) ? +info.yaw.toFixed(3) : +player.facingYaw.toFixed(3);
+    const vy = Number.isFinite(info.vy) ? +info.vy.toFixed(2) : (kind === 2 ? 6.4 : (kind === 3 ? 8.0 : 8.8));
+    const vx = Number.isFinite(info.vx) ? +info.vx.toFixed(2) : 0;
+    const vz = Number.isFinite(info.vz) ? +info.vz.toFixed(2) : 0;
+    const lead = Number(info.lead) < 0 ? -1 : 1;
+    const pkt = { t: 'jump_act', k: kind, lead, wx, wy, wz, yaw, vy };
+    if (Math.abs(vx) > 0.05 || Math.abs(vz) > 0.05) {
+      pkt.vx = vx;
+      pkt.vz = vz;
+    }
+    sendWS(pkt);
+    lastSentKey = '';
+    sendTick = 0;
+    sendPos(false);
+  };
+
+  player.onLand = () => {
+    if (!ws || ws.readyState !== 1) return;
+    lastSentKey = '';
+    sendTick = 0;
+    sendPos(false);
   };
 
   if (actionDockEl) {
@@ -10205,6 +11087,59 @@ export function initCampusGameUI(opts) {
     window.__campusActions = {
       list: () => CHARACTER_ACTIONS.map((a) => ({ id: a.id, icon: a.icon, label: a.label, key: a.key })),
       trigger: (id, opts) => triggerCharacterAction(id, opts || { toggle: false }),
+      callWave: (charged = false) => fireCallWave(!!charged),
+      startCallCharge: () => startCallWaveCharge(null),
+      finishCallCharge: () => finishCallWaveCharge(),
+      fxDebug: () => emoteFx.getDebugState(),
+      handHoldState: () => ({ left: handHold.left, right: handHold.right, anchorId: handHold.anchorId, moverId: handHold.moverId, chain: handHold.chain.slice(), count: getSelfHandCount() }),
+      selectedTarget: () => {
+        const sel = getSelectedRemoteTarget();
+        return sel ? { id: sel.id, wx: sel.wx, gy: sel.gy, wz: sel.wz } : null;
+      },
+      selectRemoteById: (id) => {
+        const o = others.get(Number(id));
+        return o ? selectRemoteTarget(o) : false;
+      },
+      clearSelectedRemote: () => clearSelectedRemoteTarget(),
+      selectRingInfo: () => ({
+        visible: !!selectRingMesh.visible,
+        x: selectRingMesh.position.x,
+        y: selectRingMesh.position.y,
+        z: selectRingMesh.position.z,
+      }),
+      othersInfo: () => [...others.values()].map((o) => ({
+        id: o.id, inited: !!o.inited, visible: !!o.mesh?.visible,
+        wx: o.wx, gy: o.gy, wz: o.wz, yaw: o.yaw || 0, targetYaw: o.targetYaw || 0,
+        action: o.action || '', actionSeatMode: o.actionSeatMode || '',
+        callReactTimer: o.callReactTimer || 0,
+        hl: o.patrol?.hl || 0, hr: o.patrol?.hr || 0,
+      })),
+      callWaveReactDebug: () => ({
+        activeWaves: activeCallWaves.length,
+        selfAct: player.getAction ? player.getAction() : '',
+        selfYaw: player.facingYaw || 0,
+        selfOverlayTimer: player._callReactTimer || 0,
+        dockLabel: btnActionDockEl?.querySelector?.('.action-handle-lbl')?.textContent?.trim() || '',
+      }),
+      polaroidState: () => (_duoApproach && _duoApproach.kind === 'polaroid_selfie' ? {
+        phase: _duoApproach.phase,
+        elapsed: +_duoApproach.elapsed.toFixed(3),
+        flashFired: !!_duoApproach.flashFired,
+        modalOpened: !!_duoApproach.modalOpened,
+        targetId: _duoApproach.targetId,
+      } : null),
+      duoState: () => (_duoApproach ? {
+        role: _duoApproach.role,
+        kind: _duoApproach.kind,
+        phase: _duoApproach.phase,
+        elapsed: +_duoApproach.elapsed.toFixed(3),
+        selfArrived: !!_duoApproach.selfArrived,
+        destX: _duoApproach.destX,
+        destZ: _duoApproach.destZ,
+        targetId: _duoApproach.targetId,
+      } : null),
+      releaseHands: (id = 0) => releaseHands(id),
+      setHandMoveInput: (m) => { if (typeof player.onHandHoldMoveInput === 'function') player.onHandHoldMoveInput(!!m); },
       stop: () => player.clearAction(),
       get: () => (player.getAction ? player.getAction() : ''),
       open: () => setActionTrayOpen(true),
@@ -10217,7 +11152,6 @@ export function initCampusGameUI(opts) {
   // ---- 账号本地状态同步 & AI 助手「肖肖学姐」子模块挂载 ----
   function loadAuthenticatedLocalState() {
     if (isGuestMode()) return;
-    loadRecentPmPartners();
     try {
       const rawSet = JSON.parse(scopedGetItem(LOCAL_SET_KEY) || '{}');
       Object.assign(settings, DEFAULT_SET, rawSet);
@@ -10238,7 +11172,13 @@ export function initCampusGameUI(opts) {
       if (!['day', 'sunset', 'night'].includes(settings.timePreset)) {
         settings.timePreset = 'day';
       }
-      settings.snowMode = rawSet.snowMode !== false;
+      if (!rawSet._defaultSunnyV4) {
+        settings.snowMode = false;
+        settings._defaultSunnyV4 = true;
+        saveSettings();
+      } else {
+        settings.snowMode = rawSet.snowMode === true;
+      }
       settings.follow = true;
       if (settings.speed === 'swift') settings.speed = 'fast';
       if (settings.speed !== 'slow' && settings.speed !== 'std' && settings.speed !== 'fast') settings.speed = 'std';
@@ -10258,12 +11198,8 @@ export function initCampusGameUI(opts) {
 
     try {
       const savedOutfit = JSON.parse(scopedGetItem(LOCAL_OUTFIT_KEY) || 'null');
-      if (savedOutfit && typeof savedOutfit === 'object' && typeof savedOutfit.hdCharId === 'number' && CAMPUS_13_OUTFITS[savedOutfit.hdCharId]) {
-        currentOutfit = buildCampusOutfit(savedOutfit.hdCharId, {
-          customHairColor: savedOutfit.customHairColor || '',
-          customShirtColor: savedOutfit.customShirtColor || '',
-          customPantsColor: savedOutfit.customPantsColor || '',
-        });
+      if (savedOutfit && typeof savedOutfit === 'object') {
+        currentOutfit = resolveCharacterCfgFromWardrobe(wardrobeFromLegacyOutfit(savedOutfit));
         player.setOutfit(currentOutfit);
       }
     } catch {}
@@ -10297,7 +11233,7 @@ export function initCampusGameUI(opts) {
     if (setProjection) setProjection(settings.projection, true);
     if (setViewMode) setViewMode(settings.viewMode, true);
     if (setClickMove) setClickMove(!!settings.clickMove, true);
-    if (setSnowEnabled) setSnowEnabled(settings.snowMode !== false, true);
+    if (setSnowEnabled) setSnowEnabled(settings.snowMode === true, true);
     syncCamPillsUI();
 
     currentOutfit = getCampusOutfitById(0);
@@ -10330,7 +11266,7 @@ export function initCampusGameUI(opts) {
     showSettings,
   });
 
-  // ESC 依次关闭弹窗、设置下拉、最左抽页、肖肖学姐聊天窗或社区；按 / 快速打开聊天并预填 / 私聊指令；按移动键自动关闭好友/个人抽页并立即自由移动
+  // ESC 依次关闭弹窗、设置下拉、最左抽页、肖肖学姐聊天窗或动作栏；按移动键自动关闭好友/个人抽页并立即自由移动
   window.addEventListener('keydown', (e) => {
     if (keybindCaptureHandler && keybindCaptureHandler(e)) return;
     if (openBlades.length > 0 && !modalOpen && !e.ctrlKey && !e.altKey && !e.metaKey && !e.isComposing && e.keyCode !== 229 && isDirectionKeyCode(e.code)) {
@@ -10341,17 +11277,6 @@ export function initCampusGameUI(opts) {
         (isBladeOpen('profile') && profileBladeMode === 'self-edit');
       if (!inEditable && !inBladeFormMode) {
         closeAllBlades();
-      }
-    }
-    if ((e.key === '/' || (e.code === 'Slash' && !e.shiftKey)) && !e.ctrlKey && !e.altKey && !e.metaKey) {
-      const ae = document.activeElement;
-      const inEditable = ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || ae.isContentEditable);
-      const mapOpen = !!document.getElementById('map-overlay')?.classList.contains('open');
-      if (!inEditable && !modalOpen && !isForumOpen() && !isXiaoxiaoOpen() && !isBladeBlockingCampus() && !mapOpen && !document.body.classList.contains('qte-active')) {
-        e.preventDefault();
-        e.stopPropagation();
-        openPrivateChatPrompt('');
-        return;
       }
     }
     if (e.key === 'Escape') {
@@ -10400,10 +11325,15 @@ export function initCampusGameUI(opts) {
   const _smokeSmellSources = [];
   let sendTick = 0;
 
-  function projectOverhead(dom, worldX, headY, worldZ, nameText, sayText, sayAlpha, signText, cam, viewW, viewH, pt = null, snowHp = 5) {
+  function projectOverhead(dom, worldX, headY, worldZ, ident, sayText, sayAlpha, signText, cam, viewW, viewH, pt = null, snowHp = 5) {
     const hasPatrolTag = !!(pt && (pt.dz || pt.ns || pt.sm || pt.gd || pt.p > 0));
     const showSnowHp = Number.isFinite(snowHp) && snowHp < 5;
-    const showAny = !!(nameText || (sayText && sayAlpha > 0) || signText || hasPatrolTag || showSnowHp);
+    const hasIdent = Boolean(
+      typeof ident === 'string'
+        ? ident
+        : (ident && (String(ident.remark || '').trim() || String(ident.suffix || '').trim()))
+    );
+    const showAny = !!(hasIdent || (sayText && sayAlpha > 0) || signText || hasPatrolTag || showSnowHp);
     if (!showAny) {
       dom.wrap.style.display = 'none';
       return;
@@ -10437,8 +11367,8 @@ export function initCampusGameUI(opts) {
     if (dom.status) {
       let stTxt = '';
       let stCls = 'oh-status';
-      if (pt?.dz) { stTxt = tr('💫 眩晕'); stCls = 'oh-status is-dizzy'; }
-      else if (pt?.sm) { stTxt = tr('🚬 吸烟中'); stCls = 'oh-status is-smoking'; }
+      if (pt?.dz) { stTxt = tr('眩晕'); stCls = 'oh-status is-dizzy'; }
+      else if (pt?.sm) { stTxt = tr('吸烟中'); stCls = 'oh-status is-smoking'; }
       if (stTxt) {
         dom.status.style.display = 'inline-flex';
         if (dom.status.className !== stCls) dom.status.className = stCls;
@@ -10459,13 +11389,40 @@ export function initCampusGameUI(opts) {
       }
     }
 
-    if (nameText) {
-      dom.nm.style.display = 'block';
-      const wantAlarm = !!(pt?.al || pt?.sm);
+    if (hasIdent) {
+      dom.nm.style.display = 'inline-flex';
+      dom.nm.style.alignItems = 'center';
+      dom.nm.style.gap = '4px';
+      const wantAlarm = !!pt?.sm;
       const wantGold = !wantAlarm && !!pt?.gn;
       dom.nm.classList.toggle('is-alarm', wantAlarm);
       dom.nm.classList.toggle('is-gold', wantGold);
-      if (dom.nm.textContent !== nameText) dom.nm.textContent = nameText;
+      if (typeof ident === 'string') {
+        const k = `T:${ident}`;
+        if (dom._identKey !== k) {
+          dom._identKey = k;
+          dom.nm.textContent = ident;
+        }
+      } else {
+        const rm = String(ident.remark || '').trim();
+        const suf = String(ident.suffix || '');
+        const k = `R:${rm}|${suf}`;
+        if (dom._identKey !== k) {
+          dom._identKey = k;
+          dom.nm.textContent = '';
+          if (rm) {
+            dom.nm.appendChild(createIdentityEl({
+              userId: Number(ident.userId || 0),
+              seed: '',
+              remark: rm,
+              isSelf: !!ident.isSelf,
+              isGuest: !!ident.isGuest,
+              size: 'overhead',
+            }));
+          }
+          if (suf) dom.nm.appendChild(document.createTextNode(suf));
+        }
+      }
     } else {
       dom.nm.style.display = 'none';
     }
@@ -10483,12 +11440,35 @@ export function initCampusGameUI(opts) {
       dom.sg.style.display = 'none';
     }
     if (sayText && sayAlpha > 0) {
-      dom.bub.style.display = 'block';
+      dom.bub.style.display = 'inline-flex';
       dom.bub.style.opacity = sayAlpha.toFixed(2);
-      if (dom.bub.textContent !== sayText) dom.bub.textContent = sayText;
+      if (dom._bubText !== sayText) {
+        dom._bubText = sayText;
+        dom._bubW = 0;
+        dom._bubH = 0;
+        if (dom.bubTxt) dom.bubTxt.textContent = sayText;
+        else dom.bub.textContent = sayText;
+        dom.bub.classList.toggle('has-cjk-punct-end', /[！？。，、：；]$/.test(String(sayText).trim()));
+      }
+      if (dom._bubW === 0) syncPlayerBubbleShape(dom);
     } else {
       dom.bub.style.display = 'none';
     }
+  }
+
+  // 取消火星文名字：所有人无默认名，仅好友已设备注（或同乘座位后缀）时显示头顶文字
+  function buildRemoteOverheadIdent(o, suffix = '') {
+    const uid = Number(o?.userId || 0);
+    const rm = isFriendUserId(uid) ? getFriendRemark(uid) : '';
+    if (!rm && !suffix) return null;
+    return {
+      userId: uid,
+      seed: '',
+      remark: rm,
+      isSelf: false,
+      isGuest: false,
+      suffix,
+    };
   }
 
   function calcSayAlpha(entry, now) {
@@ -10512,7 +11492,8 @@ export function initCampusGameUI(opts) {
     if (cam) cam.updateMatrixWorld();
 
     sendTick += dt;
-    if (sendTick >= 0.12) {
+    const posInterval = player._airborne ? 0.075 : 0.12;
+    if (sendTick >= posInterval) {
       sendTick = 0;
       sendPos(false);
     }
@@ -10532,7 +11513,7 @@ export function initCampusGameUI(opts) {
       if (player.setNoSmokeSign) player.setNoSmokeSign(patrolCtrl.isWalkOnly() && !(player.isRiding && player.isRiding()));
       if (player.setSmokeSmell) player.setSmokeSmell(patrolCtrl.hasSmell());
       if (player.setFlyActive) player.setFlyActive(patrolCtrl.isFlying());
-      player.bounceActive = patrolCtrl.isBouncing();
+      player.bounceActive = false;
       player.walkOnly = patrolCtrl.isWalkOnly();
       player.patrolLocked = patrolCtrl.isSmoking() || patrolCtrl.isFainted();
       // 兜底防昏倒/吸烟动作卡死：一旦服务端或本地倒计时归零，立刻解除 faint/smoke 动作恢复自由行动
@@ -10597,6 +11578,10 @@ export function initCampusGameUI(opts) {
     }
 
     // 远程联机 3D 玩家平滑插值 + 步态/骑行/驾车/交互动作/红牌/警车涂装/飞行高程/牵手同行动画（Pass 1）
+    const selfInDorm7 = player.position.x > 3600;
+    const selfDorm7FloorBase = selfInDorm7
+      ? (0.16 + Math.max(0, Math.min(6, Math.round((player.position.y - 0.16) / 3.2))) * 3.2)
+      : 0;
     const remotePassengers = [];
     const remoteCarried = [];
     for (const o of others.values()) {
@@ -10646,6 +11631,7 @@ export function initCampusGameUI(opts) {
               })
             : createRideableVehicleMesh({
                 isScooter: rideSpec.isScooter,
+                isKickScooter: !!rideSpec.isKickScooter,
                 colorHex: rideSpec.colorHex,
                 scale: 1.0,
                 policeLivery: wantPolice,
@@ -10676,24 +11662,193 @@ export function initCampusGameUI(opts) {
 
       const prevX = o.wx;
       const prevZ = o.wz;
-      const dx = o.targetX - o.wx;
-      const dz = o.targetZ - o.wz;
+      const elevHint = Number.isFinite(o.targetElev) ? o.targetElev : (Number.isFinite(o.elev) ? o.elev : null);
+      const prevGy = Number.isFinite(o.gy) ? o.gy : (getGroundY ? getGroundY(o.wx, o.wz, elevHint) : 0.08);
+      let goalX = o.targetX;
+      let goalZ = o.targetZ;
+      let goalYaw = o.targetYaw;
+      if (o.duoPosTarget) {
+        if (now < o.duoPosTarget.until && Math.hypot(o.targetX - o.duoPosTarget.x, o.targetZ - o.duoPosTarget.z) <= 3.6) {
+          goalX = o.duoPosTarget.x;
+          goalZ = o.duoPosTarget.z;
+          goalYaw = o.duoPosTarget.yaw;
+        } else {
+          o.duoPosTarget = null;
+        }
+      }
+      const dx = goalX - o.wx;
+      const dz = goalZ - o.wz;
       const dist = Math.hypot(dx, dz);
-      const step = Math.min(1, dt * 8.5);
-      o.wx += dx * step;
-      o.wz += dz * step;
+      if (o.jumpSimActive && !o.vehicleCtrl && !o.duoPosTarget && (Math.abs(o.jumpVx || 0) > 0.05 || Math.abs(o.jumpVz || 0) > 0.05)) {
+        // 跑动起跳/二段跳期间平滑积分水平惯性速度，并与新格网目标柔和收敛，消除 1.5m 格网阶梯跳变与倒拉
+        const decay = Math.exp(-3.6 * dt);
+        o.jumpVx *= decay;
+        o.jumpVz *= decay;
+        o.wx += o.jumpVx * dt;
+        o.wz += o.jumpVz * dt;
+        const remDx = goalX - o.wx;
+        const remDz = goalZ - o.wz;
+        const remDist = Math.hypot(remDx, remDz);
+        if (remDist > 1.8) {
+          const pull = Math.min(1, dt * 4.5);
+          o.wx += remDx * pull;
+          o.wz += remDz * pull;
+        }
+      } else {
+        const step = Math.min(1, dt * (o.duoPosTarget ? 10.5 : 8.5));
+        o.wx += dx * step;
+        o.wz += dz * step;
+      }
       const movedDist = Math.hypot(o.wx - prevX, o.wz - prevZ);
-      const baseGy = getGroundY ? getGroundY(o.wx, o.wz) : 0.08;
-      o.elev = (o.elev || 0) + ((o.targetElev || 0) - (o.elev || 0)) * Math.min(1, dt * 10);
-      const gy = (o.elev > baseGy + 0.15) ? o.elev : baseGy;
+      const dorm7AnchoredBase = (o.jumpSimActive && o.wx > 3600 && Number.isFinite(o.jumpBaseSupportY))
+        ? o.jumpBaseSupportY
+        : null;
+      const baseGy = dorm7AnchoredBase !== null
+        ? dorm7AnchoredBase
+        : (getGroundY ? getGroundY(o.wx, o.wz, elevHint) : 0.08);
+      const isRemFlyEarly = !o.vehicleCtrl && (o.action === 'fly' || !!o.patrol?.fl);
+      const isRemLockEarly = !o.vehicleCtrl && (o.action === 'smoke' || o.action === 'faint' || !!o.patrol?.sm || !!o.patrol?.dz);
+      const isRemBenchEarly = !o.vehicleCtrl && !isRemFlyEarly && !isRemLockEarly && isBenchSeatAction(o.action);
+      let remSupportY = baseGy;
+      if (o.jumpSimActive) {
+        if (dorm7AnchoredBase !== null) {
+          remSupportY = dorm7AnchoredBase;
+        } else {
+          const curSimY = Number.isFinite(o.jumpSimY) ? o.jumpSimY : baseGy;
+          const groundAtSim = getGroundY ? getGroundY(o.wx, o.wz, curSimY) : 0.08;
+          remSupportY = groundAtSim;
+          if (typeof getRoofSupportY === 'function' && curSimY > groundAtSim + 0.30) {
+            const roofY = getRoofSupportY(o.wx, o.wz, curSimY);
+            // 仅当远端玩家实际越过屋顶表面时才将屋顶作为落脚面，严禁上升擦边时被屋檐向上强吸
+            if (Number.isFinite(roofY) && roofY > groundAtSim && curSimY >= roofY - 0.18) {
+              remSupportY = roofY;
+            }
+          }
+        }
+      } else {
+        const supportProbeY = Math.max(prevGy, baseGy, o.targetElev || 0);
+        remSupportY = getRemoteSupportY(o.wx, o.wz, supportProbeY);
+      }
+
+      if (o.doubleJumpFxTimer > 0) o.doubleJumpFxTimer = Math.max(0, o.doubleJumpFxTimer - dt);
+      if (o.landSquash > 0) o.landSquash = Math.max(0, o.landSquash - dt);
+      if (o.skateSpinTimer > 0) o.skateSpinTimer = Math.max(0, o.skateSpinTimer - dt);
+
+      let gy = baseGy;
+      let remVelY = 0;
+      if (o.vehicleCtrl || isRemFlyEarly || isRemLockEarly || isRemBenchEarly) {
+        o.jumpSimActive = false;
+        o.jumpVy = 0;
+        o.jumpVx = 0;
+        o.jumpVz = 0;
+        o.jumpYaw = null;
+        o.jumpBaseSupportY = null;
+        o.jumpSimEndedMs = 0;
+        o.jumpCount = 0;
+        o.flipActive = false;
+        o.flipTime = 0;
+        o.doubleJumpFxTimer = 0;
+        o.airPeakElev = 0;
+        o.airWasFalling = false;
+        o.elev = (o.elev || 0) + ((o.targetElev || 0) - (o.elev || 0)) * Math.min(1, dt * 10);
+        gy = (o.elev > baseGy + 0.15) ? o.elev : baseGy;
+      } else if (o.jumpSimActive) {
+        if (o.flipActive) {
+          o.flipTime = (o.flipTime || 0) + dt;
+          if (o.flipTime >= (o.flipDur || 0.46)) o.flipActive = false;
+        }
+        const grav = 26.0;
+        o.jumpVy = Math.max(-36, (o.jumpVy || 0) - grav * dt);
+        o.jumpSimY = (o.jumpSimY || remSupportY) + o.jumpVy * dt;
+        // 正常 1.2s 内抛物线由真实重力全权积分（零滞后 s 包反拉卡顿）；仅长时高空坠落/特殊落点超 1.2s 后才温和融合权威高程
+        if (now - (o.lastJumpActMs || 0) > 1200 && o.targetElev > remSupportY + 0.45) {
+          o.jumpSimY += (o.targetElev - o.jumpSimY) * Math.min(1, dt * 3.0);
+        }
+        if (o.jumpSimY <= remSupportY && o.jumpVy <= 0) {
+          o.jumpSimY = remSupportY;
+          o.jumpVy = 0;
+          o.jumpVx = 0;
+          o.jumpVz = 0;
+          o.jumpYaw = null;
+          o.jumpBaseSupportY = null;
+          o.jumpSimActive = false;
+          o.jumpSimEndedMs = now;
+          o.jumpSimEndSupportY = remSupportY;
+          o.jumpCount = 0;
+          o.flipActive = false;
+          o.flipTime = 0;
+          o.skateSpinTimer = 0;
+          o.landSquash = 0.14;
+          o.airPeakElev = 0;
+          o.airWasFalling = false;
+        }
+        gy = o.jumpSimY;
+        o.elev = gy;
+        remVelY = o.jumpVy;
+      } else {
+        // 落地宽限窗（580ms）：jumpSim 已落地时屏蔽服务端尚未追平的旧峰值 elevDm，彻底根治落地后二次弹飞/浮空残影！
+        const inLandGrace = Boolean(o.jumpSimEndedMs && (now - o.jumpSimEndedMs) < 580);
+        if (o.jumpSimEndedMs && !inLandGrace) o.jumpSimEndedMs = 0;
+        const effTargetElev = (inLandGrace && (o.targetElev || 0) <= remSupportY + 2.65)
+          ? remSupportY
+          : (o.targetElev || 0);
+        const prevElev = o.elev || baseGy;
+        const elevLerp = (effTargetElev > remSupportY + 0.2 || prevElev > remSupportY + 0.2) ? 14 : 10;
+        o.elev = prevElev + (effTargetElev - prevElev) * Math.min(1, dt * elevLerp);
+        gy = (o.elev > baseGy + 0.15) ? o.elev : baseGy;
+        remVelY = (gy - prevGy) / Math.max(dt, 0.012);
+        if (o.flipActive) {
+          o.flipTime = (o.flipTime || 0) + dt;
+          if (o.flipTime >= (o.flipDur || 0.46)) o.flipActive = false;
+        }
+        // 兜底检测：仅在未收到近期 jump_act 且不在落地宽限期内，若远端玩家刚入视野就处于明显二次拔高态，才自动补播二段前空翻
+        const canFallbackFlip = !inLandGrace && (now - (o.lastJumpActMs || 0)) > 1200 && (!o.jumpSimEndedMs || (now - o.jumpSimEndedMs) > 650);
+        if (canFallbackFlip && gy > remSupportY + 0.28) {
+          if (gy > (o.airPeakElev || 0)) o.airPeakElev = gy;
+          if (gy < (o.airPeakElev || 0) - 0.16) o.airWasFalling = true;
+          const surgeAboveFirst = effTargetElev > remSupportY + 1.65;
+          const reClimbInAir = o.airWasFalling && effTargetElev > gy + 0.42;
+          if ((surgeAboveFirst || reClimbInAir) && !o.flipActive && (now - (o.lastFallbackFlipMs || 0)) > 900) {
+            o.flipActive = true;
+            o.flipTime = 0;
+            o.flipDur = 0.46;
+            o.doubleJumpFxTimer = 0.38;
+            o.lastFallbackFlipMs = now;
+            o.airWasFalling = false;
+          }
+        } else {
+          o.airPeakElev = 0;
+          o.airWasFalling = false;
+          o.flipActive = false;
+          o.flipTime = 0;
+        }
+      }
+
       o.gy = gy;
+      // 7 公寓 1F–7F 独立楼层隔离：按远端玩家的起跳/支承楼层判断同层，同层二段跳到 2.4m 高空绝不会误隐身
+      if (selfInDorm7 && o.wx > 3600) {
+        const remFloorRefY = (o.jumpSimActive && Number.isFinite(o.jumpBaseSupportY))
+          ? o.jumpBaseSupportY
+          : gy;
+        const otherFloor = Math.abs(remFloorRefY - selfDorm7FloorBase) > 2.15 && Math.abs(remFloorRefY - player.position.y) > 2.15;
+        if (otherFloor) {
+          o.mesh.visible = false;
+          if (o.domEl?.wrap) o.domEl.wrap.style.display = 'none';
+          continue;
+        }
+        if (!o.vehicleCtrl?.isCar) o.mesh.visible = true;
+      }
       o.mesh.position.set(o.wx, gy, o.wz);
-      const moveYaw = dist > 0.12 ? Math.atan2(dx, dz) : o.targetYaw;
-      const nextYaw = smoothYaw(o.yaw, moveYaw, dt * (o.vehicleCtrl?.isCar ? 7.5 : 12));
+      o.mesh.userData.shadowGroundY = (o.vehicleCtrl || isRemBenchEarly) ? gy : remSupportY;
+      const moveYaw = (o.jumpSimActive && Number.isFinite(o.jumpYaw))
+        ? o.jumpYaw
+        : (dist > 0.12 ? Math.atan2(dx, dz) : goalYaw);
+      const nextYaw = smoothYaw(o.yaw, moveYaw, dt * (o.vehicleCtrl?.isCar ? 7.5 : (o.jumpSimActive ? 22 : 14)));
 
       const limbs = o.mesh.userData.limbs;
       let remHeadOff = 0;
       if (o.vehicleCtrl) {
+        updateBounceFootFx(o.mesh, false, dt);
         let dYaw = nextYaw - o.yaw;
         while (dYaw > Math.PI) dYaw -= Math.PI * 2;
         while (dYaw < -Math.PI) dYaw += Math.PI * 2;
@@ -10716,23 +11871,32 @@ export function initCampusGameUI(opts) {
           o.mesh.rotation.set(0, o.yaw, o.steerLean);
           o.vehicleCtrl.group.position.set(o.wx, gy, o.wz);
           o.vehicleCtrl.group.rotation.set(0, o.yaw, o.steerLean);
-          if (!o.vehicleCtrl.isScooter && movedDist > 0.002) {
+          if (!o.vehicleCtrl.isScooter && !o.vehicleCtrl.isKickScooter && movedDist > 0.002) {
             o.rideCrank = ((o.rideCrank || 0) + movedDist * 3.1) % (Math.PI * 200);
           }
           o.vehicleCtrl.updateMotion(movedDist, o.rideCrank || 0);
           applyRidePose(limbs, o.vehicleCtrl.isScooter, o.rideCrank || 0, o.speedRatio, {
             steerLean: o.steerLean,
+            isKickScooter: !!o.vehicleCtrl.isKickScooter,
             isSilhouette: false,
           });
-          remHeadOff = getActionHeadOffset(o.vehicleCtrl.isScooter ? 'ride_scooter' : 'ride_bike');
+          remHeadOff = getActionHeadOffset(
+            o.vehicleCtrl.isKickScooter ? 'ride_kickscooter' : (o.vehicleCtrl.isScooter ? 'ride_scooter' : 'ride_bike')
+          );
         }
       } else {
         o.mesh.visible = true;
         o.yaw = nextYaw;
         o.mesh.rotation.set(0, o.yaw, 0);
-        const isRemFly = o.action === 'fly' || !!o.patrol?.fl;
-        const isRemLockAct = o.action === 'smoke' || o.action === 'faint' || !!o.patrol?.sm || !!o.patrol?.dz;
+        const isRemFly = isRemFlyEarly;
+        const isRemLockAct = isRemLockEarly;
         const isRemSkate = o.action === 'skate';
+        const isRemBench = isRemBenchEarly;
+        const isRemAirborne = !isRemFly && !isRemLockAct && !isRemBench && (o.jumpSimActive || o.flipActive || gy > remSupportY + 0.22);
+        updateBounceFootFx(o.mesh, !!(o.doubleJumpFxTimer > 0 && isRemAirborne), dt, {
+          airborne: isRemAirborne,
+          flipActive: !!o.flipActive,
+        });
         if (!isRemSkate) setIceSkatesVisible(limbs, false);
         if (isRemFly) {
           o.actionTime = (o.actionTime || 0) + dt;
@@ -10743,6 +11907,31 @@ export function initCampusGameUI(opts) {
           const lAct = (o.patrol?.dz || o.action === 'faint') ? 'faint' : 'smoke';
           applyActionPose(limbs, lAct, o.actionTime, { isSilhouette: false });
           remHeadOff = getActionHeadOffset(lAct);
+        } else if (isRemBench) {
+          const seat = getBenchSeatById(activeCampusId, o.action);
+          if (seat) {
+            o.wx = seat.wx;
+            o.wz = seat.wz;
+            o.gy = seat.wy;
+            o.yaw = seat.facingYaw;
+            o.mesh.position.set(seat.wx, seat.wy, seat.wz);
+            o.mesh.userData.shadowGroundY = seat.wy;
+            o.mesh.rotation.set(0, seat.facingYaw, 0);
+          }
+          o.actionTime = (o.actionTime || 0) + dt;
+          applyActionPose(limbs, 'sit', o.actionTime, { seatMode: 'bench', isSilhouette: false });
+          remHeadOff = getActionHeadOffset('sit', 'bench');
+        } else if (isRemAirborne) {
+          setIceSkatesVisible(limbs, isRemSkate);
+          applyAirbornePose(limbs, {
+            velY: remVelY,
+            jumpLeadSide: o.jumpLeadSide || 1,
+            skateSpinTimer: o.skateSpinTimer || 0,
+            skateSpinDur: o.skateSpinDur || 0.56,
+            flipActive: !!o.flipActive,
+            flipTime: o.flipTime || 0,
+            flipDur: o.flipDur || 0.46,
+          });
         } else if (isRemSkate) {
           o.actionTime = (o.actionTime || 0) + dt;
           applyActionPose(limbs, 'skate', o.actionTime, { isSilhouette: false });
@@ -10750,19 +11939,66 @@ export function initCampusGameUI(opts) {
         } else if (dist > 0.08) {
           o.walkPhase += dt * 9.5;
           applyStridePose(limbs, o.walkPhase, 0.62, dist > 3.5);
+          if (o.landSquash > 0) {
+            const lk = Math.sin(Math.min(1, o.landSquash / 0.14) * Math.PI * 0.5);
+            limbs.bodyRoot.position.y -= 0.08 * lk;
+          }
         } else if (o.action) {
           o.actionTime = (o.actionTime || 0) + dt;
-          applyActionPose(limbs, o.action, o.actionTime, { isSilhouette: false });
-          remHeadOff = getActionHeadOffset(o.action);
+          const rMeta = getCharacterActionMeta(o.action);
+          if (rMeta && !rMeta.loop && rMeta.duration > 0 && o.actionTime >= rMeta.duration) {
+            o.action = '';
+            o.actionTime = 0;
+            o.actionSeatMode = '';
+            resetNeutralPose(limbs);
+          } else {
+            let remPoseOpts = { seatMode: (o.action === 'send_heart' || o.action === 'wish') ? 'world_fx' : (o.actionSeatMode || ''), isSilhouette: false };
+            if (o.action === 'wish' && o.wishLanternTracker && typeof o.wishLanternTracker.getWorldPos === 'function' && o.wishLanternTracker.isActive?.()) {
+              const lp = o.wishLanternTracker.getWorldPos();
+              if (lp && Number.isFinite(lp.x) && Number.isFinite(lp.y) && Number.isFinite(lp.z)) {
+                const ldx = lp.x - o.wx;
+                const ldz = lp.z - o.wz;
+                const cy = Math.cos(o.yaw);
+                const sy = Math.sin(o.yaw);
+                const locX = ldx * cy - ldz * sy;
+                const locZ = ldx * sy + ldz * cy;
+                const dy = lp.y - (gy + 1.48);
+                const horiz = Math.max(0.32, Math.hypot(locX, locZ));
+                remPoseOpts = {
+                  ...remPoseOpts,
+                  gazePitch: Math.max(-0.82, Math.min(0.24, -Math.atan2(dy, horiz))),
+                  gazeYaw: Math.max(-0.56, Math.min(0.56, Math.atan2(locX, Math.max(0.18, locZ)))),
+                };
+              }
+            }
+            applyActionPose(limbs, o.action, o.actionTime, remPoseOpts);
+            remHeadOff = getActionHeadOffset(o.action, o.actionSeatMode || '');
+          }
+        } else if (o.landSquash > 0) {
+          const lk = Math.sin(Math.min(1, o.landSquash / 0.14) * Math.PI * 0.5);
+          applyLandSquashPose(limbs, lk);
         } else {
           resetNeutralPose(limbs);
         }
+        const remHandSides = getRemoteHandSides(o);
         if (o.patrol?.cl > 0) {
           applyHandHoldOverlay(limbs, 'leader', isRemFly);
+        } else if (remHandSides) {
+          applyHandHoldOverlay(limbs, remHandSides, false);
         } else if (o.patrol?.ns) {
           applyHoldNoSmokeSignOverlay(limbs);
         } else if (!isRemFly && !isRemLockAct && !o.action && isNearOtherSmell(o.id, o.wx, gy, o.wz, o.wx >= 1100)) {
           applyNoseCoverOverlay(limbs, now * 0.001 + (Number(o.id) % 13) * 0.7);
+        }
+        if (o.callReactTimer > 0) {
+          o.callReactTimer = Math.max(0, o.callReactTimer - dt);
+          if (o.action !== 'call_react' && !isRemFly && !isRemLockAct && !o.patrol?.ns) {
+            applyCallReactOverlay(limbs, o.callReactTimer, o.callReactDur || 0.95, {
+              charged: !!o.callReactCharged,
+              skipRightArm: o.patrol?.cl > 0 || remHandSides === 'right' || remHandSides === 'both',
+              skipLeftArm: remHandSides === 'left' || remHandSides === 'both',
+            });
+          }
         }
         if (o.snowHitTimer > 0) {
           o.snowHitTimer = Math.max(0, o.snowHitTimer - dt);
@@ -10773,12 +12009,13 @@ export function initCampusGameUI(opts) {
       }
 
       const sayA = calcSayAlpha(o, now);
-      let remoteDispName = (o.name && o.name !== '访客') ? o.name : tr('访客');
-      if (o.vehicleCtrl && o.carSeatCount > 1) {
-        remoteDispName = `${remoteDispName} (${o.carSeatCount}/${o.carMaxSeats || (o.vehicleCtrl.isCar ? 4 : 2)})`;
-      }
+      const seatSuffix = (o.vehicleCtrl && o.carSeatCount > 1)
+        ? ` (${o.carSeatCount}/${o.carMaxSeats || (o.vehicleCtrl.isCar ? 4 : 2)})`
+        : '';
+      const remoteIdent = buildRemoteOverheadIdent(o, seatSuffix);
       const remSignOff = (o.patrol?.ns && !o.vehicleCtrl) ? 0.56 : 0;
-      projectOverhead(o.domEl, o.wx, gy + 2.02 + remHeadOff + remSignOff, o.wz, remoteDispName, o.say, sayA, o.sign, cam, viewW, viewH, o.patrol, o.snowHp ?? 5);
+      const remY = Number.isFinite(o.gy) ? o.gy : gy;
+      projectOverhead(o.domEl, o.wx, remY + 1.78 + remHeadOff + remSignOff, o.wz, remoteIdent, o.say, sayA, o.sign, cam, viewW, viewH, o.patrol, o.snowHp ?? 5);
     }
 
     // Pass 2B：更新手拉手被携带远端同伴（紧贴领航者右手边 0.62m 同步起飞/弹跳）
@@ -10812,11 +12049,13 @@ export function initCampusGameUI(opts) {
       }
       const sayA = calcSayAlpha(o, now);
       if (ldr) {
-        const px = ldr.wx + Math.cos(ldr.yaw) * 0.62;
-        const pz = ldr.wz - Math.sin(ldr.yaw) * 0.62;
+        updateBounceFootFx(o.mesh, false, dt);
+        const px = ldr.wx + Math.cos(ldr.yaw) * 0.68;
+        const pz = ldr.wz - Math.sin(ldr.yaw) * 0.68;
         o.wx = px; o.wz = pz; o.gy = ldr.gy; o.yaw = ldr.yaw;
         o.mesh.visible = true;
         o.mesh.position.set(px, ldr.gy, pz);
+        o.mesh.userData.shadowGroundY = getRemoteSupportY(px, pz, ldr.gy);
         o.mesh.rotation.order = 'XYZ';
         o.mesh.rotation.set(0, ldr.yaw, 0);
         const limbs = o.mesh.userData.limbs;
@@ -10831,8 +12070,8 @@ export function initCampusGameUI(opts) {
           resetNeutralPose(limbs);
           applyHandHoldOverlay(limbs, 'partner', false);
         }
-        const remoteDispName = (o.name && o.name !== '访客') ? o.name : tr('访客');
-        projectOverhead(o.domEl, px, ldr.gy + 2.02 + (ldr.isFly ? 0.16 : 0), pz, remoteDispName, o.say, sayA, o.sign, cam, viewW, viewH, o.patrol, o.snowHp ?? 5);
+        const remoteIdent = buildRemoteOverheadIdent(o, '');
+        projectOverhead(o.domEl, px, ldr.gy + 1.78 + (ldr.isFly ? 0.16 : 0), pz, remoteIdent, o.say, sayA, o.sign, cam, viewW, viewH, o.patrol, o.snowHp ?? 5);
       } else {
         o.mesh.visible = false;
         if (o.domEl?.wrap) o.domEl.wrap.style.display = 'none';
@@ -10844,12 +12083,189 @@ export function initCampusGameUI(opts) {
       const ldr = others.get(patrolCtrl.state.carriedById);
       if (ldr && ldr.inited) {
         const yaw = ldr.yaw || 0;
-        const px = ldr.wx + Math.cos(yaw) * 0.62;
-        const pz = ldr.wz - Math.sin(yaw) * 0.62;
+        const px = ldr.wx + Math.cos(yaw) * 0.68;
+        const pz = ldr.wz - Math.sin(yaw) * 0.68;
         const py = ldr.gy ?? 0.08;
         const ldrFly = !!(ldr.patrol?.fl || ldr.action === 'fly');
-        const ldrMov = Math.hypot((ldr.targetX || ldr.wx) - ldr.wx, (ldr.targetZ || ldr.wz) - ldr.wz) > 0.08;
-        player.syncCarryTransform(px, py, pz, yaw, ldrFly, ldr.walkPhase || 0, ldrMov);
+        const selfSnowOn = !!(getSnowEnabled && getSnowEnabled());
+        const blockedWater = !ldrFly && !selfSnowOn && (isRemoteEntryOnIce(ldr) || (isBlocked && isBlocked(px, pz, 0.14, py)));
+        if (blockedWater) {
+          patrolCtrl.stopCarry();
+          if (rescueToDryShore) rescueToDryShore(player.position.x, player.position.z, '未开启下雪模式无法上冰滑冰，已留在岸边');
+        } else {
+          const ldrMov = Math.hypot((ldr.targetX || ldr.wx) - ldr.wx, (ldr.targetZ || ldr.wz) - ldr.wz) > 0.08;
+          player.syncCarryTransform(px, py, pz, yaw, ldrFly, ldr.walkPhase || 0, ldrMov);
+        }
+      }
+    }
+
+    // Pass 2C：自由双向牵手链（最多 2 只手）60FPS 并肩对齐与跟走同步（含下雪冰面双人同雪校验：未开雪景留在岸边）
+    {
+      const selfHhCnt = getSelfHandCount();
+      const selfSnowOn = !!(getSnowEnabled && getSnowEnabled());
+      const selfOnIceNow = !!(selfSnowOn && (player.skating || (isOnFrozenIce && isOnFrozenIce(player.position.x, player.position.z, player.position.y))));
+      if (selfHhCnt > 0) {
+        player.handHoldSides = getSelfHandSides();
+        const anchorId = handHold.moverId || handHold.anchorId || 0;
+        const myIdx = handHold.chain.indexOf(myId);
+        const ancIdx = handHold.chain.indexOf(anchorId);
+        if (anchorId > 0 && anchorId !== myId && myIdx >= 0 && ancIdx >= 0) {
+          const anc = others.get(anchorId);
+          if (anc && anc.inited) {
+            const offset = myIdx - ancIdx;
+            const yaw = anc.yaw || 0;
+            let px = anc.wx + Math.cos(yaw) * (0.68 * offset);
+            let pz = anc.wz - Math.sin(yaw) * (0.68 * offset);
+            const py = anc.gy ?? 0.08;
+            const ancMoving = handHold.moverId === anchorId || Math.hypot((anc.targetX || anc.wx) - anc.wx, (anc.targetZ || anc.wz) - anc.wz) > 0.06;
+            const ancInWaterForNonSnow = !selfSnowOn && (
+              isRemoteEntryOnIce(anc) ||
+              (isBlocked && isBlocked(anc.wx, anc.wz, 0.12, py))
+            );
+            if (ancInWaterForNonSnow) {
+              // 领走方已上冰，但本机未开启下雪模式：绝不跟入水面，停留在岸边并释放牵手！
+              player.handHoldFollower = false;
+              if (now - handHold.lastIceReleaseAt > 600) {
+                handHold.lastIceReleaseAt = now;
+                if (ws && ws.readyState === 1) sendWS({ t: 'hh_release', reason: 'ice_no_snow' });
+                showBanner(tr('未开启下雪模式无法上冰滑冰，已留在岸边'), 2400);
+              }
+              if (isBlocked && isBlocked(player.position.x, player.position.z, 0.10, player.position.y) && rescueToDryShore) {
+                rescueToDryShore(player.position.x, player.position.z);
+              }
+            } else if (!player.hasMoveInput) {
+              // 若领走方仍在岸边干地、仅 0.68m 侧向偏移碰到水缘，将本机柔顺收贴向岸侧，既不落水也不断牵手
+              if (!selfSnowOn && isBlocked && isBlocked(px, pz, 0.24, py)) {
+                let safeX = anc.wx, safeZ = anc.wz;
+                for (let k = 1; k <= 4; k++) {
+                  const t = 1 - k * 0.25;
+                  const cx = anc.wx + (px - anc.wx) * t;
+                  const cz = anc.wz + (pz - anc.wz) * t;
+                  if (!isBlocked(cx, cz, 0.24, py)) {
+                    safeX = cx; safeZ = cz;
+                    break;
+                  }
+                }
+                px = safeX;
+                pz = safeZ;
+              }
+              player.handHoldFollower = true;
+              player.syncHandHoldFollowTransform(px, py, pz, yaw, anc.walkPhase || 0, ancMoving, getSelfHandSides());
+            } else {
+              player.handHoldFollower = false;
+            }
+          }
+        } else {
+          player.handHoldFollower = false;
+        }
+      } else {
+        player.handHoldSides = '';
+        player.handHoldFollower = false;
+      }
+
+      // 将牵手链中的非锚点远端同伴精确并肩贴齐在锚点左右（0.68m/格，支持 2 人及 3+ 人牵手排成一列）
+      const resolveRemoteChainOffset = (nodeId, targetAnchorId) => {
+        if (selfHhCnt > 0 && handHold.chain.includes(nodeId) && handHold.chain.includes(targetAnchorId)) {
+          return handHold.chain.indexOf(nodeId) - handHold.chain.indexOf(targetAnchorId);
+        }
+        // 从 nodeId 向左/右最多走 8 步求到 targetAnchorId 的有向偏移
+        let curId = nodeId;
+        for (let step = 1; step <= 8; step++) {
+          const cur = curId === myId ? { patrol: { hl: handHold.left, hr: handHold.right } } : others.get(curId);
+          const lId = cur?.patrol?.hl || 0;
+          if (!lId) break;
+          if (lId === targetAnchorId) return step;
+          curId = lId;
+        }
+        curId = nodeId;
+        for (let step = 1; step <= 8; step++) {
+          const cur = curId === myId ? { patrol: { hl: handHold.left, hr: handHold.right } } : others.get(curId);
+          const rId = cur?.patrol?.hr || 0;
+          if (!rId) break;
+          if (rId === targetAnchorId) return -step;
+          curId = rId;
+        }
+        return 0;
+      };
+
+      for (const o of others.values()) {
+        if (!o || !o.inited || o.vehicleCtrl || o.isPassenger) continue;
+        const sides = getRemoteHandSides(o);
+        if (!sides) continue;
+        const ancId = (o.patrol?.hm || o.patrol?.ha || 0);
+        if (!ancId || ancId === o.id) continue;
+        const off = resolveRemoteChainOffset(o.id, ancId);
+        if (!off) continue;
+        let anc = null;
+        if (ancId === myId) {
+          // 若本机已滑上结冰湖面，但远端同伴未开启下雪模式：把对方留在岸边并立刻断开牵手！
+          if (selfOnIceNow && !isPartnerSnowOn(o.id)) {
+            if (now - handHold.lastIceReleaseAt > 600) {
+              handHold.lastIceReleaseAt = now;
+              if (ws && ws.readyState === 1) sendWS({ t: 'hh_release', id: o.id, reason: 'ice_no_snow' });
+              showBanner(tr('对方未开启下雪模式，已留在岸边'), 2400);
+            }
+            continue;
+          }
+          anc = {
+            wx: player.position.x,
+            wz: player.position.z,
+            gy: player.position.y,
+            yaw: player.facingYaw,
+            walkPhase: player.walkPhase || 0,
+            isMoving: !!player.isMoving,
+            isOnIce: selfOnIceNow,
+          };
+        } else {
+          const ro = others.get(ancId);
+          if (ro && ro.inited) {
+            const roOnIce = isRemoteEntryOnIce(ro);
+            if (roOnIce && !o.patrol?.sn) continue;
+            anc = {
+              wx: ro.wx,
+              wz: ro.wz,
+              gy: ro.gy ?? 0.08,
+              yaw: ro.yaw || 0,
+              walkPhase: ro.walkPhase || 0,
+              isMoving: (o.patrol?.hm === ancId) || Math.hypot((ro.targetX || ro.wx) - ro.wx, (ro.targetZ || ro.wz) - ro.wz) > 0.06,
+              isOnIce: roOnIce,
+            };
+          }
+        }
+        if (!anc) continue;
+        const px = anc.wx + Math.cos(anc.yaw) * (0.68 * off);
+        const pz = anc.wz - Math.sin(anc.yaw) * (0.68 * off);
+        const py = getGroundY ? getGroundY(px, pz) : anc.gy;
+        const useY = Number.isFinite(py) ? py : anc.gy;
+        o.wx = px; o.wz = pz; o.gy = useY; o.yaw = anc.yaw;
+        o.mesh.visible = true;
+        o.mesh.position.set(px, useY, pz);
+        o.mesh.rotation.order = 'XYZ';
+        o.mesh.rotation.set(0, anc.yaw, 0);
+        const limbs = o.mesh.userData.limbs;
+        const partnerSkate = !!(anc.isOnIce && (ancId === myId ? isPartnerSnowOn(o.id) : o.patrol?.sn));
+        setIceSkatesVisible(limbs, partnerSkate);
+        if (partnerSkate) {
+          o.actionTime = (o.actionTime || 0) + dt;
+          applyActionPose(limbs, 'skate', o.actionTime, { isSilhouette: false });
+        } else if (anc.isMoving) {
+          applyStridePose(limbs, anc.walkPhase, 0.66, false);
+        } else if (o.action && o.action !== 'hand_hold') {
+          applyActionPose(limbs, o.action, o.actionTime || 0, { seatMode: (o.action === 'send_heart' || o.action === 'wish') ? 'world_fx' : (o.actionSeatMode || ''), isSilhouette: false });
+        } else {
+          resetNeutralPose(limbs);
+        }
+        applyHandHoldOverlay(limbs, sides, false);
+        if (o.callReactTimer > 0) {
+          applyCallReactOverlay(limbs, o.callReactTimer, o.callReactDur || 0.95, {
+            charged: !!o.callReactCharged,
+            skipRightArm: sides === 'right' || sides === 'both',
+            skipLeftArm: sides === 'left' || sides === 'both',
+          });
+        }
+        const sayA = calcSayAlpha(o, now);
+        const remoteIdent = buildRemoteOverheadIdent(o, '');
+        projectOverhead(o.domEl, px, useY + 1.78, pz, remoteIdent, o.say, sayA, o.sign, cam, viewW, viewH, o.patrol, o.snowHp ?? 5);
       }
     }
 
@@ -10896,21 +12312,23 @@ export function initCampusGameUI(opts) {
           o.mesh.visible = false;
           if (sayA > 0.02) {
             const headOff = getActionHeadOffset('drive_car', drv.carKind) + 0.36;
-            const remoteDispName = (o.name && o.name !== '访客') ? o.name : tr('访客');
-            projectOverhead(o.domEl, drv.wx, drv.gy + 2.02 + headOff, drv.wz, remoteDispName, o.say, sayA, '', cam, viewW, viewH);
+            const remoteIdent = buildRemoteOverheadIdent(o, '');
+            projectOverhead(o.domEl, drv.wx, drv.gy + 1.78 + headOff, drv.wz, remoteIdent, o.say, sayA, '', cam, viewW, viewH);
           } else if (o.domEl?.wrap) {
             o.domEl.wrap.style.display = 'none';
           }
         } else {
+          updateBounceFootFx(o.mesh, false, dt);
           o.mesh.visible = true;
           o.mesh.position.set(drv.wx, drv.gy, drv.wz);
+          o.mesh.userData.shadowGroundY = drv.gy;
           o.mesh.rotation.order = 'YXZ';
           o.mesh.rotation.set(0, drv.yaw, drv.steerLean || 0);
           applyPillionPose(o.mesh.userData.limbs, drv.isScooter, drv.speedRatio || 0, { steerLean: drv.steerLean || 0 });
           const headOff = getActionHeadOffset(drv.isScooter ? 'ride_scooter' : 'ride_bike') + 0.34;
           const sinY = Math.sin(drv.yaw), cosY = Math.cos(drv.yaw);
-          const remoteDispName = (o.name && o.name !== '访客') ? o.name : tr('访客');
-          projectOverhead(o.domEl, drv.wx - sinY * 0.48, drv.gy + 2.02 + headOff, drv.wz - cosY * 0.48, remoteDispName, o.say, sayA, o.sign, cam, viewW, viewH);
+          const remoteIdent = buildRemoteOverheadIdent(o, '');
+          projectOverhead(o.domEl, drv.wx - sinY * 0.48, drv.gy + 1.78 + headOff, drv.wz - cosY * 0.48, remoteIdent, o.say, sayA, o.sign, cam, viewW, viewH);
         }
       } else {
         o.mesh.visible = false;
@@ -10943,9 +12361,9 @@ export function initCampusGameUI(opts) {
       _passengerMissingSec = 0;
     }
 
-    // 自己头顶常驻显示用户 ID（已登录显示账号名，未登录显示“访客”），以及气泡与举牌（随坐下/躺平/骑行/驾车等动作自动调整头顶高度）
+    // 自己头顶统一渲染像素代码占位槽，以及气泡（随坐下/躺平/骑行/驾车等动作自动调整头顶高度）
     const selfSayA = calcSayAlpha(selfState, now);
-    let selfName = (me && !me.isGuest && me.name) ? me.name : tr('访客');
+    let selfSeatSuffix = '';
     let selfActId = player.getAction ? player.getAction() : '';
     let selfSeatMode = player.actionSeatMode || '';
     let hideSelfOverhead = false;
@@ -10954,13 +12372,15 @@ export function initCampusGameUI(opts) {
         hideSelfOverhead = true;
       }
       if (!player.vehicle.isPassenger && (player.vehicle.seatCount || 1) > 1) {
-        selfName = `${selfName} (${player.vehicle.seatCount}/${player.vehicle.maxSeats || (player.vehicle.isCar ? 4 : 2)})`;
+        selfSeatSuffix = ` (${player.vehicle.seatCount}/${player.vehicle.maxSeats || (player.vehicle.isCar ? 4 : 2)})`;
       }
       if (player.vehicle.isCar) {
         selfActId = 'drive_car';
         selfSeatMode = player.vehicle.carKind || 'sedan';
       } else {
-        selfActId = player.vehicle.isScooter ? 'ride_scooter' : 'ride_bike';
+        selfActId = player.vehicle.isKickScooter
+          ? 'ride_kickscooter'
+          : (player.vehicle.isScooter ? 'ride_scooter' : 'ride_bike');
       }
     }
     if (hideSelfOverhead && selfState.domEl?.wrap) {
@@ -10972,12 +12392,21 @@ export function initCampusGameUI(opts) {
       const sx = player.position.x - Math.sin(player.facingYaw) * pillOff;
       const sz = player.position.z - Math.cos(player.facingYaw) * pillOff;
       const selfSignOff = (patrolCtrl && patrolCtrl.isWalkOnly() && !(player.isRiding && player.isRiding())) ? 0.56 : 0;
+      const selfIdent = {
+        userId: Number(me?.id || 0),
+        seed: getSelfPixelId(),
+        pixelId: getSelfPixelId(),
+        remark: getSelfRemark(),
+        isSelf: true,
+        isGuest: isGuestMode(),
+        suffix: selfSeatSuffix,
+      };
       projectOverhead(
         selfState.domEl,
         sx,
-        player.position.y + 2.02 + selfActHeadOff + selfSignOff + (isPillionSelf ? 0.34 : 0),
+        player.position.y + 1.78 + selfActHeadOff + selfSignOff + (isPillionSelf ? 0.34 : 0),
         sz,
-        selfName,
+        selfIdent,
         selfState.say,
         selfSayA,
         selfState.sign,
@@ -10989,6 +12418,33 @@ export function initCampusGameUI(opts) {
       );
     }
 
+    // 更新全校区通用选中玩家脚下光圈（60FPS 贴地旋转跟随，拍照/平行世界/离场自动隐藏）
+    _selectRingElapsed += dt;
+    const selTarget = photoModeActive ? null : getSelectedRemoteTarget();
+    if (selTarget) {
+      const ringScaleBase = selTarget.vehicleCtrl?.isCar ? 1.55 : 1.0;
+      const pulse = ringScaleBase * (1.0 + Math.sin(_selectRingElapsed * 3.6) * 0.06);
+      selectRingMesh.visible = true;
+      selectRingMesh.position.set(selTarget.wx || 0, (selTarget.gy ?? 0.08) + 0.05, selTarget.wz || 0);
+      selectRingMesh.rotation.y = _selectRingElapsed * 1.35;
+      selectRingMesh.scale.setScalar(pulse);
+    } else if (selectRingMesh.visible) {
+      selectRingMesh.visible = false;
+    }
+    if (actionTrayOpen) {
+      _duoBtnRefreshAccum += dt;
+      if (_duoBtnRefreshAccum >= 0.25) {
+        _duoBtnRefreshAccum = 0;
+        syncActionDockUI();
+      }
+    } else {
+      _duoBtnRefreshAccum = 0;
+    }
+
+    updateCallWaveCharge();
+    updateActiveCallWaves(dt);
+    updateDuoApproach(dt);
+    emoteFx.update(dt, cam, player.position);
     if (nekketsuHub) nekketsuHub.update(dt);
   }
 
@@ -10996,7 +12452,7 @@ export function initCampusGameUI(opts) {
   const loadNekketsuHubChunk = createLazyChunkLoader({
     primaryImport: () => import('../../minigames-system/brawler/buaa-nekketsu-modal.js'),
     targetPathRe: /^(?:\/chunks\/buaa-nekketsu-modal-[A-Za-z0-9_-]+\.js|\/demo3d\/nekketsu\/buaa-nekketsu-modal\.js)$/,
-    devFallbackRel: './nekketsu/buaa-nekketsu-modal.js',
+    devFallbackRel: '../../minigames-system/brawler/buaa-nekketsu-modal.js',
     validateModule: (mod) => typeof mod?.initBuaaNekketsuHub === 'function',
   });
   let nekketsuHub = null;
@@ -11007,13 +12463,13 @@ export function initCampusGameUI(opts) {
       nekketsuLoadPromise = loadNekketsuHubChunk().then(({ initBuaaNekketsuHub }) => {
         if (!nekketsuHub) {
           nekketsuHub = initBuaaNekketsuHub({
-            getNickname: () => (me && !me.isGuest && me.name ? me.name : tr('访客')),
+            getNickname: () => tr('我'),
             getOutfit: () => ({ ...currentOutfit }),
             getNearbyPlayers: () => {
               const list = [];
               for (const o of others.values()) {
                 if (!o.inited) continue;
-                list.push({ id: o.id, name: o.name || '同学', dist: Math.hypot((o.wx || 0) - player.position.x, (o.wz || 0) - player.position.z) });
+                list.push({ id: o.id, name: (o.userId > 0 ? getFriendRemark(o.userId) : '') || '同学', dist: Math.hypot((o.wx || 0) - player.position.x, (o.wz || 0) - player.position.z) });
               }
               return list.sort((a, b) => a.dist - b.dist).slice(0, 12);
             },
@@ -11034,6 +12490,7 @@ export function initCampusGameUI(opts) {
   }
   function openNekketsuFromPlaza(modeId = 0) {
     trackFeature('game_nekketsu');
+    if (modalOpen) closeModal();
     closeSettingsDropdown();
     closeLangDropdown();
     closeForumDrawer();
@@ -11047,12 +12504,100 @@ export function initCampusGameUI(opts) {
           : (touchUI ? '加载「热血北航」失败，请重试或刷新页面' : '加载「热血北航」失败，请重试或按 F5 刷新页面'));
       });
   }
+  let bj1Launching = false;
   function openBeijing1FromPlaza() {
-    showBanner('该模块未包含在开源套件中');
+    if (bj1Launching) return;
+    trackFeature('game_beijing1');
+    if (modalOpen) closeModal();
+    closeSettingsDropdown();
+    closeLangDropdown();
+    const touchUI = isMobileTouchUI();
+    const launchOpts = {
+      storageSuffix: userStorageSuffix(),
+      onClose: () => openForumDrawerSafe(),
+    };
+    const launchManager = (fl) => {
+      if (!fl || typeof fl.open !== 'function') {
+        showBanner('「北京一号」试飞引擎初始化异常，请刷新页面后重试');
+        return;
+      }
+      // 先关闭社区并主动释放社区 WebGL 上下文，移动端空出 1 帧让系统回收显存后再拉起北京一号，根治 iOS WKWebView 闪退退回
+      closeForumDrawer({ releaseGpu: true });
+      const doOpen = () => {
+        try {
+          fl.open(null, launchOpts);
+        } catch (err) {
+          console.error('[Beijing1] open failed:', err);
+          showBanner('启动「北京一号」失败，请刷新页面后重试');
+        }
+      };
+      if (touchUI) {
+        setTimeout(doOpen, 50);
+      } else {
+        doOpen();
+      }
+    };
+    if (typeof window !== 'undefined' && (window.__beijing1Flight || window.__ensureBeijing1Flight)) {
+      if (window.__beijing1Flight) {
+        launchManager(window.__beijing1Flight);
+      } else {
+        bj1Launching = true;
+        showBanner('正在加载「北京一号」试飞模拟器…');
+        window.__ensureBeijing1Flight()
+          .then((fl) => {
+            bj1Launching = false;
+            launchManager(fl);
+          })
+          .catch((e) => {
+            bj1Launching = false;
+            showBanner(e?.chunkNotFound
+              ? (touchUI ? '页面已热更，请刷新页面后重进「北京一号」' : '页面已热更，请按 F5 刷新页面后重进「北京一号」')
+              : `加载「北京一号」失败：${e?.message || '请刷新重试'}`);
+          });
+      }
+    } else {
+      showBanner('正在加载「北京一号」试飞模拟器…');
+    }
   }
+  let catMouseLaunching = false;
   function openShooterFromPlaza() {
-    // 无畏北航已按学校要求下线（保留源码，禁止拉起模块与大厅）
-    showBanner('「无畏北航」已下线');
+    if (catMouseLaunching) return;
+    trackFeature('game_shooter');
+    const touchUI = isMobileTouchUI();
+    const launchManager = (sh) => {
+      if (!sh || typeof sh.openLobby !== 'function') {
+        showBanner('「猫鼠北航」引擎初始化异常，请刷新页面后重试');
+        return;
+      }
+      closeForumDrawer({ releaseGpu: true });
+      const doOpen = () => {
+        try {
+          sh.openLobby('dorms_core');
+        } catch (err) {
+          console.error('[CatMouse] openLobby failed:', err);
+          showBanner('启动「猫鼠北航」失败，请刷新页面后重试');
+        }
+      };
+      if (touchUI) setTimeout(doOpen, 50);
+      else doOpen();
+    };
+    if (typeof window !== 'undefined' && window.__ensureCampusShooter) {
+      catMouseLaunching = true;
+      if (!window.__campusShooter) showBanner('正在加载「猫鼠北航」游乐场…');
+      window.__ensureCampusShooter()
+        .then((sh) => {
+          catMouseLaunching = false;
+          launchManager(sh);
+        })
+        .catch((e) => {
+          catMouseLaunching = false;
+          showBanner(`加载「猫鼠北航」失败：${e?.message || '请刷新重试'}`);
+        });
+    } else if (typeof window !== 'undefined' && window.__campusShooter) {
+      launchManager(window.__campusShooter);
+    } else {
+      showBanner('正在加载「猫鼠北航」游乐场…');
+    }
   }
 
   onLangChange(() => {
@@ -11065,7 +12610,6 @@ export function initCampusGameUI(opts) {
     syncBottomDockContainer();
     syncFriendsSubTabUI();
     renderCampusChatHistory(false);
-    syncChatPmAssistUI();
     _lastHudDotsKey = '';
     syncPatrolStatusHud();
     renderUnifiedBanner(true);
@@ -11080,6 +12624,7 @@ export function initCampusGameUI(opts) {
       if (r && r.user) {
         hasServerSession = true;
         me = { ...r.user };
+        syncFriendRemarksFromObj(me.friendRemarks);
         applyAccountLang(me);
         syncProfileBtnTip();
         syncChatInputPlaceholder();
@@ -11123,18 +12668,21 @@ export function initCampusGameUI(opts) {
       closeFriendsPanel,
       toggleFriendsPanel,
       refreshFriends: refreshFriendsState,
+      recordPlayerInteraction,
+      openFriendRemarkModal,
+      getInteractionTracker: () => Object.fromEntries(loadInteractFriendTracker()),
       getState: () => ({ ...friendsState, panelOpen: isFriendsPanelOpen() }),
     };
     window.__campusBlades = {
       open: (id, opts) => {
         if (id === 'profile') return showProfile(opts);
         if (id === 'friends') return openFriendsPanel(opts);
-        if (id === 'community') return openForumDrawerSafe();
+        if (id === 'community') return openForumDrawerSafe({ mode: 'study' });
         return openBlade(id, opts);
       },
       close: (id) => (id === 'community' ? closeForumDrawer() : closeBlade(id)),
       toggle: (id) => {
-        if (id === 'community') return isForumOpen() ? closeForumDrawer() : openForumDrawerSafe();
+        if (id === 'community') return isForumOpen() ? closeForumDrawer() : openForumDrawerSafe({ mode: 'study' });
         if (isBladeOpen(id)) closeBlade(id);
         else window.__campusBlades.open(id);
       },
@@ -11162,6 +12710,7 @@ export function initCampusGameUI(opts) {
     getRemotePlayers: () => online.getRemoteList(),
     openSettings: () => showSettings(false),
     openProfile: (opts) => showProfile(opts),
+    openOutfit: () => showOutfit(),
     openUserProfile: (uid) => showUserProfile(uid),
     openFriendsPanel,
     closeFriendsPanel,
@@ -11172,23 +12721,60 @@ export function initCampusGameUI(opts) {
     triggerActionByIndex,
     toggleActionTray: () => setActionTrayOpen(!actionTrayOpen),
     isLoggedIn: () => !!hasServerSession,
-    getMe: () => (hasServerSession && me ? { id: me.id, name: me.name, vstatus: me.v || me.vstatus || 'none' } : null),
+    getMe: () => (hasServerSession && me ? { id: me.id, name: '', pixelId: getSelfPixelId(), pixelCodeSeed: getSelfPixelId(), vstatus: me.v || me.vstatus || 'none' } : null),
     setParallelWorldMode,
     setActiveCampus,
     persistStateNow: (force = true) => persistPlayerState(force, false),
     findNearbyJoinableVehicle,
     findNearbyOtherParkedPatrolBike,
     requestJoinVehicle,
+    requestBenchSeatJoin,
+    requestBenchSeatLeave,
+    isBenchSeatOccupiedByRemote,
     getMyOnlineId: () => myId,
+    isHoldingHands: () => getSelfHandCount() > 0,
+    releaseHands: (id = 0) => releaseHands(id),
     getSmokeSmellSources: () => _smokeSmellSources,
     patrol: patrolCtrl,
     isVerifiedBuaa: isVerifiedBuaaNow,
     findRemotePlayerAtScreen,
     openRemoteProfile,
     tryPickRemotePlayer,
-    syncActionButtons: () => syncPatrolActionButtons(),
+    selectRemoteTarget,
+    clearSelectedRemoteTarget,
+    getSelectedRemoteTarget,
+    isRemoteSelected,
+    syncActionButtons: () => { syncPatrolActionButtons(); syncActionDockUI(); },
     closePlayerContextMenu,
     isOnline: () => !!(ws && ws.readyState === 1),
+    hasActiveRemoteMotion: () => {
+      if (parallelWorldMode || !others.size) return false;
+      const now = performance.now();
+      if (lastRemoteActiveAnimMs && (now - lastRemoteActiveAnimMs) < 950) return true;
+      for (const o of others.values()) {
+        if (!o || !o.inited || !o.mesh?.visible) continue;
+        if (o.jumpSimActive || o.flipActive || o.doubleJumpFxTimer > 0 || o.skateSpinTimer > 0 || o.landSquash > 0) {
+          return true;
+        }
+      }
+      return false;
+    },
+    notifySnowModeChanged: (on) => {
+      const snowOn = !!on;
+      lastSentKey = '';
+      if (ws && ws.readyState === 1) {
+        sendWS({ t: 'snow_mode', on: snowOn ? 1 : 0 });
+        sendPos(false);
+      }
+      if (!snowOn && getSelfHandCount() > 0) {
+        const anyPartnerOnIce = handHold.chain.some((cid) => cid !== myId && isRemoteEntryOnIce(others.get(cid)));
+        if (anyPartnerOnIce) {
+          player.handHoldFollower = false;
+          if (ws && ws.readyState === 1) sendWS({ t: 'hh_release', reason: 'ice_no_snow' });
+          showBanner(tr('未开启下雪模式无法上冰滑冰，已留在岸边'), 2400);
+        }
+      }
+    },
     sendSnowman: (spec) => sendWS({ t: 'snow', k: 'man', ...spec }),
     sendSnowmanDeco: (spec) => sendWS({ t: 'snow', k: 'deco', ...spec }),
     sendSnowShovel: (spec) => sendWS({ t: 'snow', k: 'shovel', ...spec }),

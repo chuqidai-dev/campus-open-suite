@@ -1,13 +1,9 @@
-// 校园秩序执法 / 禁行区警报 / 抓捕奖励 / 起飞 / 吸烟弹跳 / 校园卫士 / 防刷分 · 服务端权威逻辑模块
-// 与前端 demo3d/campus-patrol.js 严格共享同一套 5 大学院路蓝圈禁载具区几何坐标。
+// 校园禁烟与秩序玩法 / 抓捕奖励 / 起飞 / 吸烟 / 弹跳 / 校园卫士 / 防刷分 · 服务端权威逻辑模块
 
 const TILE_M = 1.5;
 const OX_XYL = 450;
 const OZ_XYL = 660;
-const NO_VEHICLE_ZONE_ENABLED = false; // 禁行区与开车违纪抓捕总开关（暂关，完整保留原逻辑以便随时重新开启）
 
-const ALARM_AFTER_MS = 30 * 1000;      // 驶离禁载具区后持续警报 30 秒
-const VEHICLE_BAN_MS = 120 * 1000;     // 禁行区违纪被抓后 2 分钟禁止使用任何载具
 const SMOKE_DURATION_MS = 15 * 1000;   // 吸烟 15 秒不可打断
 const SMOKE_CD_MS = 600 * 1000;        // 吸烟冷却 10 分钟
 const SMOKE_PENALTY_MS = 180 * 1000;   // 吸烟被抓后 3 分钟禁止吸烟且只能走路
@@ -16,8 +12,8 @@ const POUND_GRANT_COUNT = 3;           // 吸烟成功获得 3 次捶地动作�
 const BOUNCE_GRANT_SEC = 30;           // 共创/提BUG采纳获得 30 秒弹跳 BUFF（可累计）
 const FLY_GRANT_SEC = 60;              // 每满 5 点获得 60 秒起飞时间（可累计）
 const GOLD_NAME_POINTS = 5;            // 满 5 点名字变金 + 起飞奖励
-const GUARDIAN_POINTS = 50;            // 满 50 点获得「校园卫士」称号 + 禁行区执法警用摩托特权
-const CRIME_PENALTY_POINTS = 5;        // 每次违纪扣除 5 点积分（最低扣至 0，不再全部清零）
+const GUARDIAN_POINTS = 50;            // 满 50 点获得「校园卫士」称号 + 执勤摩托涂装与停放特权
+const CRIME_PENALTY_POINTS = 5;        // 每次吸烟违纪扣除 5 点积分（最低扣至 0，不再全部清零）
 const FAINT_DURATION_MS = 2 * 1000;    // 高空坠落超 2 层昏倒 2 秒
 const ARREST_MAX_DIST_M = 4.2;         // 服务端抓捕距离上限（前端 2.4m 提示，服务端留网络移动容差）
 const ARREST_ELEV_MAX_DM = 35;         // 服务端抓捕/牵手最大高度差 3.5m（防高空隔空抓捕或地面抓屋顶）
@@ -27,105 +23,15 @@ const CAPTURER_ARREST_GAP_MS = 3000;   // 同一执法者计分抓捕最小间�
 const CAPTURER_BURST_WIN_MS = 10 * 60 * 1000;
 const CAPTURER_BURST_MAX = 12;         // 单人 10 分钟内最多计 12 点（防脚本刷分）
 const CARRY_RELEASE_CD_MS = 3000;      // 松手后 3s 内禁立即强牵同一人（防反复拉扯骚扰）
+const GUEST_VID_RE = /^[A-Za-z0-9_-]{8,64}$/;
 
 function getHonorPoints(st) {
   if (!st) return 0;
   return Math.max(Math.max(0, Math.floor(st.points || 0)), Math.max(0, Math.floor(st.totalCatches || 0)));
 }
 
-// 严格对应用户蓝圈地图标注的学院路校区 5 大禁载具区（室外世界坐标，1 单位 = 1 米）
-const NO_VEHICLE_ZONES = [
-  {
-    id: 'dorm13_15',
-    name: '北区13/15公寓合院禁行区',
-    type: 'rect',
-    minX: -74, maxX: 32, minZ: -600, maxZ: -492,
-  },
-  {
-    id: 'green_garden',
-    name: '绿园禁行区',
-    type: 'rect',
-    minX: -146, maxX: 104, minZ: -476, maxZ: -345,
-  },
-  {
-    id: 'playground',
-    name: '体育场与球场禁行区',
-    type: 'rect',
-    minX: -146, maxX: 104, minZ: -107, maxZ: 94,
-  },
-  {
-    id: 'academic_core',
-    name: '教学核心与求是广场步行禁行区',
-    type: 'poly',
-    minX: 120, maxX: 446, minZ: -622, maxZ: -228,
-    pts: [
-      [120, -622],
-      [348, -622],
-      [348, -478],
-      [342, -342],
-      [446, -342],
-      [446, -296],
-      [244, -296],
-      [244, -228],
-      [120, -228],
-    ],
-  },
-  {
-    id: 'new_main_court',
-    name: '新主楼内院禁行区',
-    type: 'rect',
-    minX: 320, maxX: 438, minZ: -62, maxZ: 46,
-  },
-];
-
-function pointInPoly(x, z, pts) {
-  let inside = false;
-  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
-    const xi = pts[i][0], zi = pts[i][1];
-    const xj = pts[j][0], zj = pts[j][1];
-    const intersect = ((zi > z) !== (zj > z)) && (x < ((xj - xi) * (z - zi)) / (zj - zi) + xi);
-    if (intersect) inside = !inside;
-  }
-  return inside;
-}
-
-function findNoVehicleZone(campusId, wx, wz) {
-  if (!NO_VEHICLE_ZONE_ENABLED) return null;
-  if ((campusId || 'xueyuanlu') !== 'xueyuanlu') return null;
-  if (!Number.isFinite(wx) || !Number.isFinite(wz) || wx >= 1100) return null;
-  for (let i = 0; i < NO_VEHICLE_ZONES.length; i++) {
-    const z = NO_VEHICLE_ZONES[i];
-    if (wx < z.minX || wx > z.maxX || wz < z.minZ || wz > z.maxZ) continue;
-    if (z.type === 'rect' || pointInPoly(wx, wz, z.pts)) return z;
-  }
-  return null;
-}
-
-// 服务端带内缩容差的禁行区判定（吸收 1.5m 网格量化 ±0.75m 边界抖动，避免合法贴边行驶误回弹）
-function isDeepInNoVehicleZone(campusId, wx, wz, margin = 1.0) {
-  if (!NO_VEHICLE_ZONE_ENABLED) return false;
-  if ((campusId || 'xueyuanlu') !== 'xueyuanlu') return false;
-  if (!Number.isFinite(wx) || !Number.isFinite(wz) || wx >= 1100) return false;
-  const m = Math.max(0, Number(margin) || 0);
-  for (let i = 0; i < NO_VEHICLE_ZONES.length; i++) {
-    const z = NO_VEHICLE_ZONES[i];
-    if (wx < z.minX + m || wx > z.maxX - m || wz < z.minZ + m || wz > z.maxZ - m) continue;
-    if (z.type === 'rect') return true;
-    if (
-      pointInPoly(wx, wz, z.pts) &&
-      pointInPoly(wx + m, wz, z.pts) &&
-      pointInPoly(wx - m, wz, z.pts) &&
-      pointInPoly(wx, wz + m, z.pts) &&
-      pointInPoly(wx, wz - m, z.pts)
-    ) {
-      return true;
-    }
-  }
-  return false;
-}
-
 function tileToWorld(campusId, gx, gy) {
-  const isAlt = campusId === 'shahe' || campusId === 'hangzhou';
+  const isAlt = campusId === 'shahe' || campusId === 'hangzhou' || campusId === 'baimahu';
   const ox = isAlt ? 600 : OX_XYL;
   const oz = isAlt ? 600 : OZ_XYL;
   return [gx * TILE_M - ox, gy * TILE_M - oz];
@@ -152,6 +58,19 @@ function ensurePatrolTables(db) {
       pound_count INTEGER NOT NULL DEFAULT 0,
       smoke_cd_until INTEGER NOT NULL DEFAULT 0,
       no_veh_until INTEGER NOT NULL DEFAULT 0,
+      no_smoke_until INTEGER NOT NULL DEFAULT 0,
+      smell_until INTEGER NOT NULL DEFAULT 0,
+      last_caught_by TEXT NOT NULL DEFAULT '',
+      updated_at INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS guest_patrol_state(
+      guest_key TEXT PRIMARY KEY,
+      points INTEGER NOT NULL DEFAULT 0,
+      total_catches INTEGER NOT NULL DEFAULT 0,
+      fly_sec REAL NOT NULL DEFAULT 0,
+      bounce_sec REAL NOT NULL DEFAULT 0,
+      pound_count INTEGER NOT NULL DEFAULT 0,
+      smoke_cd_until INTEGER NOT NULL DEFAULT 0,
       no_smoke_until INTEGER NOT NULL DEFAULT 0,
       smell_until INTEGER NOT NULL DEFAULT 0,
       last_caught_by TEXT NOT NULL DEFAULT '',
@@ -250,8 +169,8 @@ function grantPatrolPointReward(db, userId, incidentKey, reasonLabel = '违规�
     const cur = db.prepare('SELECT points, total_catches, fly_sec FROM player_patrol_state WHERE user_id = ?').get(uid);
     const nextPoints = Math.max(0, Number(cur?.points || 0)) + 1;
     const nextCatches = Math.max(0, Number(cur?.total_catches || 0)) + 1;
-    const flyGranted = (nextPoints > 0 && nextPoints % 5 === 0) ? FLY_GRANT_SEC : 0;
-    const nextFlySec = +(Math.max(0, Number(cur?.fly_sec || 0)) + flyGranted).toFixed(2);
+    const flyGranted = 0;
+    const nextFlySec = +Math.max(0, Number(cur?.fly_sec || 0)).toFixed(2);
     const unlockedGold = nextPoints === GOLD_NAME_POINTS;
     const unlockedGuardian = nextPoints === GUARDIAN_POINTS;
 
@@ -300,10 +219,10 @@ function createPatrolManager(db) {
   if (db) {
     ensurePatrolTables(db);
     Q = {
-      get: db.prepare('SELECT points, total_catches, fly_sec, bounce_sec, pound_count, smoke_cd_until, no_veh_until, no_smoke_until, smell_until, last_caught_by FROM player_patrol_state WHERE user_id = ?'),
+      get: db.prepare('SELECT points, total_catches, fly_sec, bounce_sec, pound_count, smoke_cd_until, no_smoke_until, smell_until, last_caught_by FROM player_patrol_state WHERE user_id = ?'),
       upsert: db.prepare(`
         INSERT INTO player_patrol_state(user_id, points, total_catches, fly_sec, bounce_sec, pound_count, smoke_cd_until, no_veh_until, no_smoke_until, smell_until, last_caught_by, updated_at)
-        VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES(?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)
         ON CONFLICT(user_id) DO UPDATE SET
           points = excluded.points,
           total_catches = excluded.total_catches,
@@ -311,25 +230,56 @@ function createPatrolManager(db) {
           bounce_sec = excluded.bounce_sec,
           pound_count = excluded.pound_count,
           smoke_cd_until = excluded.smoke_cd_until,
-          no_veh_until = excluded.no_veh_until,
+          no_veh_until = 0,
           no_smoke_until = excluded.no_smoke_until,
           smell_until = excluded.smell_until,
           last_caught_by = excluded.last_caught_by,
           updated_at = excluded.updated_at
       `),
+      getGuest: db.prepare('SELECT points, total_catches, fly_sec, bounce_sec, pound_count, smoke_cd_until, no_smoke_until, smell_until, last_caught_by FROM guest_patrol_state WHERE guest_key = ?'),
+      upsertGuest: db.prepare(`
+        INSERT INTO guest_patrol_state(guest_key, points, total_catches, fly_sec, bounce_sec, pound_count, smoke_cd_until, no_smoke_until, smell_until, last_caught_by, updated_at)
+        VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(guest_key) DO UPDATE SET
+          points = excluded.points,
+          total_catches = excluded.total_catches,
+          fly_sec = excluded.fly_sec,
+          bounce_sec = excluded.bounce_sec,
+          pound_count = excluded.pound_count,
+          smoke_cd_until = excluded.smoke_cd_until,
+          no_smoke_until = excluded.no_smoke_until,
+          smell_until = excluded.smell_until,
+          last_caught_by = excluded.last_caught_by,
+          updated_at = excluded.updated_at
+      `),
+      delGuest: db.prepare('DELETE FROM guest_patrol_state WHERE guest_key = ?'),
     };
   }
 
-  const guestPenaltyByIp = new Map(); // ip -> { smokeCdUntil, noVehUntil, noSmokeUntil, smellUntil }
-  const alarmEscapeByUid = new Map(); // uid -> { alarmUntil, alarmZoneName }
-  const pairArrestAt = new Map();     // `${capUid}:${tgtUid}` -> ts
-  const capturerTimes = new Map();    // capUid -> ts[]
+  const guestPenaltyByKey = new Map(); // guestKey -> { smokeCdUntil, noSmokeUntil, smellUntil }
+  const pairArrestAt = new Map();     // `${capturerKey}:${targetKey}` -> ts
+  const capturerTimes = new Map();    // capturerKey -> ts[]
   const carryReleaseCd = new Map();   // `${ldrKey}:${tgtKey}` -> untilTs
   const shovelPairAt = new Map();     // `${shovelerKey}:${ownerKey}` -> ts
   const shovelDailyLog = new Map();   // shovelerKey -> ts[]
   const SNOW_SHOVEL_PAIR_CD_MS = 60 * 1000;
   const SNOW_SHOVEL_DAILY_WIN_MS = 24 * 60 * 60 * 1000;
   const SNOW_SHOVEL_DAILY_MAX = 15;
+
+  function getGuestPatrolKey(c) {
+    if (!c) return '';
+    const vid = String(c.vid || '').trim();
+    if (GUEST_VID_RE.test(vid)) return `v:${vid}`;
+    if (c.ip) return `ip:${String(c.ip)}`;
+    return '';
+  }
+
+  function getActorKey(c) {
+    if (c && c.user && c.user.id > 0) return `u:${Number(c.user.id)}`;
+    const gk = getGuestPatrolKey(c);
+    if (gk) return gk;
+    return `c:${c ? c.id : 0}`;
+  }
 
   function pruneMapByExpiry(map, now, getExp) {
     if (map.size <= 2000) return;
@@ -340,15 +290,16 @@ function createPatrolManager(db) {
   }
 
   function saveGuestPenalty(c, now = Date.now()) {
-    if ((c.user && c.user.id > 0) || !c.ip || !c.patrol) return;
+    if ((c.user && c.user.id > 0) || !c.patrol) return;
+    const guestKey = getGuestPatrolKey(c);
+    if (!guestKey) return;
     const st = c.patrol;
     const smokeCdUntil = Math.max(0, Math.floor(st.smokeCdUntil || 0));
-    const noVehUntil = Math.max(0, Math.floor(st.noVehUntil || 0));
     const noSmokeUntil = Math.max(0, Math.floor(st.noSmokeUntil || 0));
     const smellUntil = Math.max(0, Math.floor(st.smellUntil || 0));
-    if (smokeCdUntil <= now && noVehUntil <= now && noSmokeUntil <= now && smellUntil <= now) return;
-    pruneMapByExpiry(guestPenaltyByIp, now, (v) => Math.max(v.smokeCdUntil, v.noVehUntil, v.noSmokeUntil, v.smellUntil || 0));
-    guestPenaltyByIp.set(c.ip, { smokeCdUntil, noVehUntil, noSmokeUntil, smellUntil });
+    if (smokeCdUntil <= now && noSmokeUntil <= now && smellUntil <= now) return;
+    pruneMapByExpiry(guestPenaltyByKey, now, (v) => Math.max(v.smokeCdUntil, v.noSmokeUntil, v.smellUntil || 0));
+    guestPenaltyByKey.set(guestKey, { smokeCdUntil, noSmokeUntil, smellUntil });
   }
 
   function defaultState() {
@@ -359,17 +310,10 @@ function createPatrolManager(db) {
       bounceSec: 0,
       poundCount: 0,
       smokeCdUntil: 0,
-      noVehUntil: 0,
       noSmokeUntil: 0,
       smellUntil: 0,
       lastCaughtBy: '',
       // 实时内存态
-      alarmInZone: false,
-      alarmUntil: 0,
-      alarmZoneName: '',
-      alarmDismounted: false,
-      alarmVehicleAct: '',
-      _lastZoneRejectAt: 0,
       smokingUntil: 0,
       faintUntil: 0,
       redCardUntil: 0,
@@ -381,6 +325,7 @@ function createPatrolManager(db) {
       lastAirborneAt: 0,
       carryPartnerId: 0,
       carriedById: 0,
+      carryMode: '',
       _lastBadgeKey: '',
       _lastSaveAt: 0,
       _dirtySave: false,
@@ -401,36 +346,68 @@ function createPatrolManager(db) {
           st.bounceSec = Math.max(0, Number(row.bounce_sec) || 0);
           st.poundCount = Math.max(0, Number(row.pound_count) || 0);
           st.smokeCdUntil = Math.max(0, Number(row.smoke_cd_until) || 0);
-          st.noVehUntil = NO_VEHICLE_ZONE_ENABLED ? Math.max(0, Number(row.no_veh_until) || 0) : 0;
           st.noSmokeUntil = Math.max(0, Number(row.no_smoke_until) || 0);
           st.smellUntil = Math.max(0, Number(row.smell_until) || 0);
           st.lastCaughtBy = String(row.last_caught_by || '');
         }
+        // 若该浏览器此前以游客身份积攒了禁烟能量点/时长/捶地，登录后自动无损并入账号
+        const vid = String(c.vid || '').trim();
+        if (GUEST_VID_RE.test(vid)) {
+          const gKey = `v:${vid}`;
+          const gRow = Q.getGuest.get(gKey);
+          if (gRow) {
+            const gPts = Math.max(0, Number(gRow.points) || 0);
+            const gCat = Math.max(0, Number(gRow.total_catches) || 0);
+            const gFly = Math.max(0, Number(gRow.fly_sec) || 0);
+            const gBnc = Math.max(0, Number(gRow.bounce_sec) || 0);
+            const gPnd = Math.max(0, Number(gRow.pound_count) || 0);
+            st.points += gPts;
+            st.totalCatches += gCat;
+            st.flySec = +(st.flySec + gFly).toFixed(2);
+            st.bounceSec = +(st.bounceSec + gBnc).toFixed(2);
+            st.poundCount += gPnd;
+            st.smokeCdUntil = Math.max(st.smokeCdUntil, Number(gRow.smoke_cd_until) || 0);
+            st.noSmokeUntil = Math.max(st.noSmokeUntil, Number(gRow.no_smoke_until) || 0);
+            st.smellUntil = Math.max(st.smellUntil, Number(gRow.smell_until) || 0);
+            if (!st.lastCaughtBy && gRow.last_caught_by) st.lastCaughtBy = String(gRow.last_caught_by);
+            Q.delGuest.run(gKey);
+            c.patrol = st;
+            saveForClient(c, now);
+          }
+        }
       } catch (e) {
         console.error('[patrol] load error:', e.message);
       }
-      // 防止违纪警报期间断线重连洗白警报状态
-      const esc = alarmEscapeByUid.get(uid);
-      if (esc) {
-        alarmEscapeByUid.delete(uid);
-        if (NO_VEHICLE_ZONE_ENABLED && esc.alarmUntil > now) {
-          st.alarmUntil = esc.alarmUntil;
-          st.alarmZoneName = esc.alarmZoneName || '';
-          // 断线重连后玩家处于下车步行状态，红名期间禁止再使用任何交通工具
-          st.alarmDismounted = true;
-          st.alarmVehicleAct = '';
+    } else if (!uid) {
+      const guestKey = getGuestPatrolKey(c);
+      if (guestKey && Q) {
+        try {
+          const row = Q.getGuest.get(guestKey);
+          if (row) {
+            st.points = Math.max(0, Number(row.points) || 0);
+            st.totalCatches = Math.max(0, Number(row.total_catches) || 0);
+            st.flySec = Math.max(0, Number(row.fly_sec) || 0);
+            st.bounceSec = Math.max(0, Number(row.bounce_sec) || 0);
+            st.poundCount = Math.max(0, Number(row.pound_count) || 0);
+            st.smokeCdUntil = Math.max(0, Number(row.smoke_cd_until) || 0);
+            st.noSmokeUntil = Math.max(0, Number(row.no_smoke_until) || 0);
+            st.smellUntil = Math.max(0, Number(row.smell_until) || 0);
+            st.lastCaughtBy = String(row.last_caught_by || '');
+          }
+        } catch (e) {
+          console.error('[patrol] load guest error:', e.message);
         }
       }
-    } else if (!uid && c.ip) {
-      // 防止未登录访客靠刷新页面绕过吸烟冷却、烟味与红牌惩罚
-      const gp = guestPenaltyByIp.get(c.ip);
-      if (gp) {
-        if (gp.smokeCdUntil > now) st.smokeCdUntil = gp.smokeCdUntil;
-        if (NO_VEHICLE_ZONE_ENABLED && gp.noVehUntil > now) st.noVehUntil = gp.noVehUntil;
-        if (gp.noSmokeUntil > now) st.noSmokeUntil = gp.noSmokeUntil;
-        if ((gp.smellUntil || 0) > now) st.smellUntil = gp.smellUntil;
-        if (gp.smokeCdUntil <= now && gp.noVehUntil <= now && gp.noSmokeUntil <= now && (gp.smellUntil || 0) <= now) {
-          guestPenaltyByIp.delete(c.ip);
+      if (guestKey) {
+        // 内存兜底（无 DB 时也防止刷新绕过吸烟冷却、烟味与红牌惩罚，且按 vid 隔离不误伤同校园网出口 IP 的其他游客）
+        const gp = guestPenaltyByKey.get(guestKey);
+        if (gp) {
+          if (gp.smokeCdUntil > now) st.smokeCdUntil = Math.max(st.smokeCdUntil, gp.smokeCdUntil);
+          if (gp.noSmokeUntil > now) st.noSmokeUntil = Math.max(st.noSmokeUntil, gp.noSmokeUntil);
+          if ((gp.smellUntil || 0) > now) st.smellUntil = Math.max(st.smellUntil, gp.smellUntil);
+          if (gp.smokeCdUntil <= now && gp.noSmokeUntil <= now && (gp.smellUntil || 0) <= now) {
+            guestPenaltyByKey.delete(guestKey);
+          }
         }
       }
     }
@@ -442,17 +419,40 @@ function createPatrolManager(db) {
   function saveForClient(c, now = Date.now()) {
     const uid = c.user && c.user.id ? Number(c.user.id) : 0;
     const st = c.patrol;
-    if (!uid || !st || !Q) return;
+    if (!st || !Q) return;
+    if (uid > 0) {
+      try {
+        Q.upsert.run(
+          uid,
+          Math.max(0, Math.floor(st.points)),
+          Math.max(0, Math.floor(st.totalCatches)),
+          +Math.max(0, st.flySec).toFixed(2),
+          +Math.max(0, st.bounceSec).toFixed(2),
+          Math.max(0, Math.floor(st.poundCount || 0)),
+          Math.max(0, Math.floor(st.smokeCdUntil)),
+          Math.max(0, Math.floor(st.noSmokeUntil)),
+          Math.max(0, Math.floor(st.smellUntil || 0)),
+          String(st.lastCaughtBy || ''),
+          now
+        );
+        st._lastSaveAt = now;
+        st._dirtySave = false;
+      } catch (e) {
+        console.error('[patrol] save error:', e.message);
+      }
+      return;
+    }
+    const guestKey = getGuestPatrolKey(c);
+    if (!guestKey) return;
     try {
-      Q.upsert.run(
-        uid,
+      Q.upsertGuest.run(
+        guestKey,
         Math.max(0, Math.floor(st.points)),
         Math.max(0, Math.floor(st.totalCatches)),
         +Math.max(0, st.flySec).toFixed(2),
         +Math.max(0, st.bounceSec).toFixed(2),
         Math.max(0, Math.floor(st.poundCount || 0)),
         Math.max(0, Math.floor(st.smokeCdUntil)),
-        Math.max(0, Math.floor(st.noVehUntil)),
         Math.max(0, Math.floor(st.noSmokeUntil)),
         Math.max(0, Math.floor(st.smellUntil || 0)),
         String(st.lastCaughtBy || ''),
@@ -461,18 +461,16 @@ function createPatrolManager(db) {
       st._lastSaveAt = now;
       st._dirtySave = false;
     } catch (e) {
-      console.error('[patrol] save error:', e.message);
+      console.error('[patrol] save guest error:', e.message);
     }
   }
 
   function buildPublicBadge(st, now) {
     if (!st) return null;
-    const al = (NO_VEHICLE_ZONE_ENABLED && (st.alarmInZone || st.alarmUntil > now)) ? 1 : 0;
     const sm = st.smokingUntil > now ? 1 : 0;
     const sl = st.smellUntil > now ? 1 : 0;
     const ns = st.noSmokeUntil > now ? 1 : 0;
-    const nv = (NO_VEHICLE_ZONE_ENABLED && st.noVehUntil > now) ? 1 : 0;
-    const rc = (ns || nv) ? 1 : 0;
+    const rc = ns ? 1 : 0;
     const dz = st.faintUntil > now ? 1 : 0;
     const fl = st.flyActive ? 1 : 0;
     const bn = st.bounceActive ? 1 : 0;
@@ -482,12 +480,11 @@ function createPatrolManager(db) {
     const honor = Math.max(p, Math.floor(st.totalCatches || 0));
     const gn = honor >= GOLD_NAME_POINTS ? 1 : 0;
     const gd = honor >= GUARDIAN_POINTS ? 1 : 0;
-    if (!al && !sm && !sl && !ns && !rc && !dz && !fl && !bn && !cl && !cb && p === 0 && !gn && !gd) return null;
+    if (!sm && !sl && !ns && !rc && !dz && !fl && !bn && !cl && !cb && p === 0 && !gn && !gd) return null;
     const out = {};
     if (p > 0) out.p = p;
     if (gn) out.gn = 1;
     if (gd) out.gd = 1;
-    if (al) out.al = 1;
     if (sm) out.sm = 1;
     if (sl) out.sl = 1;
     if (ns) out.ns = 1;
@@ -503,15 +500,11 @@ function createPatrolManager(db) {
   function computeBadgeKey(st, now) {
     const b = buildPublicBadge(st, now);
     if (!b) return '';
-    return `${b.p || 0}|${b.gn || 0}|${b.gd || 0}|${b.al || 0}|${b.sm || 0}|${b.sl || 0}|${b.ns || 0}|${b.rc || 0}|${b.dz || 0}|${b.fl || 0}|${b.bn || 0}|${b.cl || 0}|${b.cb || 0}`;
+    return `${b.p || 0}|${b.gn || 0}|${b.gd || 0}|${b.sm || 0}|${b.sl || 0}|${b.ns || 0}|${b.rc || 0}|${b.dz || 0}|${b.fl || 0}|${b.bn || 0}|${b.cl || 0}|${b.cb || 0}`;
   }
 
   function buildPrivatePacket(c, now = Date.now()) {
     const st = c.patrol || defaultState();
-    const alarmRemMs = !NO_VEHICLE_ZONE_ENABLED
-      ? 0
-      : (st.alarmInZone ? ALARM_AFTER_MS : Math.max(0, st.alarmUntil - now));
-    const noVehRemMs = NO_VEHICLE_ZONE_ENABLED ? Math.max(0, st.noVehUntil - now) : 0;
     return {
       t: 'patrol_state',
       now,
@@ -524,18 +517,15 @@ function createPatrolManager(db) {
       bounceSec: +Math.max(0, st.bounceSec || 0).toFixed(2),
       bounceActive: !!st.bounceActive,
       poundCount: Math.max(0, Math.floor(st.poundCount || 0)),
-      alarmInZone: NO_VEHICLE_ZONE_ENABLED ? !!st.alarmInZone : false,
-      alarmRemMs,
-      alarmZoneName: NO_VEHICLE_ZONE_ENABLED ? (st.alarmZoneName || '') : '',
-      noVehRemMs,
       noSmokeRemMs: Math.max(0, st.noSmokeUntil - now),
-      redCard: (noVehRemMs > 0 || st.noSmokeUntil > now),
+      redCard: st.noSmokeUntil > now,
       smokeCdRemMs: Math.max(0, st.smokeCdUntil - now),
       smokingRemMs: Math.max(0, st.smokingUntil - now),
       smellRemMs: Math.max(0, (st.smellUntil || 0) - now),
       faintRemMs: Math.max(0, st.faintUntil - now),
       carryPartnerId: st.carryPartnerId || 0,
       carriedById: st.carriedById || 0,
+      carryMode: st.carryMode || '',
     };
   }
 
@@ -582,126 +572,16 @@ function createPatrolManager(db) {
     return true;
   }
 
-  // 红名期间无法瞬移（跨校区/室内传送门/大跨度坐标跃迁）且无法再进入 5 大禁止驶入区（服务端权威校验）
-  function shouldBlockNoVehicleZoneMove(c, nextCampus, nextGx, nextGy, now, sendFn) {
-    if (!NO_VEHICLE_ZONE_ENABLED) return false;
-    const st = c && c.patrol;
-    if (!st) return false;
-    const isAlarmed = Boolean(st.alarmInZone || st.alarmUntil > now);
-    if (!isAlarmed) return false;
-    const dstCampus = nextCampus || 'xueyuanlu';
-    const prevCampus = c.campus || 'xueyuanlu';
-    const [prevWx, prevWz] = tileToWorld(prevCampus, c.x, c.y);
-    const [nextWx, nextWz] = tileToWorld(dstCampus, nextGx, nextGy);
-    const jumpDist = Math.hypot(nextWx - prevWx, nextWz - prevWz);
-    const blockedTeleport = (
-      dstCampus !== prevCampus ||
-      jumpDist > 36 ||
-      (prevWx <= 1050 && nextWx > 1050)
-    );
-    if (blockedTeleport) {
-      if (sendFn && (!st._lastZoneRejectAt || now - st._lastZoneRejectAt >= 800)) {
-        st._lastZoneRejectAt = now;
-        sendFn(c, {
-          t: 'patrol_zone_reject',
-          x: +prevWx.toFixed(2),
-          z: +prevWz.toFixed(2),
-          m: '红名期间无法瞬移',
-        });
-      }
-      return true;
-    }
-    if (dstCampus !== 'xueyuanlu') return false;
-    const prevInZone = prevCampus === 'xueyuanlu' && Boolean(findNoVehicleZone('xueyuanlu', prevWx, prevWz));
-    if (prevInZone) return false;
-    if (!isDeepInNoVehicleZone('xueyuanlu', nextWx, nextWz, 1.0)) return false;
-    if (sendFn && (!st._lastZoneRejectAt || now - st._lastZoneRejectAt >= 800)) {
-      st._lastZoneRejectAt = now;
-      sendFn(c, {
-        t: 'patrol_zone_reject',
-        x: +prevWx.toFixed(2),
-        z: +prevWz.toFixed(2),
-        m: '红名期间无法进入禁止驶入区',
-      });
-    }
-    return true;
-  }
-
-  // 每次位置或载具动作变化时校验禁行区警报与禁驾惩罚
+  // 骑乘或乘车时自动暂停飞行/弹跳扣时（保留剩余秒数）并同步名牌状态
   function onMoveOrAction(c, now, sendFn) {
     const st = c.patrol;
     if (!st) return { forceDismount: false };
 
     const vInfo = parseVehicleAct(c.act);
-    if (!NO_VEHICLE_ZONE_ENABLED) {
-      if (st.alarmInZone || st.alarmUntil || st.noVehUntil) {
-        st.alarmInZone = false;
-        st.alarmUntil = 0;
-        st.alarmZoneName = '';
-        st.alarmDismounted = false;
-        st.alarmVehicleAct = '';
-        st.noVehUntil = 0;
-      }
-      if (vInfo.driving || vInfo.passenger) {
-        if (st.flyActive) {
-          const dtSec = Math.max(0, Math.min(5, (now - (st.flyLastTick || now)) / 1000));
-          st.flySec = +Math.max(0, st.flySec - dtSec).toFixed(2);
-          st.flyActive = false;
-          st.flyLastTick = 0;
-          saveForClient(c, now);
-        }
-        if (st.bounceActive) {
-          const dtSec = Math.max(0, Math.min(5, (now - (st.bounceLastTick || now)) / 1000));
-          st.bounceSec = +Math.max(0, st.bounceSec - dtSec).toFixed(2);
-          st.bounceActive = false;
-          st.bounceLastTick = 0;
-          saveForClient(c, now);
-        }
-      }
-      if (syncBadgeBump(c, now)) {
-        if (sendFn) sendFn(c, buildPrivatePacket(c, now));
-      }
-      return { forceDismount: false };
-    }
-    // 若仍在 2 分钟禁驾惩罚期，强制拦截任何载具动作
-    if (st.noVehUntil > now && (vInfo.driving || vInfo.passenger)) {
-      if (sendFn) {
-        sendFn(c, { t: 'patrol_force_dismount', remMs: st.noVehUntil - now });
-        sendFn(c, buildPrivatePacket(c, now));
-      }
-      return { forceDismount: true };
-    }
-    // 红名期间：一旦从车上下来（或处于步行态），红名消失前禁止再使用或换乘任何交通工具
-    const wasAlarmedNow = Boolean(st.alarmInZone || st.alarmUntil > now);
-    if (wasAlarmedNow) {
-      if (vInfo.driving || vInfo.passenger) {
-        const swappedVeh = Boolean(!st.alarmDismounted && st.alarmVehicleAct && c.act !== st.alarmVehicleAct);
-        if (st.alarmDismounted || swappedVeh) {
-          st.alarmDismounted = true;
-          st.alarmVehicleAct = '';
-          const remMs = Math.max(1000, st.alarmInZone ? ALARM_AFTER_MS : (st.alarmUntil - now));
-          if (sendFn) {
-            sendFn(c, { t: 'patrol_force_dismount', reason: 'alarm', remMs });
-            sendFn(c, buildPrivatePacket(c, now));
-          }
-          return { forceDismount: true };
-        }
-      } else if (!c.ridingDriverId) {
-        st.alarmDismounted = true;
-        st.alarmVehicleAct = '';
-      }
-    } else if (st.alarmDismounted || st.alarmVehicleAct) {
-      st.alarmDismounted = false;
-      st.alarmVehicleAct = '';
-    }
-    // 骑乘或乘车时自动暂停飞行/弹跳扣时（保留剩余秒数）
     if (vInfo.driving || vInfo.passenger) {
       if (st.flyActive) {
-        const dtSec = Math.max(0, Math.min(5, (now - (st.flyLastTick || now)) / 1000));
-        st.flySec = +Math.max(0, st.flySec - dtSec).toFixed(2);
         st.flyActive = false;
         st.flyLastTick = 0;
-        saveForClient(c, now);
       }
       if (st.bounceActive) {
         const dtSec = Math.max(0, Math.min(5, (now - (st.bounceLastTick || now)) / 1000));
@@ -711,42 +591,7 @@ function createPatrolManager(db) {
         saveForClient(c, now);
       }
     }
-
-    const [wx, wz] = tileToWorld(c.campus || 'xueyuanlu', c.x, c.y);
-    const zone = findNoVehicleZone(c.campus || 'xueyuanlu', wx, wz);
-    const honor = getHonorPoints(st);
-    const isGuardian = honor >= GUARDIAN_POINTS;
-    const isExempt = !!(isGuardian && vInfo.driving && vInfo.isScooter);
-
-    let stateChanged = false;
-    if (vInfo.driving && zone && !isExempt) {
-      const wasAlarmed = st.alarmInZone || st.alarmUntil > now;
-      if (!wasAlarmed) {
-        st.alarmDismounted = false;
-        st.alarmVehicleAct = c.act || '';
-      }
-      st.alarmInZone = true;
-      st.alarmUntil = now + ALARM_AFTER_MS;
-      st.alarmZoneName = zone.name;
-      // 严格仅在从非警报态首次触发本次违纪时扣 5 分，防止区内多帧移动连续重复扣分
-      if (!wasAlarmed && honor > 0) {
-        applyCrimePenalty(c, now, 'vehicle_zone', sendFn);
-        stateChanged = true;
-      } else if (!wasAlarmed) {
-        stateChanged = true;
-      }
-    } else if (st.alarmInZone) {
-      // 刚驶出禁行区或刚下车：开始 30 秒倒计时
-      st.alarmInZone = false;
-      st.alarmUntil = Math.max(st.alarmUntil, now + ALARM_AFTER_MS);
-      if (!vInfo.driving && !vInfo.passenger && !c.ridingDriverId) {
-        st.alarmDismounted = true;
-        st.alarmVehicleAct = '';
-      }
-      stateChanged = true;
-    }
-
-    if (syncBadgeBump(c, now) || stateChanged) {
+    if (syncBadgeBump(c, now)) {
       if (sendFn) sendFn(c, buildPrivatePacket(c, now));
     }
     return { forceDismount: false };
@@ -807,9 +652,6 @@ function createPatrolManager(db) {
       if (vInfo.driving || vInfo.passenger || c.ridingDriverId) {
         return sendFn(c, { t: 'patrol_err', m: '请先下车' });
       }
-      if (st.flySec <= 0.05) {
-        return sendFn(c, { t: 'patrol_err', m: '无时长，抓5次违纪行为获得60s' });
-      }
       if (!st.flyActive) {
         st.flyActive = true;
         st.flyLastTick = now;
@@ -818,40 +660,19 @@ function createPatrolManager(db) {
         sendFn(c, buildPrivatePacket(c, now));
       }
     } else if (st.flyActive) {
-      const dtSec = Math.max(0, Math.min(5, (now - (st.flyLastTick || now)) / 1000));
-      st.flySec = +Math.max(0, st.flySec - dtSec).toFixed(2);
       st.flyActive = false;
       st.flyLastTick = 0;
       if (c.act === 'fly') { c.act = ''; c.ver++; }
-      saveForClient(c, now);
       syncBadgeBump(c, now);
       sendFn(c, buildPrivatePacket(c, now));
     }
   }
 
-  function handleBounceToggle(c, on, now, sendFn) {
+  function handleBounceToggle(c, _on, now, sendFn) {
+    // 弹跳动作已取消（全员默认随时二段跳），保留旧协议兼容并确保状态关闭
     const st = c.patrol;
     if (!st) return;
-    const want = !!on;
-    if (want) {
-      if (st.smokingUntil > now) return sendFn(c, { t: 'patrol_err', m: '吸烟中无法弹跳' });
-      if (st.faintUntil > now) return sendFn(c, { t: 'patrol_err', m: '眩晕中无法弹跳' });
-      const vInfo = parseVehicleAct(c.act);
-      if (vInfo.driving || vInfo.passenger || c.ridingDriverId) {
-        return sendFn(c, { t: 'patrol_err', m: '请先下车' });
-      }
-      if (st.bounceSec <= 0.05) {
-        return sendFn(c, { t: 'patrol_err', m: '无弹跳时长 · 提BUG/共创得30s' });
-      }
-      if (!st.bounceActive) {
-        st.bounceActive = true;
-        st.bounceLastTick = now;
-        syncBadgeBump(c, now);
-        sendFn(c, buildPrivatePacket(c, now));
-      }
-    } else if (st.bounceActive) {
-      const dtSec = Math.max(0, Math.min(5, (now - (st.bounceLastTick || now)) / 1000));
-      st.bounceSec = +Math.max(0, st.bounceSec - dtSec).toFixed(2);
+    if (st.bounceActive) {
       st.bounceActive = false;
       st.bounceLastTick = 0;
       saveForClient(c, now);
@@ -869,11 +690,8 @@ function createPatrolManager(db) {
     const recentlyAirborne = st.flyActive || (st.elevDm || 0) >= 25 || (now - (st.lastAirborneAt || 0)) <= 5000;
     if (!recentlyAirborne) return;
     if (st.flyActive) {
-      const dtSec = Math.max(0, Math.min(5, (now - (st.flyLastTick || now)) / 1000));
-      st.flySec = +Math.max(0, st.flySec - dtSec).toFixed(2);
       st.flyActive = false;
       st.flyLastTick = 0;
-      saveForClient(c, now);
     }
     st.faintUntil = now + FAINT_DURATION_MS;
     c.act = 'faint';
@@ -885,13 +703,10 @@ function createPatrolManager(db) {
   function forceSnowballFaint(c, now, sendFn) {
     const st = c && c.patrol;
     if (!st) return false;
-    if (st.smokingUntil > now || st.faintUntil > now) return false;
+    if (st.smokingUntil > now || st.faintUntil > now || st.flyActive) return false;
     if (st.flyActive) {
-      const dtSec = Math.max(0, Math.min(5, (now - (st.flyLastTick || now)) / 1000));
-      st.flySec = +Math.max(0, st.flySec - dtSec).toFixed(2);
       st.flyActive = false;
       st.flyLastTick = 0;
-      saveForClient(c, now);
     }
     st.faintUntil = now + FAINT_DURATION_MS;
     c.act = 'faint';
@@ -901,15 +716,8 @@ function createPatrolManager(db) {
     return true;
   }
 
-  function handleArrest(capturer, target, now, { getClientVStatus, ejectAllPassengers, leavePassengerSeat, sendFn }) {
+  function handleArrest(capturer, target, now, { sendFn }) {
     if (!capturer || !capturer.ready || !capturer.patrol) return;
-    if (!capturer.user) {
-      return sendFn(capturer, { t: 'patrol_err', m: '请先登录并完成校园认证' });
-    }
-    const vs = getClientVStatus(capturer);
-    if (vs !== 'student' && vs !== 'alumni') {
-      return sendFn(capturer, { t: 'patrol_err', m: '需北航认证身份方可抓捕' });
-    }
     if (capturer.patrol.faintUntil > now || capturer.patrol.smokingUntil > now) {
       return sendFn(capturer, { t: 'patrol_err', m: '当前无法抓捕' });
     }
@@ -919,7 +727,11 @@ function createPatrolManager(db) {
     if (!target || target.dead || !target.ready || !target.patrol) {
       return sendFn(capturer, { t: 'patrol_err', m: '目标已离开' });
     }
-    if (target === capturer || (target.user && capturer.user && target.user.id === capturer.user.id)) {
+    if (
+      target === capturer ||
+      (target.user && capturer.user && target.user.id === capturer.user.id) ||
+      (!target.user && !capturer.user && target.vid && capturer.vid && target.vid === capturer.vid)
+    ) {
       return sendFn(capturer, { t: 'patrol_err', m: '不能抓捕自己' });
     }
     if ((target.campus || 'xueyuanlu') !== (capturer.campus || 'xueyuanlu')) {
@@ -937,75 +749,49 @@ function createPatrolManager(db) {
     }
 
     const tSt = target.patrol;
-    const isSmoking = tSt.smokingUntil > now;
-    const isAlarmed = NO_VEHICLE_ZONE_ENABLED && (tSt.alarmInZone || tSt.alarmUntil > now);
-    if (!isSmoking && !isAlarmed) {
+    if (!(tSt.smokingUntil > now)) {
       return sendFn(capturer, { t: 'patrol_err', m: '目标已结束或已被处理' });
     }
 
-    const isGuestTarget = !(target.user && target.user.id > 0);
-    // 防刷分核心规则：同一个人不能连续被另一个人抓
-    const capturerKey = `u:${capturer.user.id}`;
-    if (!isGuestTarget && tSt.lastCaughtBy === capturerKey) {
+    // 禁烟玩法完全不限账号与游客：所有人均可抓捕吸烟并正常计点与充能（仅保留基础防刷分冷却）
+    const capturerKey = getActorKey(capturer);
+    const targetKey = getActorKey(target);
+    if (tSt.lastCaughtBy === capturerKey) {
       return sendFn(capturer, { t: 'patrol_err', m: '不能连续抓同一位同学' });
     }
 
-    // 执行抓捕与红牌惩罚（无论目标是否登录，均可正常驱离违纪行为）
-    if (!isGuestTarget) tSt.lastCaughtBy = capturerKey;
-    let reason = 'vehicle';
-    let penaltyUntil = now + VEHICLE_BAN_MS;
-
-    if (isSmoking) {
-      reason = 'smoke';
-      penaltyUntil = now + SMOKE_PENALTY_MS;
-      tSt.smokingUntil = 0;
-      tSt.noSmokeUntil = penaltyUntil;
-      if (target.act === 'smoke') target.act = '';
-    } else {
-      reason = 'vehicle';
-      penaltyUntil = now + VEHICLE_BAN_MS;
-      tSt.alarmInZone = false;
-      tSt.alarmUntil = 0;
-      tSt.alarmZoneName = '';
-      tSt.alarmDismounted = false;
-      tSt.alarmVehicleAct = '';
-      tSt.noVehUntil = penaltyUntil;
-      if (leavePassengerSeat) leavePassengerSeat(target, true);
-      if (ejectAllPassengers) ejectAllPassengers(target, 'arrested');
-      const vInfo = parseVehicleAct(target.act);
-      if (vInfo.driving || vInfo.passenger) target.act = '';
-    }
+    tSt.lastCaughtBy = capturerKey;
+    const reason = 'smoke';
+    const penaltyUntil = now + SMOKE_PENALTY_MS;
+    tSt.smokingUntil = 0;
+    tSt.noSmokeUntil = penaltyUntil;
+    if (target.act === 'smoke') target.act = '';
     target.ver++;
     saveForClient(target, now);
     saveGuestPenalty(target, now);
     syncBadgeBump(target, now);
 
-    // 防刷分多维校验：
-    // 1) 未登录访客不记执法点数（彻底封堵匿名 WS 访客秒刷 50 点漏洞）
-    // 2) 同一 (执法者, 违纪者) 配对 10 分钟内最多计 1 点（封堵三号轮流互刷）
-    // 3) 同一执法者计分间隔 ≥ 3s 且 10 分钟内最多计 12 点
+    // 防刷分多维校验（游客与登录账号一视同仁）：
+    // 1) 同一 (执法者, 违纪者) 配对 10 分钟内最多计 1 点（封堵多开轮流互刷）
+    // 2) 同一执法者计分间隔 ≥ 3s 且 10 分钟内最多计 12 点
     const cSt = capturer.patrol;
     let pointsGranted = 0;
     let noPointReason = '';
-    if (isGuestTarget) {
-      noPointReason = 'guest';
+    const pairKey = `${capturerKey}:${targetKey}`;
+    const lastPairTs = pairArrestAt.get(pairKey) || 0;
+    const capLog = (capturerTimes.get(capturerKey) || []).filter((ts) => now - ts < CAPTURER_BURST_WIN_MS);
+    const lastCapTs = capLog.length ? capLog[capLog.length - 1] : 0;
+    if (now - lastPairTs < PAIR_ARREST_CD_MS) {
+      noPointReason = 'pair_cd';
+    } else if (now - lastCapTs < CAPTURER_ARREST_GAP_MS || capLog.length >= CAPTURER_BURST_MAX) {
+      noPointReason = 'rate_cap';
     } else {
-      const pairKey = `${capturer.user.id}:${target.user.id}`;
-      const lastPairTs = pairArrestAt.get(pairKey) || 0;
-      const capLog = (capturerTimes.get(capturer.user.id) || []).filter((ts) => now - ts < CAPTURER_BURST_WIN_MS);
-      const lastCapTs = capLog.length ? capLog[capLog.length - 1] : 0;
-      if (now - lastPairTs < PAIR_ARREST_CD_MS) {
-        noPointReason = 'pair_cd';
-      } else if (now - lastCapTs < CAPTURER_ARREST_GAP_MS || capLog.length >= CAPTURER_BURST_MAX) {
-        noPointReason = 'rate_cap';
-      } else {
-        pointsGranted = 1;
-        pruneMapByExpiry(pairArrestAt, now, (ts) => ts + PAIR_ARREST_CD_MS);
-        pairArrestAt.set(pairKey, now);
-        capLog.push(now);
-        capturerTimes.set(capturer.user.id, capLog);
-        if (capturerTimes.size > 2000) capturerTimes.clear();
-      }
+      pointsGranted = 1;
+      pruneMapByExpiry(pairArrestAt, now, (ts) => ts + PAIR_ARREST_CD_MS);
+      pairArrestAt.set(pairKey, now);
+      capLog.push(now);
+      capturerTimes.set(capturerKey, capLog);
+      if (capturerTimes.size > 2000) capturerTimes.clear();
     }
 
     let unlockedGold = false;
@@ -1031,14 +817,16 @@ function createPatrolManager(db) {
       t: 'patrol_arrested',
       reason,
       remMs: penaltyUntil - now,
-      byName: capturer.name || '认证同学',
+      byUid: capturer.user ? capturer.user.id : 0,
+      byName: '',
     });
     sendFn(target, buildPrivatePacket(target, now));
 
     sendFn(capturer, {
       t: 'patrol_caught',
       reason,
-      targetName: target.name || '访客',
+      targetUid: target.user ? target.user.id : 0,
+      targetName: '',
       points: cSt.points,
       pointsGranted,
       noPointReason,
@@ -1069,7 +857,6 @@ function createPatrolManager(db) {
         c.act = '';
         c.ver++;
       }
-      st.poundCount = Math.max(0, Math.floor(st.poundCount || 0)) + POUND_GRANT_COUNT;
       st.smellUntil = now + SMOKE_SMELL_MS;
       saveForClient(c, now);
       saveGuestPenalty(c, now);
@@ -1077,8 +864,7 @@ function createPatrolManager(db) {
       if (sendFn) {
         sendFn(c, {
           t: 'patrol_smoke_done',
-          poundGranted: POUND_GRANT_COUNT,
-          poundCount: st.poundCount,
+          poundGranted: 0,
           smellRemMs: SMOKE_SMELL_MS,
         });
       }
@@ -1098,32 +884,7 @@ function createPatrolManager(db) {
       pushPrivate = true;
     }
 
-    // 3) 警报自然到期（离开禁行区满 30 秒）
-    if (!st.alarmInZone && st.alarmUntil > 0 && now >= st.alarmUntil) {
-      st.alarmUntil = 0;
-      st.alarmZoneName = '';
-      st.alarmDismounted = false;
-      st.alarmVehicleAct = '';
-      pushPrivate = true;
-    }
-
-    // 4) 起飞按使用扣时（停飞即暂停扣费）
-    if (st.flyActive) {
-      const dtSec = Math.max(0, Math.min(2, (now - (st.flyLastTick || now)) / 1000));
-      st.flyLastTick = now;
-      st.flySec = +Math.max(0, st.flySec - dtSec).toFixed(2);
-      st._dirtySave = true;
-      if (st.flySec <= 0) {
-        st.flySec = 0;
-        st.flyActive = false;
-        st.flyLastTick = 0;
-        if (c.act === 'fly') { c.act = ''; c.ver++; }
-        saveForClient(c, now);
-        pushPrivate = true;
-      } else if (now - st._lastSaveAt >= 3000) {
-        saveForClient(c, now);
-      }
-    }
+    // 3) 起飞已全面开放无限时长，不再扣时或到期自动停飞
 
     // 5) 弹跳按开启扣时（关闭即暂停扣费）
     if (st.bounceActive) {
@@ -1152,25 +913,14 @@ function createPatrolManager(db) {
     const st = c.patrol;
     if (!st) return;
     if (st.flyActive) {
-      const dtSec = Math.max(0, Math.min(5, (now - (st.flyLastTick || now)) / 1000));
-      st.flySec = +Math.max(0, st.flySec - dtSec).toFixed(2);
       st.flyActive = false;
-      st._dirtySave = true;
+      st.flyLastTick = 0;
     }
     if (st.bounceActive) {
       const dtSec = Math.max(0, Math.min(5, (now - (st.bounceLastTick || now)) / 1000));
       st.bounceSec = +Math.max(0, st.bounceSec - dtSec).toFixed(2);
       st.bounceActive = false;
       st._dirtySave = true;
-    }
-    // 防止违纪警报期间主动断线逃惩：记录剩余警报截止时间，重连后恢复
-    const uid = c.user && c.user.id ? Number(c.user.id) : 0;
-    if (uid > 0 && (st.alarmInZone || st.alarmUntil > now)) {
-      const remUntil = st.alarmInZone ? (now + ALARM_AFTER_MS) : st.alarmUntil;
-      if (remUntil > now) {
-        pruneMapByExpiry(alarmEscapeByUid, now, (v) => v.alarmUntil);
-        alarmEscapeByUid.set(uid, { alarmUntil: remUntil, alarmZoneName: st.alarmZoneName || '' });
-      }
     }
     saveGuestPenalty(c, now);
     if (st._dirtySave) saveForClient(c, now);
@@ -1183,6 +933,7 @@ function createPatrolManager(db) {
     if (st.carryPartnerId > 0) {
       const partner = clientsById ? clientsById.get(st.carryPartnerId) : null;
       st.carryPartnerId = 0;
+      st.carryMode = '';
       syncBadgeBump(c, now);
       c.ver++;
       changed = true;
@@ -1192,6 +943,7 @@ function createPatrolManager(db) {
       }
       if (partner && partner.patrol && partner.patrol.carriedById === c.id) {
         partner.patrol.carriedById = 0;
+        partner.patrol.carryMode = '';
         syncBadgeBump(partner, now);
         partner.ver++;
         if (sendFn && !partner.dead) {
@@ -1203,6 +955,7 @@ function createPatrolManager(db) {
     if (st.carriedById > 0) {
       const leader = clientsById ? clientsById.get(st.carriedById) : null;
       st.carriedById = 0;
+      st.carryMode = '';
       syncBadgeBump(c, now);
       c.ver++;
       changed = true;
@@ -1212,6 +965,7 @@ function createPatrolManager(db) {
       }
       if (leader && leader.patrol && leader.patrol.carryPartnerId === c.id) {
         leader.patrol.carryPartnerId = 0;
+        leader.patrol.carryMode = '';
         syncBadgeBump(leader, now);
         leader.ver++;
         if (reason === 'released') {
@@ -1229,16 +983,17 @@ function createPatrolManager(db) {
     return changed;
   }
 
-  function handleCarryRequest(leader, target, now, { clientsById, sendFn, placeFn }) {
+  function handleCarryRequest(leader, target, now, { clientsById, sendFn, placeFn, walkMode = false }) {
     if (!leader || !leader.ready || !leader.patrol) return;
     const lSt = leader.patrol;
-    if (!lSt.flyActive) {
+    const isWalk = !!walkMode && !lSt.flyActive;
+    if (!lSt.flyActive && !isWalk) {
       return sendFn(leader, { t: 'patrol_err', m: '需起飞后方可牵手' });
     }
     if (lSt.faintUntil > now || lSt.smokingUntil > now) {
       return sendFn(leader, { t: 'patrol_err', m: '当前无法牵手' });
     }
-    if (leader.lastTeleportAt && (now - leader.lastTeleportAt) < TELEPORT_ACTION_GUARD_MS) {
+    if (!isWalk && leader.lastTeleportAt && (now - leader.lastTeleportAt) < TELEPORT_ACTION_GUARD_MS) {
       return sendFn(leader, { t: 'patrol_err', m: '传送落地缓冲中，请稍后再牵手' });
     }
     const lv = parseVehicleAct(leader.act);
@@ -1249,7 +1004,10 @@ function createPatrolManager(db) {
       return sendFn(leader, { t: 'patrol_err', m: '请先松手' });
     }
     if (lSt.carryPartnerId > 0) {
-      // 已经牵着人：若再点同一个直接松手，否则提示先松手
+      if (lSt.flyActive && lSt.carryMode !== 'walk') {
+        return sendFn(leader, { t: 'patrol_err', m: '飞行牵手中不可主动松手，可平稳降落或由对方主动脱离' });
+      }
+      // 地面牵手：若再点同一个直接松手，否则提示先松手
       if (target && lSt.carryPartnerId === target.id) {
         stopCarry(leader, now, { clientsById, sendFn, reason: 'released' });
         return;
@@ -1291,13 +1049,10 @@ function createPatrolManager(db) {
       return sendFn(leader, { t: 'patrol_err', m: '对方刚松手，请稍后再试' });
     }
 
-    // 被携带方若正开着自己的飞行/弹跳，先暂停扣时避免白耗
+    // 被携带方若正开着自己的飞行，先退出飞行态
     if (tSt.flyActive) {
-      const dtSec = Math.max(0, Math.min(5, (now - (tSt.flyLastTick || now)) / 1000));
-      tSt.flySec = +Math.max(0, tSt.flySec - dtSec).toFixed(2);
       tSt.flyActive = false;
       tSt.flyLastTick = 0;
-      saveForClient(target, now);
     }
     if (tSt.bounceActive) {
       const dtSec = Math.max(0, Math.min(5, (now - (tSt.bounceLastTick || now)) / 1000));
@@ -1307,8 +1062,11 @@ function createPatrolManager(db) {
       saveForClient(target, now);
     }
 
+    const mode = lSt.flyActive ? 'fly' : 'walk';
     lSt.carryPartnerId = target.id;
+    lSt.carryMode = mode;
     tSt.carriedById = leader.id;
+    tSt.carryMode = mode;
     target.x = leader.x;
     target.y = leader.y;
     target.f = leader.f;
@@ -1319,16 +1077,23 @@ function createPatrolManager(db) {
     leader.ver++;
     target.ver++;
 
-    const mode = lSt.flyActive ? 'fly' : 'bounce';
-    sendFn(leader, { t: 'patrol_carry_start', role: 'leader', mode, partnerId: target.id, partnerName: target.name || '同学' });
+    sendFn(leader, { t: 'patrol_carry_start', role: 'leader', mode, partnerId: target.id, partnerUid: target.user ? target.user.id : 0, partnerName: '' });
     sendFn(leader, buildPrivatePacket(leader, now));
-    sendFn(target, { t: 'patrol_carry_start', role: 'partner', mode, leaderId: leader.id, leaderName: leader.name || '同学' });
+    sendFn(target, { t: 'patrol_carry_start', role: 'partner', mode, leaderId: leader.id, leaderUid: leader.user ? leader.user.id : 0, leaderName: '' });
     sendFn(target, buildPrivatePacket(target, now));
   }
 
-  function handlePoundStart(c, now, sendFn) {
+  function handlePoundStart(c, now, sendFn, wantOn = undefined) {
     const st = c.patrol;
     if (!st) return;
+    if (wantOn === false || (wantOn === undefined && c.act === 'pound')) {
+      if (c.act === 'pound') {
+        c.act = '';
+        c.ver++;
+      }
+      sendFn(c, { t: 'patrol_pound_ok', on: false });
+      return;
+    }
     if (st.smokingUntil > now || st.faintUntil > now) {
       return sendFn(c, { t: 'patrol_err', m: '当前无法捶地' });
     }
@@ -1339,45 +1104,22 @@ function createPatrolManager(db) {
     if (st.flyActive) {
       return sendFn(c, { t: 'patrol_err', m: '请先落地' });
     }
-    if (c.act === 'pound') {
-      c.act = '';
-      c.ver++;
-      return;
-    }
-    if (st.poundCount <= 0) {
-      return sendFn(c, { t: 'patrol_err', m: '无捶地次数 · 吸烟得3次' });
-    }
-    st.poundCount = Math.max(0, Math.floor(st.poundCount) - 1);
     c.act = 'pound';
     c.ver++;
-    saveForClient(c, now);
-    sendFn(c, buildPrivatePacket(c, now));
-    sendFn(c, { t: 'patrol_pound_ok', poundCount: st.poundCount });
+    sendFn(c, { t: 'patrol_pound_ok', on: true });
   }
 
   function handleClaimFly(c, now, sendFn) {
-    const st = c.patrol;
-    if (!st) return;
-    if (!c.user || !c.user.id) {
-      return sendFn(c, { t: 'patrol_err', m: '请先登录账号' });
-    }
-    const curPts = Math.max(0, Math.floor(st.points || 0));
-    if (curPts < GOLD_NAME_POINTS) {
-      return sendFn(c, { t: 'patrol_err', m: `差 ${GOLD_NAME_POINTS - curPts} 点可充能` });
-    }
-    st.points = curPts - GOLD_NAME_POINTS;
-    st.flySec = +(Math.max(0, st.flySec || 0) + FLY_GRANT_SEC).toFixed(2);
-    saveForClient(c, now);
-    syncBadgeBump(c, now);
+    // 起飞已全面免费无限开放，保留旧协议安全兼容但不消耗点数
+    if (!c || !c.patrol) return;
     sendFn(c, buildPrivatePacket(c, now));
-    sendFn(c, { t: 'patrol_fly_claimed', spent: GOLD_NAME_POINTS, addedSec: FLY_GRANT_SEC, points: st.points, flySec: st.flySec });
   }
 
   // 铲除一级车行道上他人雪人：+1 起飞能量点（自堆不计，同对 60s 冷却 + 24h 上限防刷）
   function grantSnowShovelPoint(c, ownerKey, now = Date.now(), sendFn = null) {
     const st = c && c.patrol;
     if (!st) return { granted: 0, points: 0, reason: 'no_state' };
-    const selfKey = (c.user && c.user.id > 0) ? `u:${c.user.id}` : `g:${c.id}`;
+    const selfKey = getActorKey(c);
     const targetOwner = String(ownerKey || '');
     if (!targetOwner || targetOwner === selfKey) {
       return { granted: 0, points: Math.max(0, Math.floor(st.points || 0)), reason: 'self' };
@@ -1408,11 +1150,6 @@ function createPatrolManager(db) {
   }
 
   return {
-    NO_VEHICLE_ZONE_ENABLED,
-    NO_VEHICLE_ZONES,
-    findNoVehicleZone,
-    isDeepInNoVehicleZone,
-    shouldBlockNoVehicleZoneMove,
     loadForClient,
     saveForClient,
     buildPublicBadge,
@@ -1439,11 +1176,6 @@ module.exports = {
   grantBounceReward,
   grantPoundReward,
   grantPatrolPointReward,
-  NO_VEHICLE_ZONE_ENABLED,
-  NO_VEHICLE_ZONES,
-  findNoVehicleZone,
-  ALARM_AFTER_MS,
-  VEHICLE_BAN_MS,
   SMOKE_DURATION_MS,
   SMOKE_CD_MS,
   SMOKE_PENALTY_MS,

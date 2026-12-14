@@ -23,6 +23,7 @@ import {
   isCodeExplicitlyBound,
   getOrbitMouseButton,
 } from '../../art-engine/src/campus-keybinds.js';
+import { createIdentityEl, formatClubNo, formatClubLabel } from '../../avatar-studio/src/pixel-identity.js';
 import {
   buildVirtualPlazaScene,
   buildClassroomScene,
@@ -31,9 +32,16 @@ import {
   animateClubPetMesh,
   buildOutdoorPetStationGroup,
 } from './community-templates.js';
+import { buildStudyRoomScene } from './study-room-scene.js';
+import {
+  CABIN_DESK_TYPES,
+  buildCabinStudyKeepsakeGroup,
+  disposeStudyKeepsakeGroup,
+} from './study-desk-visual.js';
+import { getStudyTagMeta, formatStudyTimer } from './study-catalog.js';
 
 /**
- * hibuaa 虚拟社区 · 左侧 3D 交互虚拟广场 / 社团教室舞台引擎
+ * CampusSuite 虚拟社区 · 左侧 3D 交互虚拟广场 / 社团教室舞台引擎
  *
  * 与主校园 100% 统一视觉管线：
  * - 同款 Orthographic 2.5D 像素正交镜头 + CampusPixelPass 1px 深度描边 + pixel-shading 暖阳冷影色阶；
@@ -92,6 +100,10 @@ export function createCommunityStage(opts) {
     overheadLayer,
     getPlayerOutfit,
     getPlayerName,
+    getPlayerSeed,
+    getFriendRemark,
+    getSelfRemark,
+    isFriendUser,
     getMyUserId,
     getTimePreset,
     getQuality,
@@ -106,6 +118,7 @@ export function createCommunityStage(opts) {
     onNearbyInteractChange,
     onSendMove,
     onActionChange,
+    onShowBanner,
     onToggleActions,
     onSelectDeco,
     onLayoutDraftChange,
@@ -140,6 +153,8 @@ export function createCommunityStage(opts) {
   let active = false;
   let rafId = 0;
   let lastTs = 0;
+  let visualAnimTime = 0;
+  let visualTimeOverride = null;
   let lastRenderMs = -1;
   let lastActivityMs = performance.now();
   let prevCampusFocusDist = null;
@@ -149,6 +164,7 @@ export function createCommunityStage(opts) {
   let cachedViewH = 540;
   let shadersWarmed = false;
   let warmingShaders = false;
+  let warmupYielded = false;
   const _moveVec = new THREE.Vector3();
 
   // 当前场景信息
@@ -181,10 +197,14 @@ export function createCommunityStage(opts) {
   let selfAction = '';
   let selfActionTime = 0;
   let selfActionSeatMode = '';
+  let selfActionYOffset = 0;
   let selfSnappedSeat = false;
   let selfExitSpot = null;
+  let entryWalkAnim = null; // 动物之森式推门入屋动画 { elapsed, total, ed, paused? }
   let selfDom = null;
   let selfBubble = { text: '', at: 0 };
+  let selfStudyState = null;
+  let selfCheerUntil = 0;
   let moveSendTimer = 0;
   let lastNearbyCloneKey = null;
 
@@ -259,6 +279,12 @@ export function createCommunityStage(opts) {
   const _fwd = new THREE.Vector3();
   const _right = new THREE.Vector3();
 
+  const isEditableRoomKey = () => currentRoomKey.startsWith('club:') || currentRoomKey.startsWith('cabin:');
+  const isStudyCapableStage = () => (
+    (currentRoomKind === 'study' && currentRoomKey.startsWith('study:'))
+    || (currentRoomKind === 'hall' && /^club:\d+$/.test(currentRoomKey))
+  );
+
   function makeOverheadDom(kind) {
     const wrap = document.createElement('div');
     wrap.className = `vc-oh-wrap vc-oh-${kind}`;
@@ -266,14 +292,97 @@ export function createCommunityStage(opts) {
     const bub = document.createElement('div');
     bub.className = 'vc-oh-bubble';
     bub.style.display = 'none';
+    const study = document.createElement('div');
+    study.className = 'vc-oh-study';
+    study.style.display = 'none';
     const sign = document.createElement('div');
     sign.className = 'vc-oh-sign';
     sign.style.display = 'none';
     const tag = document.createElement('div');
     tag.className = 'vc-oh-name';
-    wrap.append(bub, sign, tag);
+    wrap.append(bub, study, sign, tag);
     overheadLayer.appendChild(wrap);
-    return { wrap, bub, sign, tag, _disp: 'none', _tx: '', _bubDisp: 'none', _bubTxt: '', _signDisp: 'none' };
+    return { wrap, bub, study, sign, tag, _disp: 'none', _tx: '', _bubDisp: 'none', _bubTxt: '', _signDisp: 'none', _studyKey: '', _identKey: '' };
+  }
+
+  function syncOverheadStudyBadge(dom, st, nowWallMs, isStudyRoom, cheerActive = false) {
+    if (!dom || !dom.study) return;
+    if (!isStudyRoom) {
+      if (dom._studyKey !== '') {
+        dom._studyKey = '';
+        dom.study.style.display = 'none';
+        dom.study.textContent = '';
+      }
+      return;
+    }
+    const tags = Array.isArray(st?.tg) ? st.tg : (Array.isArray(st?.tags) ? st.tags : []);
+    const primaryTag = tags.length ? getStudyTagMeta(tags[0]) : null;
+    const phase = st?.p || st?.phase || 'idle';
+    const endsAt = Number(st?.e ?? st?.endsAt ?? 0);
+    const done = Number(st?.n ?? st?.done ?? 0);
+    const goal = Number(st?.g ?? st?.goal ?? 4);
+    const away = Boolean(st?.aw ?? st?.away);
+    const remSec = phase === 'idle' ? 0 : Math.max(0, Math.ceil((endsAt - nowWallMs) / 1000));
+    const remStr = phase === 'idle' ? '' : formatStudyTimer(remSec);
+    const stateCls = away && phase === 'focus'
+      ? 'is-away'
+      : (phase === 'focus' ? 'is-focus' : (phase === 'break' ? 'is-break' : 'is-idle'));
+    let statusTxt = '';
+    if (phase === 'focus' && away) statusTxt = '⚠ 切屏离开中';
+    else if (phase === 'focus') statusTxt = `🍅 ${remStr} · ${done}/${goal}`;
+    else if (phase === 'break') statusTxt = `☕ ${remStr} · ${done}/${goal}`;
+    else if (done > 0) statusTxt = `自习中 · ${done}/${goal}`;
+    else statusTxt = '自习中';
+    const key = `${primaryTag?.id || ''}|${stateCls}|${statusTxt}|${cheerActive ? 1 : 0}`;
+    if (dom._studyKey === key) return;
+    dom._studyKey = key;
+    dom.study.style.display = 'flex';
+    dom.study.className = `vc-oh-study ${stateCls}`;
+    dom.study.textContent = '';
+    if (primaryTag) {
+      const tp = document.createElement('span');
+      tp.className = 'vc-oh-study-tag';
+      tp.style.setProperty('--st-accent', primaryTag.color);
+      tp.textContent = primaryTag.label;
+      dom.study.appendChild(tp);
+    }
+    const sp = document.createElement('span');
+    sp.className = 'vc-oh-study-state';
+    sp.textContent = statusTxt;
+    dom.study.appendChild(sp);
+    if (cheerActive) {
+      const cp = document.createElement('span');
+      cp.className = 'vc-oh-study-cheer';
+      cp.textContent = '👍 加油';
+      dom.study.appendChild(cp);
+    }
+  }
+
+  function syncOverheadIdentity(dom, { userId = 0, seed = '', remark = '', isSelf = false, isGuest = false, hidden = false } = {}) {
+    if (!dom || !dom.tag) return;
+    const rm = String(remark || '').trim();
+    // 取消火星文名字：所有人无默认名字，仅在有备注时展示头顶名牌
+    if (hidden || !rm) {
+      if (dom._identKey !== '__HIDDEN__') {
+        dom._identKey = '__HIDDEN__';
+        dom.tag.textContent = '';
+      }
+      dom.tag.style.display = 'none';
+      return;
+    }
+    dom.tag.style.display = '';
+    const k = `R:${rm}`;
+    if (dom._identKey === k) return;
+    dom._identKey = k;
+    dom.tag.textContent = '';
+    dom.tag.appendChild(createIdentityEl({
+      userId: Number(userId || 0),
+      seed: '',
+      remark: rm,
+      isSelf,
+      isGuest,
+      size: 'overhead',
+    }));
   }
 
   function removeOverheadDom(dom) {
@@ -328,8 +437,12 @@ export function createCommunityStage(opts) {
     });
   }
 
+  let unbindPointerEventsFn = null;
+  let intentionalGpuRelease = false;
+
   function ensureInit() {
     if (renderer) return;
+    intentionalGpuRelease = false;
     const w = Math.max(200, container.clientWidth || 640);
     const h = Math.max(200, container.clientHeight || 540);
     const pwr = isPowerSaveOn();
@@ -352,7 +465,7 @@ export function createCommunityStage(opts) {
     }
     renderer.domElement.addEventListener('webglcontextlost', (ev) => {
       ev.preventDefault();
-      console.warn('[CommunityStage] WebGL context lost');
+      if (!intentionalGpuRelease) console.warn('[CommunityStage] WebGL context lost');
     }, false);
     renderer.domElement.addEventListener('webglcontextrestored', () => {
       console.warn('[CommunityStage] WebGL context restored');
@@ -426,11 +539,11 @@ export function createCommunityStage(opts) {
 
     pixelPass = new CampusPixelPass(1, scene, camera);
     pixelPass.configureRenderer(renderer);
-    pixelPass.setSize(w, h);
+    pixelPass.setSize(w, h, dpr);
     pixelPass.focusDepth = camDist;
     // 悬浮微缩箱庭场景关闭远距雾洗色，确保暗幕背景下地块本身明快通透、阴影立体清晰！
     pixelPass.grade.fog = [240, 600, 0.0];
-    syncMoodAndQuality();
+    syncMoodAndQuality(true);
 
     // 点击寻路目标指示环
     const ringGeo = new THREE.RingGeometry(0.28, 0.44, 24);
@@ -472,24 +585,64 @@ export function createCommunityStage(opts) {
     scene.add(selfMesh);
     selfDom = makeOverheadDom('self');
 
-    bindPointerEvents(renderer.domElement);
+    unbindPointerEventsFn = bindPointerEvents(renderer.domElement);
     resizeObs = new ResizeObserver(() => handleResize());
     resizeObs.observe(container);
   }
 
-  function syncMoodAndQuality() {
+  let cabinLightOverride = 'auto'; // 'auto' | 'day' | 'sunset' | 'night'
+  const CABIN_LIGHT_OVERRIDES = {
+    day: {
+      bg: 0x161210, sunColor: 0xffe6b8, sunInt: 1.76, sunDir: [116, 114, 58],
+      hemiSky: 0xfff2d8, hemiGnd: 0xd0a070, hemiInt: 0.94,
+      glowColor: 0xffbe64, glowInt: 1.46, rimInt: 0.35, exp: 1.07, pixelMood: 'day',
+    },
+    sunset: {
+      bg: 0x1a1210, sunColor: 0xffbe7a, sunInt: 1.32, sunDir: [-106, 84, 62],
+      hemiSky: 0xffe0b8, hemiGnd: 0xb68256, hemiInt: 0.84,
+      glowColor: 0xffae4e, glowInt: 1.78, rimInt: 0.28, exp: 1.05, pixelMood: 'sunset',
+    },
+    night: {
+      bg: 0x090c18, sunColor: 0x8eaee2, sunInt: 0.84, sunDir: [-96, 118, 56],
+      hemiSky: 0x7c96ca, hemiGnd: 0x5c4638, hemiInt: 0.64,
+      glowColor: 0xffb24c, glowInt: 2.08, rimInt: 0.24, exp: 1.04, pixelMood: 'night',
+    },
+  };
+
+  function syncMoodAndQuality(skipResize = false) {
     if (!renderer || !scene || !pixelPass) return;
     const preset = (getTimePreset ? getTimePreset() : 'day') || 'day';
-    const mood = LIGHT_MOODS[preset] || LIGHT_MOODS.day;
-    const isClub = currentRoomKey.startsWith('club:');
+    const baseMood = LIGHT_MOODS[preset] || LIGHT_MOODS.day;
+    const isClub = isEditableRoomKey() || currentRoomKey.startsWith('study:') || currentRoomKey.startsWith('cabin:');
+    const studyMood = (currentRoomKind === 'study' && roomData?.lightingMood)
+      ? roomData.lightingMood
+      : (currentRoomKind === 'cabin'
+        ? (CABIN_LIGHT_OVERRIDES[cabinLightOverride] || roomData?.lightingMood || null)
+        : null);
+    const mood = studyMood
+      ? {
+        bg: studyMood.bg,
+        sunColor: studyMood.sunColor,
+        sunInt: studyMood.sunInt,
+        sunDir: studyMood.sunDir,
+        hemiSky: studyMood.hemiSky,
+        hemiGnd: studyMood.hemiGnd,
+        hemiInt: studyMood.hemiInt,
+        exp: studyMood.exp,
+      }
+      : baseMood;
+    const effPixelMood = studyMood?.pixelMood || preset;
+
     scene.background.setHex(mood.bg);
-    sunLight.color.setHex(isClub && preset === 'day' ? 0xfff6dc : mood.sunColor);
-    sunLight.intensity = isClub && preset === 'day' ? 2.38 : mood.sunInt;
+    sunLight.color.setHex(studyMood ? mood.sunColor : (isClub && preset === 'day' ? 0xffefcc : mood.sunColor));
+    sunLight.intensity = studyMood ? mood.sunInt : (isClub && preset === 'day' ? 1.88 : mood.sunInt);
     // 白天：广场用西南侧斜阳让西排雕塑树在花岗岩广场上拉出冷蓝对角树影；
-    // 教室用柔和偏东侧斜阳穿过隔断与窗台，在木地板上拉出细腻明快的手绘光影！
-    const dirArr = preset === 'day'
-      ? (isClub ? [118, 134, 52] : [-122, 120, 56])
-      : mood.sunDir;
+    // 教室/自习室用温润暖阳斜照，既保有清晰明快轮廓又绝不冲淡桌面暖光晕！
+    const dirArr = studyMood
+      ? studyMood.sunDir
+      : (preset === 'day'
+        ? (isClub ? [118, 130, 52] : [-122, 120, 56])
+        : mood.sunDir);
     const sd = new THREE.Vector3(...dirArr).normalize();
     const targetX = isClub ? -1.0 : 0;
     const targetY = isClub ? 0.5 : 0;
@@ -498,43 +651,87 @@ export function createCommunityStage(opts) {
     sunLight.position.set(targetX + sd.x * 46, targetY + sd.y * 46, sd.z * 46);
 
     // 核心清晰度升级：社团大厅/小屋动态收紧阴影视锥（个人小屋 XS 更紧更锐利，公共大厅含室外庭院自动拓宽覆盖！）
-    const isCabinNow = currentRoomKind === 'cabin';
+    const isCabinNow = currentRoomKind === 'cabin' || (currentRoomKind === 'study' && roomData?.sizeTier === 'XS');
     const yardPad = roomData?.yardMeta?.hasYard ? 2.6 : 0;
     const halfSpan = isClub
-      ? ((roomData?.sizeTier === 'XL' ? 18.2 : (roomData?.sizeTier === 'L' ? 15.2 : (roomData?.sizeTier === 'XS' ? 9.6 : 13.0))) + yardPad)
+      ? ((roomData?.sizeTier === 'XL' ? 18.2 : (roomData?.sizeTier === 'L' ? 15.2 : (roomData?.sizeTier === 'XS' ? 9.6 : 13.4))) + yardPad)
       : 32.0;
     sunLight.shadow.camera.left = -halfSpan;
     sunLight.shadow.camera.right = halfSpan;
     sunLight.shadow.camera.top = halfSpan;
     sunLight.shadow.camera.bottom = -halfSpan;
-    sunLight.shadow.camera.near = isClub ? 4 : 4;
+    sunLight.shadow.camera.near = 4;
     sunLight.shadow.camera.far = isClub ? 96 : 120;
     sunLight.shadow.bias = isClub ? -0.00018 : -0.00024;
     sunLight.shadow.normalBias = isClub ? 0.014 : 0.026;
     sunLight.shadow.camera.updateProjectionMatrix();
 
     if (treeShared) treeShared.uSunWorld.value.copy(sd);
-    hemiLight.color.setHex(isClub && preset === 'day' ? (isCabinNow ? 0xfff8ec : 0xf6fbff) : mood.hemiSky);
-    // 室内底面漫反射用温润原木暖色调（个人小屋进一步偏暖，强化居家温馨感）
-    hemiLight.groundColor.setHex(isClub && preset === 'day' ? (isCabinNow ? 0xd2a97e : 0xc2a280) : mood.hemiGnd);
-    hemiLight.intensity = isClub && preset === 'day' ? (isCabinNow ? 1.12 : 1.08) : mood.hemiInt;
+    hemiLight.color.setHex(studyMood ? mood.hemiSky : (isClub && preset === 'day' ? 0xfff3de : mood.hemiSky));
+    // 室内底面漫反射用温润原木琥珀暖色调，彻底告别冷白教室感！
+    hemiLight.groundColor.setHex(studyMood ? mood.hemiGnd : (isClub && preset === 'day' ? (isCabinNow ? 0xc89a6e : 0xb28a64) : mood.hemiGnd));
+    hemiLight.intensity = studyMood ? mood.hemiInt : (isClub && preset === 'day' ? (isCabinNow ? 0.94 : 0.88) : mood.hemiInt);
 
     if (rimFillLight) {
-      rimFillLight.intensity = isClub ? (preset === 'night' ? 0.24 : (isCabinNow ? 0.38 : 0.34)) : 0.16;
+      rimFillLight.intensity = studyMood
+        ? (studyMood.rimInt ?? 0.24)
+        : (isClub ? (preset === 'night' ? 0.24 : (isCabinNow ? 0.34 : 0.30)) : 0.16);
     }
     if (interiorGlowLight) {
-      interiorGlowLight.distance = roomData?.sizeTier === 'XL' ? 30 : (roomData?.sizeTier === 'XS' ? 18 : 24);
-      interiorGlowLight.intensity = isClub
-        ? (preset === 'night' ? (isCabinNow ? 1.65 : 1.45) : (preset === 'sunset' ? (isCabinNow ? 1.10 : 0.95) : (isCabinNow ? 0.86 : 0.68)))
-        : 0.0;
+      interiorGlowLight.color.setHex(
+        studyMood
+          ? (studyMood.glowColor || 0xffba5c)
+          : (preset === 'sunset' ? 0xffc074 : (preset === 'night' ? 0xffcc80 : 0xffd28c))
+      );
+      interiorGlowLight.distance = roomData?.sizeTier === 'XL' ? 32 : (roomData?.sizeTier === 'XS' ? 20 : 26);
+      interiorGlowLight.intensity = studyMood
+        ? (studyMood.glowInt ?? 1.50)
+        : (isClub
+          ? (preset === 'night' ? (isCabinNow ? 1.82 : 1.65) : (preset === 'sunset' ? (isCabinNow ? 1.38 : 1.24) : (isCabinNow ? 1.18 : 1.08)))
+          : 0.0);
     }
 
-    renderer.toneMappingExposure = isClub && preset === 'day' ? 1.12 : mood.exp;
+    // 同步房间内零光源窗边斜阳光斑与壁灯/台灯暖光晕（0 逐帧开销，仅切换时段或切房时触发一次！）
+    if (roomData?.group) {
+      const seenMats = new Set();
+      roomData.group.traverse((obj) => {
+        const m = obj.material;
+        if (!m || Array.isArray(m) || seenMats.has(m)) return;
+        seenMats.add(m);
+        if (m.userData?.vcSunbeam) {
+          const baseOp = m.userData.vcSunbeam.baseOpacity ?? 0.24;
+          if (effPixelMood === 'night') {
+            m.color.setHex(0x80acee);
+            m.opacity = +(baseOp * 0.62).toFixed(3);
+          } else if (effPixelMood === 'sunset') {
+            m.color.setHex(0xffc272);
+            m.opacity = +Math.min(0.62, baseOp * 1.18).toFixed(3);
+          } else {
+            m.color.setHex(0xffe6a6);
+            m.opacity = baseOp;
+          }
+        } else if (m.userData?.vcWarmGlow) {
+          const baseOp = m.userData.vcWarmGlow.baseOpacity ?? 0.28;
+          if (effPixelMood === 'night') {
+            m.opacity = +Math.min(0.92, baseOp * 1.48).toFixed(3);
+          } else if (effPixelMood === 'sunset') {
+            m.opacity = +Math.min(0.84, baseOp * 1.18).toFixed(3);
+          } else {
+            m.opacity = +Math.min(0.76, baseOp * 1.02).toFixed(3);
+          }
+        }
+      });
+    }
+
+    renderer.toneMappingExposure = studyMood ? (mood.exp ?? 1.04) : (isClub && preset === 'day' ? 1.06 : mood.exp);
 
     const q = (getQuality ? getQuality() : 'high') || 'high';
-    pixelPass.setQualityTier(q);
-    pixelPass.setPowerSave(isPowerSaveOn());
-    pixelPass.setTimeMood(preset);
+    pixelPass.setQualityTier(q, skipResize);
+    pixelPass.setPowerSave(isPowerSaveOn(), skipResize);
+    pixelPass.setTimeMood(effPixelMood);
+    // 个人小屋/自习室/室内社团大厅开启室内描边模式（契合 1~3m 家具与墙角尺度，凸折角改绘 1px 水彩深墨棱线）；
+    // 室外广场与纯室外地块（open_air）保持室外描边参数。
+    pixelPass.interiorMode = Boolean(isClub && roomData?.spaceMode !== 'open_air');
     pixelPass.sunDir.copy(sd);
     pixelPass.fogColor.setHex(mood.bg);
     shadowDirty = true;
@@ -664,7 +861,7 @@ export function createCommunityStage(opts) {
       try { hoverTileMesh.geometry?.dispose(); hoverTileMesh.material?.dispose(); } catch {}
       hoverTileMesh = null;
     }
-    const wantGrid = Boolean(scene && roomData && currentRoomKey.startsWith('club:') && (editMode || regionSelectMode));
+    const wantGrid = Boolean(scene && roomData && isEditableRoomKey() && (editMode || regionSelectMode));
     if (!wantGrid) return;
 
     const { W, D, hw, hd, wallY0, wallRows } = getRoomSurfaceDims();
@@ -751,7 +948,7 @@ export function createCommunityStage(opts) {
 
   function rebuildRegionOverlay() {
     if (regionOverlayGroup) { disposeGroupDeep(regionOverlayGroup); regionOverlayGroup = null; }
-    if (!scene || !roomData || !selectedRegion || !currentRoomKey.startsWith('club:')) return;
+    if (!scene || !roomData || !selectedRegion || !isEditableRoomKey()) return;
 
     const r = selectedRegion;
     const surface = r.surface || 'floor';
@@ -993,7 +1190,7 @@ export function createCommunityStage(opts) {
   }
 
   function selectWholeSurface(surface) {
-    if (!roomData?.roomDims || !currentRoomKey.startsWith('club:')) return null;
+    if (!roomData?.roomDims || !isEditableRoomKey()) return null;
     const isOpenAir = roomData?.spaceMode === 'open_air';
     if (isOpenAir && (surface === 'back_wall' || surface === 'left_wall')) return null;
     const { W, D, hw, hd, wallRows } = getRoomSurfaceDims();
@@ -1086,7 +1283,7 @@ export function createCommunityStage(opts) {
   }
 
   function setRegionSelectMode(on) {
-    regionSelectMode = !!on && currentRoomKey.startsWith('club:');
+    regionSelectMode = !!on && isEditableRoomKey();
     regionAnchorTile = null;
     draggingRegion = null;
     lastTileTap = null;
@@ -1116,12 +1313,39 @@ export function createCommunityStage(opts) {
     }
   }
 
+  let cabinStudyKeepsakeGroup = null;
+  let lastStudyProgressVisual = null;
+
+  function clearCabinStudyKeepsake() {
+    if (cabinStudyKeepsakeGroup) {
+      if (scene) scene.remove(cabinStudyKeepsakeGroup);
+      disposeStudyKeepsakeGroup(cabinStudyKeepsakeGroup);
+      cabinStudyKeepsakeGroup = null;
+    }
+  }
+
+  function rebuildCabinStudyKeepsake() {
+    clearCabinStudyKeepsake();
+    if (!scene || currentRoomKind !== 'cabin' || !roomData || !lastStudyProgressVisual) return;
+    const items = Array.isArray(roomData.items) ? roomData.items : [];
+    const desk = items.find((it) => CABIN_DESK_TYPES.has(it.type));
+    if (!desk) return;
+    const grp = buildCabinStudyKeepsakeGroup(lastStudyProgressVisual);
+    grp.position.set(Number(desk.x) || 0, 0.785, Number(desk.z) || 0);
+    grp.rotation.y = Number(desk.rot) || 0;
+    scene.add(grp);
+    cabinStudyKeepsakeGroup = grp;
+  }
+
   function clearRoomScene() {
     clearEditOverlays({ keepRegion: false });
     clearGardenAndPet();
+    clearCabinStudyKeepsake();
+    entryWalkAnim = null;
     selfAction = '';
     selfActionTime = 0;
     selfActionSeatMode = '';
+    selfActionYOffset = 0;
     selfSnappedSeat = false;
     regionSelectMode = false;
     if (roomData) {
@@ -1201,8 +1425,8 @@ export function createCommunityStage(opts) {
           onInteractTarget({
             id: '__club_pet',
             kind: 'club_pet',
-            title: `${latestPetData.speciesIcon || '🐾'} 照顾「${latestPetData.name}」`,
-            icon: latestPetData.speciesIcon || '🐾',
+            title: `${latestPetData.speciesIcon || ''} 照顾「${latestPetData.name}」`,
+            icon: latestPetData.speciesIcon || '',
             short: latestPetData.name,
           });
         }
@@ -1294,7 +1518,7 @@ export function createCommunityStage(opts) {
     currentRoomMeta = null;
     currentRoomKind = 'hall';
     currentRoomCount = 0;
-    syncMoodAndQuality();
+    syncMoodAndQuality(true);
     clearRoomScene();
 
     roomData = buildVirtualPlazaScene(treeShared);
@@ -1317,6 +1541,85 @@ export function createCommunityStage(opts) {
     handleResize();
     setClones(plazaClones);
     if (onSendMove) onSendMove('vjoin', currentRoomKey, selfPos.x, selfPos.z, selfYaw);
+  }
+
+  function cancelEntryWalkAnim({ snapInside = true } = {}) {
+    if (!entryWalkAnim) return;
+    const ed = entryWalkAnim.ed;
+    entryWalkAnim = null;
+    if (ed?.pivot) ed.pivot.rotation.y = ed.closedYaw || 0;
+    if (snapInside && ed && selfPos.z < ed.doorZ + 0.55) {
+      selfPos.set(ed.insideX, sampleFloorY(ed.insideX, ed.insideZ), ed.insideZ);
+      selfYaw = ed.settleYaw ?? -0.42;
+    }
+    if (selfMesh) {
+      selfMesh.position.copy(selfPos);
+      selfMesh.rotation.y = selfYaw;
+      if (selfMesh.userData?.limbs) resetNeutralPose(selfMesh.userData.limbs);
+    }
+    shadowDirty = true;
+  }
+
+  function applyEntryWalkPose(anim) {
+    if (!anim?.ed) return;
+    const ed = anim.ed;
+    const t = Math.max(0, Number(anim.elapsed) || 0);
+    const smoothstep = (a, b, x) => {
+      const u = THREE.MathUtils.clamp((x - a) / Math.max(0.001, b - a), 0, 1);
+      return u * u * (3 - 2 * u);
+    };
+    // 门扇角度：0.00-0.34s 顺滑推开 → 0.34-0.96s 保持敞开 → 0.96-1.36s 柔和带上门
+    let doorYaw = ed.closedYaw || 0;
+    if (t < 0.34) {
+      const u = THREE.MathUtils.clamp(t / 0.34, 0, 1);
+      const easeOut = 1 - Math.pow(1 - u, 3);
+      doorYaw = (ed.closedYaw || 0) + ((ed.openYaw ?? -1.36) - (ed.closedYaw || 0)) * easeOut;
+    } else if (t < 0.96) {
+      doorYaw = ed.openYaw ?? -1.36;
+    } else {
+      const s = smoothstep(0.96, 1.36, t);
+      doorYaw = (ed.openYaw ?? -1.36) + ((ed.closedYaw || 0) - (ed.openYaw ?? -1.36)) * s;
+    }
+    if (ed.pivot) ed.pivot.rotation.y = doorYaw;
+
+    // 人物跨过门槛走进玄关欢迎门垫前：0.16-0.98s 迈步走入 → 0.94-1.24s 微笑微转向室内中心
+    const walkU = THREE.MathUtils.clamp((t - 0.16) / 0.82, 0, 1);
+    const walkS = walkU * walkU * (3 - 2 * walkU);
+    const px = ed.outsideX + (ed.insideX - ed.outsideX) * walkS;
+    const pz = ed.outsideZ + (ed.insideZ - ed.outsideZ) * walkS;
+    const py = sampleFloorY(px, pz);
+    selfPos.set(px, py, pz);
+    const turnS = smoothstep(0.94, 1.24, t);
+    selfYaw = (ed.settleYaw ?? -0.42) * turnS;
+    if (selfMesh) {
+      selfMesh.position.set(px, py, pz);
+      selfMesh.rotation.y = selfYaw;
+      if (selfMesh.userData?.limbs) {
+        if (t >= 0.16 && t < 0.98) {
+          selfWalkPhase = walkU * Math.PI * 3.6;
+          applyStridePose(selfMesh.userData.limbs, selfWalkPhase, 0.62, false);
+        } else {
+          resetNeutralPose(selfMesh.userData.limbs);
+        }
+      }
+    }
+    shadowDirty = true;
+  }
+
+  function startEntryWalkAnim() {
+    const ed = roomData?.entryDoor;
+    if (!ed || !ed.pivot) {
+      entryWalkAnim = null;
+      return false;
+    }
+    selfGoal = null;
+    selfInteractGoalKey = null;
+    selfCurSpeed = 0;
+    if (goalRing) goalRing.visible = false;
+    entryWalkAnim = { elapsed: 0, total: 1.38, ed, paused: false };
+    applyEntryWalkPose(entryWalkAnim);
+    lastActivityMs = performance.now();
+    return true;
   }
 
   // 单舞台热切换：支持「社团公共活动大厅」(roomMeta=null) 与「社员独立小屋」(roomMeta={id,...})
@@ -1342,9 +1645,11 @@ export function createCommunityStage(opts) {
       ...(Array.isArray(extra.customItems) ? { items: extra.customItems } : {}),
     });
 
+    // 屋子不设名称与标语，保持干净 3D 空间
+    layout.slogan = '';
     roomData = buildClassroomScene(tplId, layout, clubInfo, treeShared, {
       roomKind: currentRoomKind,
-      roomTitle: isCabin ? roomMeta.name : clubInfo.name,
+      roomTitle: '',
       roomCount: currentRoomCount,
     });
     scene.add(roomData.group);
@@ -1360,17 +1665,19 @@ export function createCommunityStage(opts) {
     const dims = roomData.roomDims || { camBaseH: 19.8, camMinW: 24.4 };
     camBaseH = dims.camBaseH;
     camMinW = dims.camMinW;
+    if (currentRoomKind === 'cabin') cabinLightOverride = 'auto';
     syncMoodAndQuality();
     camZoom = 1.0;
     camYaw = Math.PI * 0.25;
     camPitch = 0.62;
     selfPos.set(roomData.spawnPoint.x, sampleFloorY(roomData.spawnPoint.x, roomData.spawnPoint.z), roomData.spawnPoint.z);
-    selfYaw = Math.PI;
+    selfYaw = roomData.entryDoor ? (roomData.entryDoor.settleYaw ?? -0.42) : Math.PI;
     selfGoal = null;
     if (selfMesh) {
       selfMesh.position.copy(selfPos);
       selfMesh.rotation.y = selfYaw;
     }
+    startEntryWalkAnim();
     camTarget.set(dims.camTargetX ?? -0.9, 0.85, dims.camTargetZ ?? -0.2);
     followSelf = false;
     handleResize();
@@ -1385,6 +1692,197 @@ export function createCommunityStage(opts) {
 
   function loadClubClassroom(clubInfo, clubClones = [], customItems = null, extra = {}) {
     loadClubRoom(clubInfo, null, clubInfo?.roomLayout || null, clubClones, { ...extra, customItems });
+  }
+
+  function loadPersonalCabin(cabinMeta = null, roomLayoutIn = null) {
+    ensureInit();
+    editMode = false;
+    const meta = cabinMeta ? { ...cabinMeta } : { id: 0, templateId: 'cozy_wood_home', sizeTier: 'XS', roomLayout: {} };
+    const cid = Number(meta.id || 0);
+    currentRoomKind = 'cabin';
+    currentRoomMeta = meta;
+    currentRoomCount = 0;
+    currentRoomKey = cid > 0 ? `cabin:${cid}` : 'cabin:preview';
+    const rawLayout = roomLayoutIn || meta.roomLayout || {};
+    const tplId = meta.templateId || rawLayout.templateId || 'cozy_wood_home';
+    currentClubInfo = { id: 0, name: '', accent: '#e6b868', templateId: tplId, roomLayout: rawLayout };
+    clearRoomScene();
+
+    const layout = cloneLayoutObj({
+      ...rawLayout,
+      templateId: tplId,
+      sizeTier: rawLayout.sizeTier || meta.sizeTier || 'XS',
+    });
+    layout.slogan = '';
+    roomData = buildClassroomScene(tplId, layout, currentClubInfo, treeShared, {
+      roomKind: 'cabin',
+      roomTitle: '',
+      roomCount: 0,
+    });
+    scene.add(roomData.group);
+    draftItems = roomData.items.map((x) => ({ ...x }));
+    draftLayout = cloneLayoutObj({
+      ...layout,
+      templateId: roomData.templateId,
+      sizeTier: roomData.sizeTier || layout.sizeTier || 'XS',
+      items: draftItems,
+      ...(roomData.customProps?.length ? { customProps: roomData.customProps } : {}),
+    });
+
+    const dims = roomData.roomDims || { camBaseH: 15.6, camMinW: 18.8 };
+    camBaseH = dims.camBaseH;
+    camMinW = dims.camMinW;
+    cabinLightOverride = 'auto';
+    syncMoodAndQuality(true);
+    camZoom = 1.0;
+    camYaw = Math.PI * 0.25;
+    camPitch = 0.62;
+    selfPos.set(roomData.spawnPoint.x, sampleFloorY(roomData.spawnPoint.x, roomData.spawnPoint.z), roomData.spawnPoint.z);
+    selfYaw = roomData.entryDoor ? (roomData.entryDoor.settleYaw ?? -0.42) : Math.PI;
+    selfGoal = null;
+    if (selfMesh) {
+      selfMesh.position.copy(selfPos);
+      selfMesh.rotation.y = selfYaw;
+    }
+    startEntryWalkAnim();
+    camTarget.set(dims.camTargetX ?? -0.35, 0.80, dims.camTargetZ ?? -0.10);
+    followSelf = false;
+    handleResize();
+    setClones([]);
+    rebuildCabinStudyKeepsake();
+    if (cid > 0 && onSendMove) onSendMove('vjoin', currentRoomKey, selfPos.x, selfPos.z, selfYaw);
+  }
+
+  function loadStudyRoom(roomKey, cfg = {}) {
+    ensureInit();
+    editMode = false;
+    currentRoomKind = 'study';
+    currentRoomKey = String(roomKey || 'study:pub:general:1');
+    currentClubInfo = null;
+    currentRoomMeta = null;
+    currentRoomCount = 0;
+    syncMoodAndQuality();
+    clearRoomScene();
+
+    roomData = buildStudyRoomScene(cfg);
+    scene.add(roomData.group);
+
+    const dims = roomData.roomDims || { camBaseH: 18.8, camMinW: 22.8, camTargetX: -0.35, camTargetZ: 0.1 };
+    camBaseH = dims.camBaseH;
+    camMinW = dims.camMinW;
+    syncMoodAndQuality();
+    camZoom = 1.0;
+    camYaw = Math.PI * 0.25;
+    camPitch = 0.62;
+    selfPos.set(roomData.spawnPoint.x, sampleFloorY(roomData.spawnPoint.x, roomData.spawnPoint.z), roomData.spawnPoint.z);
+    selfYaw = Math.PI;
+    selfGoal = null;
+    if (selfMesh) {
+      selfMesh.position.copy(selfPos);
+      selfMesh.rotation.y = selfYaw;
+    }
+    camTarget.set(dims.camTargetX ?? -0.35, 0.72, dims.camTargetZ ?? 0.1);
+    followSelf = false;
+    handleResize();
+    setClones([]);
+    if (onSendMove) onSendMove('vjoin', currentRoomKey, selfPos.x, selfPos.z, selfYaw);
+  }
+
+  function setSelfStudyState(st) {
+    selfStudyState = st ? { ...st } : null;
+  }
+
+  function setStudyProgressVisual(st) {
+    lastStudyProgressVisual = st ? { ...st } : null;
+    rebuildCabinStudyKeepsake();
+  }
+
+  function showStudyCheerFx(targetUserId) {
+    const uid = Number(targetUserId || 0);
+    const nowMs = performance.now();
+    const myUid = Number(getMyUserId ? getMyUserId() : 0);
+    if (uid > 0 && uid === myUid) {
+      selfCheerUntil = nowMs + 3600;
+      return true;
+    }
+    for (const r of remotes.values()) {
+      if (Number(r.uid) === uid) {
+        r.cheerUntil = nowMs + 3600;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function collectAvailableStudySeats() {
+    if (Array.isArray(roomData?.studySeats) && roomData.studySeats.length) {
+      return roomData.studySeats;
+    }
+    const out = [];
+    const list = Array.isArray(roomData?.interactables) ? roomData.interactables : [];
+    let idx = 0;
+    for (const inter of list) {
+      if (!inter || !Array.isArray(inter.seats) || !inter.seats.length) continue;
+      if (inter.kind !== 'seat_spot' && inter.decoType !== 'coffee_bar') continue;
+      for (const s of inter.seats) {
+        idx++;
+        const sx = Number(s?.x);
+        const sz = Number(s?.z);
+        if (!Number.isFinite(sx) || !Number.isFinite(sz)) continue;
+        out.push({
+          seatId: s.seatId || `${inter.itemId || 'seat'}_${idx}`,
+          x: sx,
+          y: Number(s.y ?? sampleFloorY(sx, sz)),
+          z: sz,
+          yaw: Number(s.yaw ?? inter.rot) || 0,
+          seatMode: s.seatMode === 'piano' ? 'piano' : 'study_desk',
+          label: s.label || inter.title || `自习座 ${idx}`,
+          exitX: Number.isFinite(Number(s.exitX)) ? Number(s.exitX) : sx,
+          exitZ: Number.isFinite(Number(s.exitZ)) ? Number(s.exitZ) : sz + 0.55,
+        });
+      }
+    }
+    return out;
+  }
+
+  function sitOnStudySeat(seatId = '', { nearUserId = 0 } = {}) {
+    const seats = collectAvailableStudySeats();
+    if (!seats.length) return null;
+    const isSeatOccupied = (s) => {
+      for (const r of remotes.values()) {
+        if (Math.hypot((r.x || 0) - s.x, (r.z || 0) - s.z) < 0.78) return true;
+      }
+      return false;
+    };
+    let chosen = null;
+    if (seatId) {
+      const exact = seats.find((s) => s.seatId === seatId);
+      if (exact && !isSeatOccupied(exact)) chosen = exact;
+    }
+    if (!chosen && nearUserId > 0) {
+      let targetPos = null;
+      for (const r of remotes.values()) {
+        if (Number(r.uid) === Number(nearUserId)) { targetPos = { x: r.x, z: r.z }; break; }
+      }
+      if (targetPos) {
+        const free = seats.filter((s) => !isSeatOccupied(s));
+        free.sort((a, b) => Math.hypot(a.x - targetPos.x, a.z - targetPos.z) - Math.hypot(b.x - targetPos.x, b.z - targetPos.z));
+        chosen = free[0] || null;
+      }
+    }
+    if (!chosen) {
+      const free = seats.filter((s) => !isSeatOccupied(s));
+      free.sort((a, b) => Math.hypot(a.x - selfPos.x, a.z - selfPos.z) - Math.hypot(b.x - selfPos.x, b.z - selfPos.z));
+      chosen = free[0] || seats[0];
+    }
+    if (!chosen) return null;
+    setSelfAction('sit', {
+      seatMode: chosen.seatMode || 'study_desk',
+      snapPos: { x: chosen.x, z: chosen.z, yaw: chosen.yaw },
+      exitPos: { x: chosen.exitX, z: chosen.exitZ },
+    });
+    if (onSendMove) onSendMove('vmv', currentRoomKey, selfPos.x, selfPos.z, selfYaw, 'sit');
+    return chosen;
   }
 
   function applyClassroomBlueprint(nextLayoutIn, { selectId = null } = {}) {
@@ -1407,9 +1905,10 @@ export function createCommunityStage(opts) {
       try { roomData.dispose(); } catch {}
       roomData = null;
     }
+    nextLayout.slogan = '';
     roomData = buildClassroomScene(nextTpl, nextLayout, currentClubInfo, treeShared, {
       roomKind: currentRoomKind,
-      roomTitle: currentRoomKind === 'cabin' ? (currentRoomMeta?.name || '社员小屋') : currentClubInfo.name,
+      roomTitle: '',
       roomCount: currentRoomCount,
     });
     scene.add(roomData.group);
@@ -1425,6 +1924,7 @@ export function createCommunityStage(opts) {
     const dims = roomData.roomDims || { camBaseH: 19.8, camMinW: 24.4 };
     camBaseH = dims.camBaseH;
     camMinW = dims.camMinW;
+    if (currentRoomKind === 'cabin' && nextLayoutIn?.templateId) cabinLightOverride = 'auto';
     syncMoodAndQuality();
     handleResize();
 
@@ -1464,9 +1964,9 @@ export function createCommunityStage(opts) {
 
   function setSizeTierDraft(nextTierId) {
     if (!currentClubInfo) return;
-    const tier = getRoomSizeTier(nextTierId);
-    const hw = +(tier.w * 0.5 - 0.6).toFixed(2);
-    const hd = +(tier.d * 0.5 - 0.65).toFixed(2);
+    const tier = getRoomSizeTier(nextTierId, currentRoomKind);
+    const hw = +(tier.w * 0.5 - 0.20).toFixed(2);
+    const hd = +(tier.d * 0.5 - 0.20).toFixed(2);
     const base = draftLayout ? cloneLayoutObj(draftLayout) : cloneLayoutObj(currentClubInfo.roomLayout || {});
     base.sizeTier = tier.id;
     base.items = (base.items || []).map((it) => ({
@@ -1483,10 +1983,10 @@ export function createCommunityStage(opts) {
     }
     if (Array.isArray(base.zones)) {
       base.zones = base.zones.map((z) => {
-        const zw = Math.min(Number(z.w) || 2.5, tier.w - 1.2);
-        const zd = Math.min(Number(z.d) || 2.2, tier.d - 1.2);
-        const mx = Math.max(0.2, tier.w * 0.5 - zw * 0.5 - 0.25);
-        const mz = Math.max(0.2, tier.d * 0.5 - zd * 0.5 - 0.25);
+        const zw = Math.min(Number(z.w) || 2.4, tier.w - 0.24);
+        const zd = Math.min(Number(z.d) || 2.1, tier.d - 0.24);
+        const mx = Math.max(0.04, tier.w * 0.5 - zw * 0.5 - 0.04);
+        const mz = Math.max(0.04, tier.d * 0.5 - zd * 0.5 - 0.04);
         return { ...z, w: +zw.toFixed(2), d: +zd.toFixed(2), x: +Math.max(-mx, Math.min(mx, Number(z.x) || 0)).toFixed(2), z: +Math.max(-mz, Math.min(mz, Number(z.z) || 0)).toFixed(2) };
       });
     }
@@ -1667,16 +2167,33 @@ export function createCommunityStage(opts) {
       ent.dom.bub.textContent = shortBub(cd.slogan || cd.greeting, '点我聊聊～');
       return;
     }
-    if (cd.kind === 'recruit' && cd.isClubRecruit && cd.clubName) {
-      ent.dom.tag.textContent = `${cd.clubName} · 纳新`;
+    if (cd.kind === 'recruit' && cd.isClubRecruit && (cd.clubNo || cd.clubName)) {
+      const cNo = formatClubNo(cd.clubNo || cd.clubName);
+      ent.dom.tag.textContent = `#${cNo} · 纳新`;
       ent.dom.sign.style.display = 'none';
-      ent.dom.bub.textContent = shortBub(cd.slogan || cd.greeting, `欢迎了解「${cd.clubName}」纳新！`);
+      ent.dom.bub.textContent = shortBub(cd.slogan || cd.greeting, `欢迎了解社团 #${cNo} 纳新！`);
       return;
     }
     const isMine = myUid && Number(cd.ownerId) === Number(myUid);
     ent.dom.tag.textContent = isMine ? `${cd.displayName} (分身)` : cd.displayName;
     ent.dom.sign.style.display = 'none';
     ent.dom.bub.textContent = shortBub(cd.slogan || cd.greeting, '点我聊聊～');
+  }
+
+  const DUO_STAGE_ACTIONS = new Set(['high_five', 'hand_hold']);
+
+  function findNearestRemoteInRoom(maxDist = 3.6) {
+    let best = null;
+    let bestD = Infinity;
+    for (const r of remotes.values()) {
+      if (!r || !r.mesh?.visible) continue;
+      const d = Math.hypot((r.x || 0) - selfPos.x, (r.z || 0) - selfPos.z);
+      if (d <= maxDist && d < bestD) {
+        bestD = d;
+        best = r;
+      }
+    }
+    return best;
   }
 
   function setSelfAction(actionId, opts = null) {
@@ -1691,12 +2208,27 @@ export function createCommunityStage(opts) {
       clearSelfAction();
       return '';
     }
+    if (DUO_STAGE_ACTIONS.has(meta.id)) {
+      const partner = findNearestRemoteInRoom(3.6);
+      if (!partner) {
+        if (typeof onShowBanner === 'function') {
+          onShowBanner(meta.id === 'hand_hold' ? '需要靠近另一位玩家才能牵手' : '需要靠近另一位玩家才能触发双人动作');
+        }
+        return '';
+      }
+      const dx = (partner.x || 0) - selfPos.x;
+      const dz = (partner.z || 0) - selfPos.z;
+      if (dx * dx + dz * dz > 0.0025) {
+        selfYaw = Math.atan2(dx, dz);
+      }
+    }
     selfGoal = null;
     selfInteractGoalKey = null;
     if (goalRing) goalRing.visible = false;
     selfAction = meta.id;
     selfActionTime = 0;
     selfActionSeatMode = opts?.seatMode || '';
+    selfActionYOffset = (opts?.snapPos && Number.isFinite(Number(opts.snapPos.yOffset))) ? Number(opts.snapPos.yOffset) : 0;
     selfSnappedSeat = Boolean(opts?.snapPos);
     selfExitSpot = (opts?.exitPos && Number.isFinite(Number(opts.exitPos.x)) && Number.isFinite(Number(opts.exitPos.z)))
       ? { x: Number(opts.exitPos.x), z: Number(opts.exitPos.z) }
@@ -1707,7 +2239,7 @@ export function createCommunityStage(opts) {
       if (Number.isFinite(sx) && Number.isFinite(sz)) {
         selfPos.x = sx;
         selfPos.z = sz;
-        selfPos.y = sampleFloorY(sx, sz);
+        selfPos.y = sampleFloorY(sx, sz) + selfActionYOffset;
       }
       if (typeof opts.snapPos.yaw === 'number' && Number.isFinite(opts.snapPos.yaw)) {
         selfYaw = opts.snapPos.yaw;
@@ -1765,6 +2297,7 @@ export function createCommunityStage(opts) {
     selfAction = '';
     selfActionTime = 0;
     selfActionSeatMode = '';
+    selfActionYOffset = 0;
     selfSnappedSeat = false;
     selfExitSpot = null;
     // 若刚才坐在沙发/吧椅/餐椅/课桌椅碰撞盒内，起身时优先退到预设安全离座位，再尝试四方向脱困，绝不卡死在家具里！
@@ -1817,7 +2350,9 @@ export function createCommunityStage(opts) {
     shadowDirty = true;
     const wanted = new Set();
     for (const item of (list || [])) {
-      const [wsId, uid, name, skin, rx, rz, rf, ract] = item;
+      const [wsId, uid, name, skin, rx, rz, rf, ract, gid, rstudy] = item;
+      const numUid = Number(uid) || 0;
+      const seed = String(gid || (numUid > 0 ? numUid : ''));
       wanted.add(wsId);
       const tx = (Number(rx) || 0) / 10;
       const tz = (Number(rz) || 0) / 10;
@@ -1825,7 +2360,7 @@ export function createCommunityStage(opts) {
       const nextAct = typeof ract === 'string' ? ract : '';
       let r = remotes.get(wsId);
       if (!r) {
-        const mesh = createPixelHuman3D({ ...getCampusOutfitById(uid % 13) });
+        const mesh = createPixelHuman3D({ ...getCampusOutfitById(numUid % 13) });
         mesh.position.set(tx, 0.08, tz);
         mesh.rotation.y = tyaw;
         mesh.userData.vcRemoteWsId = wsId;
@@ -1833,19 +2368,21 @@ export function createCommunityStage(opts) {
         applyCampusPixelShading(mesh);
         scene.add(mesh);
         const dom = makeOverheadDom('remote');
-        dom.tag.textContent = name;
+        const isFr = Boolean(numUid > 0 && typeof isFriendUser === 'function' && isFriendUser(numUid));
+        const rm = (isFr && typeof getFriendRemark === 'function') ? getFriendRemark(numUid) : '';
+        syncOverheadIdentity(dom, { userId: numUid, seed, remark: rm, isSelf: false, isGuest: numUid <= 0, hidden: !isFr });
         dom.sign.style.display = 'none';
-        if (uid > 0) {
+        if (numUid > 0) {
           dom.wrap.style.pointerEvents = 'auto';
           dom.wrap.style.cursor = 'pointer';
           bindQuickTap(dom.wrap, () => {
-            if (onSelectRemote) onSelectRemote(uid);
+            if (onSelectRemote) onSelectRemote(numUid);
           });
         }
-        r = { wsId, uid, name, skin, mesh, dom, x: tx, z: tz, tx, tz, yaw: tyaw, tyaw, walkPhase: 0, action: nextAct, actionTime: 0, sayText: '', sayAt: 0 };
+        r = { wsId, uid: numUid, seed, name: '', skin, mesh, dom, x: tx, z: tz, tx, tz, yaw: tyaw, tyaw, walkPhase: 0, action: nextAct, actionTime: 0, sayText: '', sayAt: 0, study: rstudy || null, cheerUntil: 0 };
         remotes.set(wsId, r);
         if (skin) {
-          resolveSkinOutfit(skin, uid).then((outfit) => {
+          resolveSkinOutfit(skin, numUid).then((outfit) => {
             if (!remotes.has(wsId)) return;
             applyPixelHumanOutfit(r.mesh, outfit);
             applyCampusPixelShading(r.mesh);
@@ -1853,11 +2390,15 @@ export function createCommunityStage(opts) {
         }
       } else {
         r.tx = tx; r.tz = tz; r.tyaw = tyaw;
+        r.seed = seed;
+        r.study = rstudy || null;
         if (r.action !== nextAct) { r.action = nextAct; r.actionTime = 0; }
-        if (r.name !== name) { r.name = name; r.dom.tag.textContent = name; }
+        const isFr = Boolean(numUid > 0 && typeof isFriendUser === 'function' && isFriendUser(numUid));
+        const rm = (isFr && typeof getFriendRemark === 'function') ? getFriendRemark(numUid) : '';
+        syncOverheadIdentity(r.dom, { userId: numUid, seed, remark: rm, isSelf: false, isGuest: numUid <= 0, hidden: !isFr });
         if (skin && skin !== r.skin) {
           r.skin = skin;
-          resolveSkinOutfit(skin, uid).then((outfit) => {
+          resolveSkinOutfit(skin, numUid).then((outfit) => {
             if (!remotes.has(wsId)) return;
             applyPixelHumanOutfit(r.mesh, outfit);
             applyCampusPixelShading(r.mesh);
@@ -1889,7 +2430,10 @@ export function createCommunityStage(opts) {
     }
   }
 
-  function showSpeechBubble(wsIdOrSelf, text) {
+  function showSpeechBubble() {
+    // 社区与社团内已取消聊天与冒泡
+  }
+  function _legacyShowSpeechBubble(wsIdOrSelf, text) {
     const now = performance.now();
     if (wsIdOrSelf === 'self') {
       selfBubble = { text: String(text || '').slice(0, 60), at: now };
@@ -1907,7 +2451,7 @@ export function createCommunityStage(opts) {
 
   function canDirectModelEdit() {
     return Boolean(
-      currentRoomKey.startsWith('club:')
+      isEditableRoomKey()
       && (editMode || (typeof canEditRoom === 'function' && canEditRoom() && typeof isDesignPanelOpen === 'function' && isDesignPanelOpen()))
     );
   }
@@ -1929,7 +2473,7 @@ export function createCommunityStage(opts) {
     if (!decoId || !roomData?.decoMeshes) return false;
     const mesh = roomData.decoMeshes.get(decoId);
     if (!mesh) return false;
-    const b = roomData.indoorBounds || roomData.bounds || { minX: -6, maxX: 6, minZ: -5, maxZ: 5 };
+    const b = roomData.decoBounds || roomData.indoorBounds || roomData.bounds || { minX: -6, maxX: 6, minZ: -5, maxZ: 5 };
     const nx = patch.x !== undefined ? +THREE.MathUtils.clamp(Number(patch.x) || 0, b.minX, b.maxX).toFixed(2) : +mesh.position.x.toFixed(2);
     const nz = patch.z !== undefined ? +THREE.MathUtils.clamp(Number(patch.z) || 0, b.minZ, b.maxZ).toFixed(2) : +mesh.position.z.toFixed(2);
     let nrot = mesh.rotation.y || 0;
@@ -1966,7 +2510,8 @@ export function createCommunityStage(opts) {
   }
 
   function setEditMode(on) {
-    const nextEdit = !!on && currentRoomKey.startsWith('club:');
+    const nextEdit = !!on && isEditableRoomKey();
+    if (nextEdit && entryWalkAnim) cancelEntryWalkAnim({ snapInside: true });
     const wasDirty = editDirtyTransform;
     editMode = nextEdit;
     draggingDeco = null;
@@ -2055,7 +2600,7 @@ export function createCommunityStage(opts) {
     if (!currentClubInfo) return null;
     if (!editMode) setEditMode(true);
     if (draftItems.length >= 48) return null;
-    const b = roomData?.indoorBounds || roomData?.bounds || { minX: -5, maxX: 5, minZ: -4, maxZ: 4 };
+    const b = roomData?.decoBounds || roomData?.indoorBounds || roomData?.bounds || { minX: -5, maxX: 5, minZ: -4, maxZ: 4 };
     const hasCoords = extra && Number.isFinite(Number(extra.x)) && Number.isFinite(Number(extra.z));
     const spot = hasCoords
       ? {
@@ -2071,6 +2616,7 @@ export function createCommunityStage(opts) {
       x: +spot.x.toFixed(2),
       z: +spot.z.toFixed(2),
       rot: Number.isFinite(Number(extra?.rot)) ? Number(extra.rot) : 0,
+      ...(extra?.color ? { color: String(extra.color) } : {}),
       ...(isFlowerVessel ? { flowerId: extra?.flowerId || 'sunflower', vessel: type === 'flower_pot' ? 'pot' : 'vase' } : {}),
     };
     const next = [...draftItems, newItem];
@@ -2127,7 +2673,7 @@ export function createCommunityStage(opts) {
   }
 
   function screenToFloorHit(clientX, clientY) {
-    if (!renderer?.domElement || !camera || !roomData || !currentRoomKey.startsWith('club:')) return null;
+    if (!renderer?.domElement || !camera || !roomData || !isEditableRoomKey()) return null;
     const rect = renderer.domElement.getBoundingClientRect();
     const inCanvas = clientX >= rect.left && clientX <= rect.right && clientY >= rect.top && clientY <= rect.bottom;
     if (!inCanvas) return { inCanvas: false, onFloor: false, x: 0, z: 0 };
@@ -2137,10 +2683,10 @@ export function createCommunityStage(opts) {
     if (!raycaster.ray.intersectPlane(floorPlane, _hitPt)) {
       return { inCanvas: true, onFloor: false, x: 0, z: 0 };
     }
-    const b = roomData.indoorBounds || roomData.bounds || { minX: -5, maxX: 5, minZ: -4, maxZ: 4 };
+    const b = roomData.decoBounds || roomData.indoorBounds || roomData.bounds || { minX: -5, maxX: 5, minZ: -4, maxZ: 4 };
     const onFloor = _hitPt.x >= b.minX - 2.2 && _hitPt.x <= b.maxX + 2.2 && _hitPt.z >= b.minZ - 2.2 && _hitPt.z <= b.maxZ + 2.2;
-    const x = +(Math.round(THREE.MathUtils.clamp(_hitPt.x, b.minX + 0.25, b.maxX - 0.25) * 5) / 5).toFixed(2);
-    const z = +(Math.round(THREE.MathUtils.clamp(_hitPt.z, b.minZ + 0.25, b.maxZ - 0.25) * 5) / 5).toFixed(2);
+    const x = +(Math.round(THREE.MathUtils.clamp(_hitPt.x, b.minX, b.maxX) * 5) / 5).toFixed(2);
+    const z = +(Math.round(THREE.MathUtils.clamp(_hitPt.z, b.minZ, b.maxZ) * 5) / 5).toFixed(2);
     return { inCanvas: true, onFloor, x, z };
   }
 
@@ -2185,6 +2731,22 @@ export function createCommunityStage(opts) {
     base.customProps = nextProps;
     applyClassroomBlueprint(base, { selectId: lastUpdatedId || selectedDecoId });
     return count;
+  }
+
+  function setSelectedDecoColor(hex) {
+    if (!editMode || !selectedDecoId) return false;
+    const clean = typeof hex === 'string' && /^#[0-9a-f]{6}$/i.test(hex.trim()) ? hex.trim().toLowerCase() : '';
+    if (!draftItems.some((it) => it.id === selectedDecoId)) return false;
+    const next = draftItems.map((it) => {
+      if (it.id !== selectedDecoId) return it;
+      const copy = { ...it };
+      if (clean) copy.color = clean;
+      else delete copy.color;
+      return copy;
+    });
+    rebuildClassroomDraft(next);
+    if (onSelectDeco) onSelectDeco(findSelectedDecoObj(selectedDecoId));
+    return true;
   }
 
   function setSelectedDecoInteract(interactObj) {
@@ -2440,7 +3002,7 @@ export function createCommunityStage(opts) {
         draggingRegion = null;
         const canDirect = canDirectModelEdit();
         // 硬装框选模式：点击单格 / 按住拖动框选区域 / 双击选中整面（点空白处或右键拖拽照常旋转镜头）
-        if (regionSelectMode && currentRoomKey.startsWith('club:') && !isStageMoveLocked() && renderer && camera && roomData && (e.pointerType !== 'mouse' || e.button === 0)) {
+        if (regionSelectMode && isEditableRoomKey() && !isStageMoveLocked() && renderer && camera && roomData && (e.pointerType !== 'mouse' || e.button === 0)) {
           const rect = renderer.domElement.getBoundingClientRect();
           pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
           pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
@@ -2603,7 +3165,7 @@ export function createCommunityStage(opts) {
     };
 
     // 绑定在 window 捕获阶段监听活动拖拽，既不破坏 overlay 防穿透，又彻底免疫 lostpointercapture 或拖出画布边缘中断！
-    window.addEventListener('pointermove', (e) => {
+    const onWinPointerMove = (e) => {
       const p = activePointers.get(e.pointerId);
       if (!p) return;
       if (e.pointerType === 'mouse' && e.buttons === 0) {
@@ -2667,7 +3229,7 @@ export function createCommunityStage(opts) {
             raycaster.setFromCamera(pointerNdc, camera);
             if (raycaster.ray.intersectPlane(floorPlane, _hitPt)) {
               const snap = e.shiftKey ? 10 : 5; // 默认 0.2m 吸附，按住 Shift 可 0.1m 精调
-              const b = roomData.indoorBounds || roomData.bounds;
+              const b = roomData.decoBounds || roomData.indoorBounds || roomData.bounds;
               const nx = Math.round(THREE.MathUtils.clamp(_hitPt.x + draggingDeco.grabOffsetX, b.minX, b.maxX) * snap) / snap;
               const nz = Math.round(THREE.MathUtils.clamp(_hitPt.z + draggingDeco.grabOffsetZ, b.minZ, b.maxZ) * snap) / snap;
               if (nx !== draggingDeco.lastX || nz !== draggingDeco.lastZ) {
@@ -2692,10 +3254,8 @@ export function createCommunityStage(opts) {
         }
         dragLastX = e.clientX;
       }
-    }, true);
-
-    window.addEventListener('pointerup', endPointer, true);
-    window.addEventListener('pointercancel', (e) => {
+    };
+    const onWinPointerCancel = (e) => {
       clearLongPress();
       if (!activePointers.has(e.pointerId)) return;
       if (draggingDeco?.moved) {
@@ -2706,8 +3266,8 @@ export function createCommunityStage(opts) {
       domEl.style.cursor = regionSelectMode ? 'crosshair' : '';
       activePointers.delete(e.pointerId);
       if (activePointers.size === 0) { pinching = false; dragMoved = false; }
-    }, true);
-    window.addEventListener('blur', () => {
+    };
+    const onWinBlur = () => {
       if (draggingDeco?.moved) {
         applyLiveDecoTransform(draggingDeco.id, { x: draggingDeco.lastX, z: draggingDeco.lastZ }, { emitDraft: true });
       }
@@ -2719,13 +3279,18 @@ export function createCommunityStage(opts) {
       dragMoved = false;
       keys.clear();
       sprintTracker.reset();
-    });
-    document.addEventListener('visibilitychange', () => {
+    };
+    const onDocVisChange = () => {
       if (document.hidden) {
         keys.clear();
         sprintTracker.reset();
       }
-    });
+    };
+    window.addEventListener('pointermove', onWinPointerMove, true);
+    window.addEventListener('pointerup', endPointer, true);
+    window.addEventListener('pointercancel', onWinPointerCancel, true);
+    window.addEventListener('blur', onWinBlur);
+    document.addEventListener('visibilitychange', onDocVisChange);
 
     domEl.addEventListener('wheel', (e) => {
       e.preventDefault();
@@ -2744,6 +3309,15 @@ export function createCommunityStage(opts) {
         camera.updateProjectionMatrix();
       }
     }, { passive: false });
+
+    return () => {
+      clearLongPress();
+      window.removeEventListener('pointermove', onWinPointerMove, true);
+      window.removeEventListener('pointerup', endPointer, true);
+      window.removeEventListener('pointercancel', onWinPointerCancel, true);
+      window.removeEventListener('blur', onWinBlur);
+      document.removeEventListener('visibilitychange', onDocVisChange);
+    };
   }
 
   function isStageMoveLocked() {
@@ -2760,7 +3334,7 @@ export function createCommunityStage(opts) {
     raycaster.setFromCamera(pointerNdc, camera);
 
     // 0) 硬装框选模式：单击/拖框/双击已在 pointer 阶段完成；点空白处直接返回，不误触发角色行走
-    if (regionSelectMode && currentRoomKey.startsWith('club:')) {
+    if (regionSelectMode && isEditableRoomKey()) {
       return;
     }
 
@@ -2778,7 +3352,7 @@ export function createCommunityStage(opts) {
         }
       }
       if (editMode && selectedDecoId && raycaster.ray.intersectPlane(floorPlane, _hitPt)) {
-        const b = roomData.indoorBounds || roomData.bounds;
+        const b = roomData.decoBounds || roomData.indoorBounds || roomData.bounds;
         const nx = Math.round(THREE.MathUtils.clamp(_hitPt.x, b.minX, b.maxX) * 5) / 5;
         const nz = Math.round(THREE.MathUtils.clamp(_hitPt.z, b.minZ, b.maxZ) * 5) / 5;
         applyLiveDecoTransform(selectedDecoId, { x: nx, z: nz }, { emitDraft: true });
@@ -2864,8 +3438,8 @@ export function createCommunityStage(opts) {
           onInteractTarget({
             id: '__club_pet',
             kind: 'club_pet',
-            title: `${petEntity.data?.speciesIcon || '🐾'} 照顾「${petEntity.data?.name || '社团宠物'}」`,
-            icon: petEntity.data?.speciesIcon || '🐾',
+            title: `${petEntity.data?.speciesIcon || ''} 照顾「${petEntity.data?.name || '社团宠物'}」`,
+            icon: petEntity.data?.speciesIcon || '',
             short: petEntity.data?.name || '社团宠物',
           });
         }
@@ -2989,8 +3563,8 @@ export function createCommunityStage(opts) {
       out.push({
         id: '__club_pet',
         kind: 'club_pet',
-        title: `${petEntity.data.speciesIcon || '🐾'} 照顾「${petEntity.data.name}」`,
-        icon: petEntity.data.speciesIcon || '🐾',
+        title: `${petEntity.data.speciesIcon || ''} 照顾「${petEntity.data.name}」`,
+        icon: petEntity.data.speciesIcon || '',
         short: petEntity.data.name,
         x: petEntity.x,
         y: sampleFloorY(petEntity.x, petEntity.z),
@@ -3114,6 +3688,22 @@ export function createCommunityStage(opts) {
       if (joyVec.running) wantRun = true;
     }
 
+    // 动物之森式推门入屋动画：若玩家按移动键/点地面寻路则立即平滑让权，否则自然推门走过迎宾门垫并关门！
+    if (entryWalkAnim) {
+      if (Math.hypot(ix, iz) > 0.05 || selfGoal) {
+        cancelEntryWalkAnim({ snapInside: true });
+      } else {
+        if (!entryWalkAnim.paused) {
+          entryWalkAnim.elapsed += dt;
+        }
+        applyEntryWalkPose(entryWalkAnim);
+        if (!entryWalkAnim.paused && entryWalkAnim.elapsed >= entryWalkAnim.total) {
+          cancelEntryWalkAnim({ snapInside: true });
+        }
+        return true;
+      }
+    }
+
     const walkSpd = currentRoomKey === 'plaza' ? 4.8 : 3.4;
     const runSpd = currentRoomKey === 'plaza' ? 7.8 : 5.2;
     let targetSpd = 0;
@@ -3194,8 +3784,8 @@ export function createCommunityStage(opts) {
     }
 
     const floorY = sampleFloorY(selfPos.x, selfPos.z);
-    selfPos.y = floorY;
-    selfMesh.position.set(selfPos.x, floorY, selfPos.z);
+    selfPos.y = floorY + selfActionYOffset;
+    selfMesh.position.set(selfPos.x, selfPos.y, selfPos.z);
     selfMesh.rotation.y = selfYaw;
 
     // 检测附近可交互目标（AI 虚拟人分身/管家 OR 书架知识库/传送门等家具，用于移动端交互键亮起与 PC 端 F/Space 提示）
@@ -3393,7 +3983,8 @@ export function createCommunityStage(opts) {
         anyMoved = true;
       } else if (r.action) {
         r.actionTime = (r.actionTime || 0) + dt;
-        applyActionPose(r.mesh.userData.limbs, r.action, r.actionTime);
+        const rSeatMode = (isStudyCapableStage() && r.action === 'sit') ? 'study_desk' : '';
+        applyActionPose(r.mesh.userData.limbs, r.action, r.actionTime, rSeatMode ? { seatMode: rSeatMode } : null);
         anyMoved = true;
       } else {
         resetNeutralPose(r.mesh.userData.limbs);
@@ -3442,26 +4033,36 @@ export function createCommunityStage(opts) {
     const viewW = cachedViewW || 600;
     const viewH = cachedViewH || 500;
     const now = performance.now();
+    const nowWallMs = Date.now();
+    const isStudyNow = isStudyCapableStage();
 
     if (selfDom) {
-      const nm = getPlayerName ? getPlayerName() : '我';
-      if (selfDom.tag.textContent !== nm) selfDom.tag.textContent = nm;
+      const myUid = Number(getMyUserId ? getMyUserId() : 0);
+      const mySeed = String((getPlayerSeed ? getPlayerSeed() : '') || (myUid > 0 ? myUid : ''));
+      const mySelfRemark = typeof getSelfRemark === 'function' ? String(getSelfRemark() || '').trim() : '';
+      syncOverheadIdentity(selfDom, { userId: myUid, seed: mySeed, remark: mySelfRemark, isSelf: true, isGuest: myUid <= 0, hidden: false });
+      syncOverheadStudyBadge(selfDom, selfStudyState, nowWallMs, isStudyNow, selfCheerUntil > now);
       if (selfDom._signDisp !== 'none') { selfDom._signDisp = 'none'; selfDom.sign.style.display = 'none'; }
       const showBub = !!(selfBubble.text && now - selfBubble.at < 5500);
       const selfHeadOff = getActionHeadOffset(selfAction, selfActionSeatMode);
-      projectLabel(selfDom, selfPos.x, sampleFloorY(selfPos.x, selfPos.z) + 1.94 + selfHeadOff, selfPos.z, viewW, viewH, selfBubble.text, showBub);
+      projectLabel(selfDom, selfPos.x, sampleFloorY(selfPos.x, selfPos.z) + 1.78 + selfHeadOff, selfPos.z, viewW, viewH, selfBubble.text, showBub);
     }
     for (const c of clones.values()) {
       if (!c.dom) continue;
       if (c.dom._signDisp !== 'none') { c.dom._signDisp = 'none'; c.dom.sign.style.display = 'none'; }
       const showBub = !!(c.sayText && now - (c.sayAt || 0) < 5500);
-      projectLabel(c.dom, c.x, sampleFloorY(c.x, c.z) + 1.94, c.z, viewW, viewH, c.sayText || '', showBub);
+      projectLabel(c.dom, c.x, sampleFloorY(c.x, c.z) + 1.78, c.z, viewW, viewH, c.sayText || '', showBub);
     }
     for (const r of remotes.values()) {
+      const isFr = Boolean(r.uid > 0 && typeof isFriendUser === 'function' && isFriendUser(r.uid));
+      const rm = (isFr && typeof getFriendRemark === 'function') ? getFriendRemark(r.uid) : '';
+      syncOverheadIdentity(r.dom, { userId: r.uid, seed: r.seed, remark: rm, isSelf: false, isGuest: !(r.uid > 0), hidden: !isFr });
+      syncOverheadStudyBadge(r.dom, r.study, nowWallMs, isStudyNow, (r.cheerUntil || 0) > now);
       const showBub = !!(r.sayText && now - r.sayAt < 5500);
-      const rHeadOff = getActionHeadOffset(r.action || '');
+      const rSeatMode = (isStudyNow && r.action === 'sit') ? 'study_desk' : '';
+      const rHeadOff = getActionHeadOffset(r.action || '', rSeatMode);
       if (r.dom._signDisp !== 'none') { r.dom._signDisp = 'none'; r.dom.sign.style.display = 'none'; }
-      projectLabel(r.dom, r.x, sampleFloorY(r.x, r.z) + 1.94 + rHeadOff, r.z, viewW, viewH, r.sayText, showBub);
+      projectLabel(r.dom, r.x, sampleFloorY(r.x, r.z) + 1.78 + rHeadOff, r.z, viewW, viewH, r.sayText, showBub);
     }
     if (petEntity?.dom) {
       if (petEntity.dom._signDisp !== 'none') { petEntity.dom._signDisp = 'none'; petEntity.dom.sign.style.display = 'none'; }
@@ -3522,7 +4123,7 @@ export function createCommunityStage(opts) {
     }
     const pwr = isPowerSaveOn();
     const busyNow = Boolean(
-      selfGoal || joyVec.active || keys.size > 0 || touchKeys.size > 0 ||
+      entryWalkAnim || selfGoal || joyVec.active || keys.size > 0 || touchKeys.size > 0 ||
       activePointers.size > 0 || Math.abs(camYawSnapDelta) > 0.002 || draggingDeco || draggingRegion
     );
     if (busyNow) lastActivityMs = ts;
@@ -3542,8 +4143,13 @@ export function createCommunityStage(opts) {
     const selfMoved = updateSelf(dt);
     const clonesMoved = updateClones(dt);
     const petMoved = updateClubPet(dt);
+    if (cabinStudyKeepsakeGroup?.userData?.spinGlobe) {
+      cabinStudyKeepsakeGroup.userData.spinGlobe.rotation.y += dt * 0.45;
+    }
     const remotesMoved = updateRemotes(dt);
     if (selfMoved) lastActivityMs = ts;
+    visualAnimTime += dt;
+    roomData?.tickVisuals?.(visualTimeOverride !== null ? visualTimeOverride : visualAnimTime);
     updateCamera(dt);
     updateOverheads();
 
@@ -3564,15 +4170,19 @@ export function createCommunityStage(opts) {
     PIXEL_SHADING_UNIFORMS.uCamFocusDist.value = camDist;
     pixelPass.focusDepth = camDist;
 
-    // 首次进入社区：使用 compileAsync 并行编译管线（避免同步阻塞主线程 600ms+ 导致打开社区页面瞬间卡死）
+    // 首次进入社区：先让出 1 帧避免 ensureInit+建景与着色器编译挤在同一同步帧，再用 compileAsync 并行预编译场景与后处理着色器，彻底消除首开 1200ms 停顿
     if (!shadersWarmed && !warmingShaders && renderer && pixelPass && !pixelPass._directFallback && typeof renderer.compileAsync === 'function') {
+      if (!warmupYielded) {
+        warmupYielded = true;
+        return;
+      }
       warmingShaders = true;
       const gl = renderer.getContext();
       if (gl && !gl.isContextLost()) {
         const prevRT = renderer.getRenderTarget();
         renderer.setRenderTarget(pixelPass._rt);
         Promise.race([
-          renderer.compileAsync(scene, camera),
+          renderer.compileAsync(scene, camera).then(() => pixelPass?.warmupAsync?.(renderer)),
           new Promise((res) => setTimeout(res, 1500)),
         ]).catch(() => {}).finally(() => {
           try { renderer.setRenderTarget(prevRT); } catch {}
@@ -3674,6 +4284,7 @@ export function createCommunityStage(opts) {
     selfCurSpeed = 0;
     selfGoal = null;
     selfInteractGoalKey = null;
+    if (entryWalkAnim) cancelEntryWalkAnim({ snapInside: true });
     if (prevCampusFocusDist !== null) {
       PIXEL_SHADING_UNIFORMS.uCamFocusDist.value = prevCampusFocusDist;
       prevCampusFocusDist = null;
@@ -3688,12 +4299,97 @@ export function createCommunityStage(opts) {
     camTarget.set(c.x, 0.9, c.z);
   }
 
+  function releaseGpuContext() {
+    stop();
+    if (!renderer) return;
+    if (unbindPointerEventsFn) {
+      try { unbindPointerEventsFn(); } catch {}
+      unbindPointerEventsFn = null;
+    }
+    if (resizeObs) {
+      try { resizeObs.disconnect(); } catch {}
+      resizeObs = null;
+    }
+    clearEditOverlays();
+    clearAllClones();
+    clearAllRemotes();
+    if (petEntity) {
+      if (petEntity.mesh && scene) scene.remove(petEntity.mesh);
+      try { petEntity.mesh?.userData?.disposePet?.(); } catch {}
+      removeOverheadDom(petEntity.dom);
+      petEntity = null;
+    }
+    if (gardenGroupData) {
+      if (gardenGroupData.group && scene) scene.remove(gardenGroupData.group);
+      try { gardenGroupData.dispose?.(); } catch {}
+      gardenGroupData = null;
+    }
+    if (petStationData) {
+      if (petStationData.group && scene) scene.remove(petStationData.group);
+      try { petStationData.dispose?.(); } catch {}
+      petStationData = null;
+    }
+    if (roomData) {
+      if (roomData.group && scene) scene.remove(roomData.group);
+      try { roomData.dispose?.(); } catch {}
+      roomData = null;
+    }
+    if (selfMesh) {
+      disposeGroupDeep(selfMesh);
+      selfMesh = null;
+    }
+    if (selfDom) {
+      removeOverheadDom(selfDom);
+      selfDom = null;
+    }
+    if (goalRing) {
+      disposeGroupDeep(goalRing);
+      goalRing = null;
+    }
+    if (decoSelectRing) {
+      disposeGroupDeep(decoSelectRing);
+      decoSelectRing = null;
+    }
+    if (pixelPass) {
+      try { pixelPass.dispose(); } catch {}
+      pixelPass = null;
+    }
+    try {
+      intentionalGpuRelease = true;
+      const dom = renderer.domElement;
+      const gl = renderer.getContext?.();
+      renderer.dispose();
+      gl?.getExtension?.('WEBGL_lose_context')?.loseContext?.();
+      if (dom && dom.parentNode) dom.parentNode.removeChild(dom);
+    } catch {}
+    renderer = null;
+    scene = null;
+    camera = null;
+    hemiLight = null;
+    sunLight = null;
+    rimFillLight = null;
+    interiorGlowLight = null;
+    treeShared = null;
+    currentRoomKey = '';
+    shadersWarmed = false;
+    warmingShaders = false;
+    warmupYielded = false;
+  }
+
   return {
     start,
     stop,
+    releaseGpuContext,
     loadPlaza,
     loadClubClassroom,
     loadClubRoom,
+    loadPersonalCabin,
+    loadStudyRoom,
+    setSelfStudyState,
+    setStudyProgressVisual,
+    showStudyCheerFx,
+    sitOnStudySeat,
+    getStudySeats: () => collectAvailableStudySeats().map((s) => ({ ...s })),
     applyClassroomBlueprint,
     rebuildClassroomDraft,
     setSizeTierDraft,
@@ -3735,12 +4431,14 @@ export function createCommunityStage(opts) {
     deleteSelectedDeco,
     addDecorationItem,
     addCustomPropBlueprint,
+    setSelectedDecoColor,
     setSelectedDecoInteract,
     focusClone,
     triggerInteract,
     setSelfAction,
     playPetInteraction,
     clearSelfAction,
+    hasNearbyDuoPartner: (maxDist = 3.6) => Boolean(findNearestRemoteInRoom(maxDist)),
     clearMoveGoal: () => {
       selfGoal = null;
       selfInteractGoalKey = null;
@@ -3798,10 +4496,94 @@ export function createCommunityStage(opts) {
     hasLoadedRoom: () => Boolean(roomData && currentRoomKey),
     getRoomKind: () => currentRoomKind,
     getRoomMeta: () => (currentRoomMeta ? { ...currentRoomMeta } : null),
+    setCabinLightOverride: (mode) => {
+      cabinLightOverride = ['auto', 'day', 'sunset', 'night'].includes(mode) ? mode : 'auto';
+      syncMoodAndQuality();
+      return cabinLightOverride;
+    },
+    getCabinLightOverride: () => cabinLightOverride,
+    replayEntryAnim: () => startEntryWalkAnim(),
+    setEntryAnimTime: (sec, { pause = true } = {}) => {
+      const ed = roomData?.entryDoor;
+      if (!ed || !ed.pivot) return null;
+      const t = Math.max(0, Number(sec) || 0);
+      entryWalkAnim = { elapsed: t, total: 1.38, ed, paused: Boolean(pause) };
+      applyEntryWalkPose(entryWalkAnim);
+      if (!pause && t >= entryWalkAnim.total) cancelEntryWalkAnim({ snapInside: true });
+      return {
+        active: Boolean(entryWalkAnim),
+        elapsed: +t.toFixed(3),
+        doorYaw: +(ed.pivot.rotation.y || 0).toFixed(3),
+        selfPos: [+selfPos.x.toFixed(2), +selfPos.z.toFixed(2)],
+      };
+    },
+    getEntryAnimState: () => ({
+      active: Boolean(entryWalkAnim),
+      elapsed: entryWalkAnim ? +entryWalkAnim.elapsed.toFixed(3) : 0,
+      hasDoor: Boolean(roomData?.entryDoor?.pivot),
+      doorYaw: roomData?.entryDoor?.pivot ? +(roomData.entryDoor.pivot.rotation.y || 0).toFixed(3) : 0,
+      selfPos: [+selfPos.x.toFixed(2), +selfPos.z.toFixed(2)],
+    }),
+    findSafeStandSpot: (tx, tz, rot = 0, dist = 0.92) => {
+      if (!roomData) return { x: selfPos.x, z: selfPos.z, yaw: selfYaw };
+      const b = roomData.indoorBounds || roomData.bounds || { minX: -2.6, maxX: 2.6, minZ: -2.1, maxZ: 2.1 };
+      const prefAng = rot;
+      const candAngles = [
+        prefAng, prefAng + 0.45, prefAng - 0.45, prefAng + 0.95, prefAng - 0.95,
+        prefAng + Math.PI * 0.5, prefAng - Math.PI * 0.5, prefAng + Math.PI,
+      ];
+      for (const rMul of [1.0, 1.24, 0.78]) {
+        const d = dist * rMul;
+        for (const ang of candAngles) {
+          const px = THREE.MathUtils.clamp(tx + Math.sin(ang) * d, b.minX + 0.25, b.maxX - 0.25);
+          const pz = THREE.MathUtils.clamp(tz + Math.cos(ang) * d, b.minZ + 0.25, b.maxZ - 0.25);
+          if (!isBlocked(px, pz, 0.28)) {
+            return { x: +px.toFixed(2), z: +pz.toFixed(2), yaw: +Math.atan2(tx - px, tz - pz).toFixed(3) };
+          }
+        }
+      }
+      return { x: +selfPos.x.toFixed(2), z: +selfPos.z.toFixed(2), yaw: +Math.atan2(tx - selfPos.x, tz - selfPos.z).toFixed(3) };
+    },
+    togglePropVisual: (itemId) => {
+      const grp = roomData?.decoMeshes?.get(itemId);
+      if (!grp) return { ok: false, on: false };
+      const nextOn = grp.userData._vcLightOff ? true : false;
+      grp.userData._vcLightOff = !nextOn;
+      let affected = 0;
+      grp.traverse((o) => {
+        if (!o.isMesh || !o.material) return;
+        const m = o.material;
+        if (m.userData?.vcWarmGlow) {
+          o.visible = nextOn;
+          affected++;
+        } else if (m.emissive && (o.userData._vcOrigEmissive != null || m.emissiveIntensity > 0.14)) {
+          if (o.userData._vcOrigMat == null) {
+            o.userData._vcOrigEmissive = m.emissiveIntensity;
+            o.userData._vcOrigMat = m;
+            o.material = m.clone();
+          }
+          o.material.emissiveIntensity = nextOn ? (o.userData._vcOrigEmissive || 0.85) : 0.06;
+          affected++;
+        }
+      });
+      return { ok: affected > 0, on: nextOn, affected };
+    },
+    setVisualTime: (sec) => {
+      visualTimeOverride = sec == null ? null : Math.max(0, Number(sec) || 0);
+      if (roomData?.tickVisuals && visualTimeOverride !== null) {
+        roomData.tickVisuals(visualTimeOverride);
+      }
+      return { override: visualTimeOverride, hasAnimatedVisuals: Boolean(roomData?.hasAnimatedVisuals) };
+    },
     getDebugInfo: () => ({
       active,
       roomKey: currentRoomKey,
       roomKind: currentRoomKind,
+      templateId: roomData?.templateId || '',
+      cabinLightOverride,
+      roomDims: roomData?.roomDims ? { w: roomData.roomDims.w, d: roomData.roomDims.d, h: roomData.roomDims.h } : null,
+      entryDoor: roomData?.entryDoor ? { doorX: roomData.entryDoor.doorX, doorZ: roomData.entryDoor.doorZ, doorYaw: +(roomData.entryDoor.pivot?.rotation?.y || 0).toFixed(3) } : null,
+      entryAnimActive: Boolean(entryWalkAnim),
       roomId: currentRoomMeta?.id || 0,
       cloneCount: clones.size,
       remoteCount: remotes.size,
@@ -3833,6 +4615,13 @@ export function createCommunityStage(opts) {
       wallPanelCount: (draftLayout?.shell?.wallPanels || []).length,
       calls: pixelPass ? pixelPass.lastSceneCalls : 0,
       tris: pixelPass ? pixelPass.lastSceneTris : 0,
+      interiorMode: Boolean(pixelPass?.interiorMode),
+      hasAnimatedVisuals: Boolean(roomData?.hasAnimatedVisuals),
+      edgesEnabled: Boolean(pixelPass?.grade?.edges),
+      pixelPassDirectFallback: Boolean(pixelPass?._directFallback),
+      pixelPassLiteGrade: Boolean(pixelPass?._liteGradeMode),
+      textures: renderer ? renderer.info.memory.textures : 0,
+      geometries: renderer ? renderer.info.memory.geometries : 0,
       powerSave: isPowerSaveOn(),
       dpr: renderer ? renderer.getPixelRatio() : 1,
     }),

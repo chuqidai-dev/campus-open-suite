@@ -1,12 +1,12 @@
 import * as THREE from '../../../vendor/three/build/three.module.js';
 
 /**
- * 开源 3D 体素小人 · 2× 高密精细像素皮肤图集系统 (128×128 NearestFilter)
+ * 北航 3D 立方体小人 · 2× 高密精细像素皮肤图集系统 (128×128 NearestFilter)
  *
  * 参考高清像素方块人（16×16 脸部 / 16×20 躯干 / 8×16 腿鞋 / 6×14 手臂）精细颗粒标准：
  * - 保持现有 1.65m 校园比例、双节肘/膝骨骼、骑车/运动动画与平面水彩影 100% 不变；
  * - 单张 128×128 像素图集覆盖头/发/帽/躯干/衣摆/裙/臂/手/腿/袜/球鞋/书包全 6 面细节；
- * - 全部 14 套校园穿搭（hdCharId 0..13）各有专属精细衣领、拉链、纽扣、格纹、水手结、口袋、百褶裙与鞋带纹理；
+ * - 全部 14 套北航校园穿搭（hdCharId 0..13）各有专属精细衣领、拉链、纽扣、格纹、水手结、口袋、百褶裙与鞋带纹理；
  * - 完全兼容头发/上衣/下装 3 部位实时换色，LRU 缓存保证百名路人共享零帧率损耗
 */
 
@@ -86,6 +86,14 @@ export const SKIN_TILES = {
   headband_solid:[68, 92,  8,  8],
   pack_pocket:  [76, 92, 10,  8],
   bucket_band:  [86, 92, 16,  4],
+
+  // Row F: Modular Dress-Up Accessories (y = 104..120, zero overlap with Row E y<=100)
+  headwear_extra:  [0,  104, 16, 12],
+  headwear_accent: [16, 104, 16, 12],
+  face_extra:      [32, 104, 16, 12],
+  neck_extra:      [48, 104, 16, 12],
+  back_extra:      [64, 104, 16, 16],
+  back_accent:     [80, 104, 16, 16],
 };
 
 /**
@@ -164,6 +172,11 @@ function dot(ctx, ox, oy, x, y, col) {
   ctx.fillRect(ox + x, oy + y, 1, 1);
 }
 
+const LEGACY_TOP_STYLES = [
+  'varsity', 'hoodie', 'cargo_jacket', 'pilot_jacket', 'sailor', 'track_zip', 'lab_coat',
+  'plaid_shirt', 'windbreaker', 'denim_jacket', 'cable_sweater', 'lilac_knit', 'cardigan', 'sport_vest',
+];
+
 // 判断是否为女性穿搭（用于微调睫毛、红晕与柔和眉眼）
 function isFeminineOutfit(cfg) {
   const hs = cfg.hairStyle || '';
@@ -172,6 +185,7 @@ function isFeminineOutfit(cfg) {
     hs === 'pigtails' ||
     hs === 'ponytail' ||
     hs === 'bun' ||
+    hs === 'bob' ||
     hs === 'bob_band' ||
     hs === 'bob_clip' ||
     hs === 'long'
@@ -186,15 +200,35 @@ function paintSkinAtlas(ctx, cfg) {
   ctx.imageSmoothingEnabled = false;
 
   const id = Number(cfg.hdCharId) || 0;
-  const isSportNpc = Boolean(cfg.shortSleeve) && id === 0 && !cfg.plaid && !cfg.longCoat;
+  const isSportNpc = !cfg.topStyle && Boolean(cfg.shortSleeve) && id === 0 && !cfg.plaid && !cfg.longCoat;
   const fem = isFeminineOutfit(cfg);
   const hs = cfg.hairStyle || 'short';
+
+  const topStyle = cfg.topStyle || LEGACY_TOP_STYLES[id] || 'varsity';
+  const bottomStyle = cfg.bottomStyle || (
+    cfg.skirt ? ((id === 4 || id === 5) ? 'sailor_skirt' : 'pleated_skirt')
+      : cfg.shorts ? 'sport_shorts'
+        : id === 2 ? 'cargo_pants' : 'straight_pants'
+  );
+  const shoeStyle = cfg.shoeStyle || 'sneakers';
+  const headwearStyle = cfg.headwearStyle || (
+    (hs === 'cap' || hs === 'bucket' || hs === 'beanie') ? hs
+      : hs === 'bob_band' ? 'sport_band'
+        : hs === 'bob_clip' ? 'hair_clip'
+          : cfg.showHeadband ? 'kunio_band' : 'none'
+  );
+  const faceStyle = cfg.faceStyle || (cfg.glasses ? 'glasses_square' : 'none');
+  const neckStyle = cfg.neckStyle || (cfg.scarfColor ? 'scarf' : 'none');
+  const backStyle = cfg.backStyle || (cfg.backpack ? 'backpack' : 'none');
+  const eyeStyle = cfg.eyeStyle || 'auto';
 
   const skin = cfg.skinColor || '#f6cca5';
   const skinHi = tone(skin, 1.07);
   const skinSh = tone(skin, 0.89);
   const skinDeep = tone(skin, 0.78);
-  const blush = mixCol(skin, '#e8787c', fem ? 0.34 : 0.18);
+  const useKunioEye = eyeStyle === 'kunio' || (eyeStyle === 'auto' && id === 13 && !cfg.wardrobe);
+  const useSoftEye = eyeStyle === 'soft' || (eyeStyle === 'auto' && !useKunioEye && fem);
+  const blush = mixCol(skin, '#e8787c', useSoftEye ? 0.34 : 0.18);
 
   const hair = cfg.hairColor || '#261e1b';
   const hairHi = tone(hair, 1.32);
@@ -224,20 +258,24 @@ function paintSkinAtlas(ctx, cfg) {
   const shoeHi = tone(shoe, 1.18);
   const shoeSh = tone(shoe, 0.76);
 
-  const cap = cfg.capColor || '#2d68c4';
+  const hwCol = cfg.headwearColor || cfg.capColor || '#2d68c4';
+  const cap = cfg.headwearColor || cfg.capColor || '#2d68c4';
   const capHi = tone(cap, 1.16);
   const capSh = tone(cap, 0.78);
 
-  const beanie = cfg.beanieColor || '#d45828';
+  const beanie = cfg.headwearColor || cfg.beanieColor || '#d45828';
   const beanieHi = tone(beanie, 1.16);
   const beanieSh = tone(beanie, 0.76);
 
   const collar = cfg.collarColor || '#f2e6cf';
   const collarSh = tone(collar, 0.82);
-  const scarf = cfg.scarfColor || '#c49054';
+  const scarf = cfg.neckColor || cfg.scarfColor || '#c49054';
   const scarfHi = tone(scarf, 1.15);
   const scarfSh = tone(scarf, 0.76);
-  const headband = cfg.headbandColor || '#d93842';
+  const headband = cfg.headwearColor || cfg.headbandColor || '#d93842';
+  const faceCol = cfg.faceColor || '#242934';
+  const faceHi = tone(faceCol, 1.24);
+  const faceSh = tone(faceCol, 0.74);
   const pack = cfg.packColor || '#3b4859';
   const packHi = tone(pack, 1.22);
   const packSh = tone(pack, 0.74);
@@ -272,7 +310,7 @@ function paintSkinAtlas(ctx, cfg) {
     dot(ctx, ox, oy, 15, 15, skinDeep);
 
     // 萌系无高光清澈像素大眼（低眼位幼态比例 + 极净外眼白 + 上深下柔纯色双层瞳孔，零白点高光、零严厉眉嘴线）
-    if (id === 13) {
+    if (useKunioEye) {
       // 原版国夫：爽朗硬朗平眉 + 纯净无高光哑光黑瞳
       px(ctx, ox, oy, 3, 7, 3, 1, '#1c1a20');
       px(ctx, ox, oy, 10, 7, 3, 1, '#1c1a20');
@@ -284,7 +322,7 @@ function paintSkinAtlas(ctx, cfg) {
       px(ctx, ox, oy, 12, 9, 1, 3, '#f6f8fc');
       px(ctx, ox, oy, 10, 9, 2, 2, '#1b1a20');
       px(ctx, ox, oy, 10, 11, 2, 1, '#323646');
-    } else if (fem) {
+    } else if (useSoftEye) {
       // 女生软萌 3×4 大竖眼（1px 纯净外眼白 + 2px 上深下柔哑光大瞳，完全无刺眼白点高光）
       // 左眼 (x=3..5, y=9..12)
       px(ctx, ox, oy, 3, 9, 1, 4, '#f8fafd');
@@ -313,12 +351,12 @@ function paintSkinAtlas(ctx, cfg) {
     }
 
     // 专属分发型前额层次刘海与鬓角发丝（自然垂落至眉眼上方 y=5..7，配合低眼位超级萌）
-    const isHat = hs === 'cap' || hs === 'bucket' || hs === 'beanie';
+    const isHat = ['cap', 'bucket', 'beanie', 'beret', 'grad_cap'].includes(headwearStyle);
     if (isHat) {
-      // 帽檐下露出的柔和斜分碎刘海与鬓角
+      // 帽檐下露出的柔和斜分碎刘海与鬓角（长发/齐肩发/双马尾保留修颜长侧发）
       px(ctx, ox, oy, 0, 0, 16, 3, hairSh);
-      px(ctx, ox, oy, 0, 3, 2, 5, hair);
-      px(ctx, ox, oy, 14, 3, 2, 5, hair);
+      px(ctx, ox, oy, 0, 3, 2, fem ? 9 : 5, hair);
+      px(ctx, ox, oy, 14, 3, 2, fem ? 9 : 5, hair);
       px(ctx, ox, oy, 2, 3, 4, 2, hair);
       px(ctx, ox, oy, 6, 3, 4, 3, hairMid);
       px(ctx, ox, oy, 10, 3, 4, 2, hair);
@@ -368,14 +406,6 @@ function paintSkinAtlas(ctx, cfg) {
       px(ctx, ox, oy, 15, 6, 1, 4, hairMid);
       dot(ctx, ox, oy, 0, 13, hairSh);
       dot(ctx, ox, oy, 15, 13, hairSh);
-      // 发带 (#5) 或发卡 (#12) 额前呼应细节
-      if (hs === 'bob_band') {
-        px(ctx, ox, oy, 0, 1, 16, 2, headband);
-        px(ctx, ox, oy, 0, 2, 16, 1, '#f4f6f8');
-      } else if (hs === 'bob_clip') {
-        px(ctx, ox, oy, 11, 4, 3, 1, headband);
-        dot(ctx, ox, oy, 12, 4, '#fff6cc');
-      }
     } else {
       // 男生校园自然偏分蓬松刘海（柔和垂落至 y=6..7，清爽呆萌）
       px(ctx, ox, oy, 0, 0, 16, 4, hair);
@@ -392,15 +422,33 @@ function paintSkinAtlas(ctx, cfg) {
       dot(ctx, ox, oy, 11, 7, hairSh);
     }
 
-    // 眼镜镜框 (#2, #6)：非路人已有 3D 体素镜框居中框眼；路人则直接绘像素细框
+    // 独立头饰额前呼应细节（发带/发卡可搭配任意发型！）
+    if (headwearStyle === 'sport_band') {
+      px(ctx, ox, oy, 0, 1, 16, 2, headband);
+      px(ctx, ox, oy, 0, 2, 16, 1, '#f4f6f8');
+    } else if (headwearStyle === 'hair_clip') {
+      px(ctx, ox, oy, 11, 4, 3, 1, headband);
+      dot(ctx, ox, oy, 12, 4, '#fff6cc');
+    }
+
+    // 活力创可贴面饰（直接手绘于 16×16 脸颊，零穿模零闪烁）
+    if (faceStyle === 'cheek_bandaid') {
+      const ba = faceCol || '#e8e0d0';
+      px(ctx, ox, oy, 10, 12, 4, 2, ba);
+      px(ctx, ox, oy, 11, 12, 2, 2, '#f8f5ee');
+      dot(ctx, ox, oy, 10, 13, tone(ba, 0.78));
+      dot(ctx, ox, oy, 13, 13, tone(ba, 0.78));
+    }
+
+    // 眼镜镜框：非路人已有 3D 体素镜框居中框眼；路人则直接绘像素细框
     if (cfg.glasses && cfg.ambientNpc) {
       for (const ex of [2, 10]) {
-        px(ctx, ox, oy, ex, 8, 4, 1, '#262b34');
-        px(ctx, ox, oy, ex, 12, 4, 1, '#262b34');
-        px(ctx, ox, oy, ex - 1, 9, 1, 3, '#262b34');
-        px(ctx, ox, oy, ex + 4, 9, 1, 3, '#262b34');
+        px(ctx, ox, oy, ex, 8, 4, 1, faceCol);
+        px(ctx, ox, oy, ex, 12, 4, 1, faceCol);
+        px(ctx, ox, oy, ex - 1, 9, 1, 3, faceCol);
+        px(ctx, ox, oy, ex + 4, 9, 1, 3, faceCol);
       }
-      px(ctx, ox, oy, 6, 9, 4, 1, '#262b34');
+      px(ctx, ox, oy, 6, 9, 4, 1, faceCol);
     }
   }
 
@@ -476,7 +524,7 @@ function paintSkinAtlas(ctx, cfg) {
   }
 
   // =========================================================================
-  // 2. 躯干上衣 16×20 精细像素裁剪（14 套校园穿搭一衣一版型）
+  // 2. 躯干上衣 16×20 精细像素裁剪（14 套北航穿搭一衣一版型）
   // =========================================================================
   {
     const [fx, fy] = SKIN_TILES.torso_front;
@@ -504,7 +552,7 @@ function paintSkinAtlas(ctx, cfg) {
     px(ctx, tx, ty, 5, 3, 6, 4, skinSh); // 领口颈窝
     px(ctx, botx, boty, 0, 0, 16, 10, shirtDeep);
 
-    // 按 hdCharId 0..13 精雕每套校园专属衣服细节
+    // 按独立上衣款式 topStyle 精雕每款衣服细节
     if (isSportNpc) {
       // 球场/跑道/看台运动球衣：干净圆领 + 可选胸前撞色横条 + 背后运动编号条
       px(ctx, fx, fy, 5, 0, 6, 2, skin);
@@ -518,13 +566,13 @@ function paintSkinAtlas(ctx, cfg) {
       }
       px(ctx, bx, by, 6, 10, 4, 5, stripe);
       px(ctx, bx, by, 7, 11, 2, 3, shirt);
-    } else if (id === 0) {
-      // #0 学院蓝白棒球服：罗纹条纹领 + 前襟白按扣 + 校徽绣标 + 斜袋边 + 条纹下摆
+    } else if (topStyle === 'varsity') {
+      // 北航蓝白棒球服：罗纹条纹领 + 前襟白按扣 + 校徽绣标 + 斜袋边 + 条纹下摆
       px(ctx, fx, fy, 4, 0, 8, 2, stripe);
       px(ctx, fx, fy, 5, 0, 6, 1, shirtDeep);
       px(ctx, fx, fy, 7, 2, 2, 16, shirtSh);
       for (const y of [4, 8, 12, 15]) dot(ctx, fx, fy, 8, y, stripe); // 金属按扣
-      // 左胸学院像素小徽章
+      // 左胸北航「B」像素小校徽
       px(ctx, fx, fy, 10, 4, 3, 4, stripe);
       dot(ctx, fx, fy, 11, 5, shirt);
       dot(ctx, fx, fy, 11, 6, shirt);
@@ -539,14 +587,25 @@ function paintSkinAtlas(ctx, cfg) {
       px(ctx, bx, by, 4, 5, 8, 2, stripe);
       px(ctx, bx, by, 6, 9, 4, 5, stripe);
       px(ctx, bx, by, 7, 10, 2, 3, shirt);
-    } else if (id === 1) {
-      // #1 双马尾红连帽卫衣：卫衣抽绳 + 金属绳头 + 袋鼠兜 + 背后帽兜褶皱
+    } else if (topStyle === 'hoodie' || topStyle === 'study_hoodie') {
+      // 学院连帽卫衣 / 学霸冲刺限定卫衣
+      const acc = topStyle === 'study_hoodie' ? '#ecc434' : stripe;
       px(ctx, fx, fy, 4, 0, 8, 3, shirtDeep);
       px(ctx, fx, fy, 5, 0, 6, 2, skinSh);
-      px(ctx, fx, fy, 5, 3, 1, 6, stripe);
-      px(ctx, fx, fy, 10, 3, 1, 6, stripe);
-      dot(ctx, fx, fy, 5, 9, '#d8c49a');
-      dot(ctx, fx, fy, 10, 9, '#d8c49a');
+      px(ctx, fx, fy, 5, 3, 1, 6, acc);
+      px(ctx, fx, fy, 10, 3, 1, 6, acc);
+      dot(ctx, fx, fy, 5, 9, '#f2d068');
+      dot(ctx, fx, fy, 10, 9, '#f2d068');
+      if (topStyle === 'study_hoodie') {
+        // 学霸胸前番茄星徽 + 下摆金色滚边 + 背后学霸星章
+        px(ctx, fx, fy, 6, 5, 4, 4, '#d85c48');
+        px(ctx, fx, fy, 7, 4, 2, 1, '#58b468');
+        dot(ctx, fx, fy, 7, 6, '#fff2b0');
+        px(ctx, fx, fy, 0, 18, 16, 1, acc);
+        px(ctx, bx, by, 0, 18, 16, 1, acc);
+        px(ctx, bx, by, 6, 10, 4, 4, acc);
+        px(ctx, bx, by, 7, 11, 2, 2, shirt);
+      }
       // 袋鼠大口袋
       px(ctx, fx, fy, 3, 12, 10, 5, shirtSh);
       px(ctx, fx, fy, 4, 13, 8, 3, shirt);
@@ -556,53 +615,54 @@ function paintSkinAtlas(ctx, cfg) {
       px(ctx, bx, by, 3, 0, 10, 7, shirtSh);
       px(ctx, bx, by, 4, 1, 8, 5, shirtHi);
       px(ctx, bx, by, 3, 7, 10, 1, shirtDeep);
-    } else if (id === 2) {
-      // #2 渔夫帽工装外套：内搭奶白 T 恤 + 中央拉链门襟 + 四翻盖工装大兜
+    } else if (topStyle === 'cargo_jacket') {
+      // 渔夫帽工装外套：内搭奶白 T 恤 + 中央拉链门襟 + 四翻盖工装大兜
       px(ctx, fx, fy, 5, 0, 6, 4, stripe);
       px(ctx, fx, fy, 6, 0, 4, 1, skinSh);
       px(ctx, fx, fy, 7, 4, 2, 15, shirtDeep);
       for (const y of [6, 10, 14]) dot(ctx, fx, fy, 8, y, '#c8b88e');
-      // 上下四个翻盖工装口袋
       for (const [px0, py0] of [[2, 5], [10, 5], [2, 12], [10, 12]]) {
         px(ctx, fx, fy, px0, py0, 4, 4, shirtSh);
         px(ctx, fx, fy, px0, py0, 4, 1, shirtHi);
         dot(ctx, fx, fy, px0 + 2, py0 + 1, '#c8b88e');
       }
-    } else if (id === 3) {
-      // #3 飞行员毛领夹克：翻毛绒领口 + 黄铜拉链 + 航空贴章 + 罗纹下摆
+    } else if (topStyle === 'pilot_jacket' || topStyle === 'aero_flight_suit') {
+      // 飞行员毛领夹克 / 蓝天纪念飞行服：翻毛绒领口 + 黄铜拉链 + 航空贴章
       px(ctx, fx, fy, 3, 0, 10, 3, collar);
       px(ctx, fx, fy, 5, 0, 6, 1, collarSh);
       px(ctx, fx, fy, 7, 3, 2, 15, shirtDeep);
-      for (let y = 4; y < 17; y += 2) dot(ctx, fx, fy, 8, y, '#e6c068'); // 黄铜拉链齿
-      px(ctx, fx, fy, 10, 5, 4, 3, '#c89248'); // 胸前航空名牌章
+      for (let y = 4; y < 17; y += 2) dot(ctx, fx, fy, 8, y, '#e6c068');
+      px(ctx, fx, fy, 10, 5, 4, 3, topStyle === 'aero_flight_suit' ? '#ecc434' : '#c89248');
       px(ctx, fx, fy, 11, 6, 2, 1, '#f4ebd4');
+      if (topStyle === 'aero_flight_suit') {
+        px(ctx, fx, fy, 2, 5, 4, 2, '#f2f4f8'); // 左胸航空双翼徽
+        px(ctx, fx, fy, 0, 17, 16, 2, '#ecc434');
+        px(ctx, bx, by, 4, 6, 8, 2, '#ecc434');
+        px(ctx, bx, by, 6, 9, 4, 3, '#f2f4f8');
+      }
       px(ctx, fx, fy, 2, 12, 3, 4, shirtSh);
       px(ctx, fx, fy, 11, 12, 3, 4, shirtSh);
       px(ctx, bx, by, 3, 0, 10, 3, collar);
-    } else if (id === 4) {
-      // #4 学院水手服：深海军蓝 V 字水手领 + 双白边线 + 亮红蝴蝶领结 + 背后大水手方领
-      // 前 V 领
+    } else if (topStyle === 'sailor') {
+      // 学院水手服：深海军蓝 V 字水手领 + 双白边线 + 亮红蝴蝶领结 + 背后大水手方领
       for (let row = 0; row < 7; row++) {
         const w = 12 - row;
         px(ctx, fx, fy, Math.floor((16 - w) / 2), row, w, 1, collar);
       }
       px(ctx, fx, fy, 6, 0, 4, 4, '#f8fafc');
-      // 白双线滚边
       for (let row = 0; row < 6; row++) {
         dot(ctx, fx, fy, 2 + Math.floor(row * 0.6), row, '#ffffff');
         dot(ctx, fx, fy, 13 - Math.floor(row * 0.6), row, '#ffffff');
       }
-      // 亮红领结 + 垂带
       px(ctx, fx, fy, 6, 5, 4, 2, stripe);
       px(ctx, fx, fy, 7, 7, 2, 4, stripe);
       dot(ctx, fx, fy, 7, 5, tone(stripe, 1.25));
-      // 背后方形水手领 + 双白边
       px(ctx, bx, by, 2, 0, 12, 8, collar);
       px(ctx, bx, by, 3, 6, 10, 1, '#ffffff');
       px(ctx, bx, by, 3, 1, 1, 6, '#ffffff');
       px(ctx, bx, by, 12, 1, 1, 6, '#ffffff');
-    } else if (id === 5) {
-      // #5 运动发带拉链卫衣：高立领 + 胸前深蓝双赛车横条 + 拉链线
+    } else if (topStyle === 'track_zip') {
+      // 运动拉链卫衣：高立领 + 胸前深蓝双赛车横条 + 拉链线
       px(ctx, fx, fy, 5, 0, 6, 2, stripe);
       px(ctx, fx, fy, 0, 6, 16, 3, stripe);
       px(ctx, fx, fy, 0, 7, 16, 1, '#f8fafc');
@@ -610,26 +670,22 @@ function paintSkinAtlas(ctx, cfg) {
       px(ctx, sx, sy, 0, 6, 10, 3, stripe);
       px(ctx, fx, fy, 7, 2, 2, 16, shirtDeep);
       dot(ctx, fx, fy, 8, 3, '#f8fafc');
-    } else if (id === 6) {
-      // #6 科研白大褂：翻领露深蓝内衬领带 + 前排纽扣 + 胸兜插红蓝钢笔 + 两侧口袋
-      // V 领内衬与领带
+    } else if (topStyle === 'lab_coat') {
+      // 科研白大褂：翻领露深蓝内衬领带 + 前排纽扣 + 胸兜插红蓝钢笔 + 两侧口袋
       px(ctx, fx, fy, 5, 0, 6, 5, collar);
       px(ctx, fx, fy, 6, 0, 4, 2, '#e8edf4');
       px(ctx, fx, fy, 7, 2, 2, 7, '#224478');
-      // 洁白翻领折线
       px(ctx, fx, fy, 4, 0, 1, 5, shirtSh);
       px(ctx, fx, fy, 11, 0, 1, 5, shirtSh);
       px(ctx, fx, fy, 7, 9, 1, 11, shirtSh);
-      for (const y of [10, 14, 18]) dot(ctx, fx, fy, 8, y, '#707a8a'); // 纽扣
-      // 左胸兜 + 双色圆珠笔
+      for (const y of [10, 14, 18]) dot(ctx, fx, fy, 8, y, '#707a8a');
       px(ctx, fx, fy, 10, 7, 4, 4, shirtSh);
       px(ctx, fx, fy, 10, 8, 4, 3, shirtHi);
       dot(ctx, fx, fy, 11, 6, '#2d68c4');
       dot(ctx, fx, fy, 13, 6, '#d93842');
-      // 背后腰带
       px(ctx, bx, by, 3, 12, 10, 2, shirtSh);
-    } else if (id === 7) {
-      // #7 格纹衬衫 + 双肩包背带：细腻多色格纹织布 + 内搭白 T + 书包肩带
+    } else if (topStyle === 'plaid_shirt') {
+      // 格纹衬衫：细腻多色格纹织布 + 内搭白 T
       const plaidDark = shirtDeep;
       const plaidMid = shirtSh;
       const paintPlaid = (ox, oy, w, h) => {
@@ -642,15 +698,9 @@ function paintSkinAtlas(ctx, cfg) {
       paintPlaid(fx, fy, 16, 20);
       paintPlaid(bx, by, 16, 20);
       paintPlaid(sx, sy, 10, 20);
-      // 衬衫开领露白 T
       px(ctx, fx, fy, 6, 0, 4, 5, '#f6f8fa');
-      // 书包肩带压在胸前两侧（极强生活校园感）
-      px(ctx, fx, fy, 2, 0, 2, 14, pack);
-      px(ctx, fx, fy, 12, 0, 2, 14, pack);
-      dot(ctx, fx, fy, 2, 9, packHi);
-      dot(ctx, fx, fy, 12, 9, packHi);
-    } else if (id === 8) {
-      // #8 寸头拼色冲锋衣：撞色深胸轭 + 白运动横条 + 压胶胸兜拉链
+    } else if (topStyle === 'windbreaker') {
+      // 拼色冲锋衣：撞色深胸轭 + 白运动横条 + 压胶胸兜拉链
       px(ctx, fx, fy, 0, 0, 16, 6, shirtDeep);
       px(ctx, bx, by, 0, 0, 16, 6, shirtDeep);
       px(ctx, fx, fy, 0, 6, 16, 2, stripe);
@@ -659,16 +709,16 @@ function paintSkinAtlas(ctx, cfg) {
       px(ctx, fx, fy, 7, 2, 2, 17, '#1a202c');
       px(ctx, fx, fy, 10, 10, 4, 1, stripe);
       px(ctx, fx, fy, 2, 13, 3, 1, stripeSh);
-    } else if (id === 9) {
-      // #9 复古牛仔外套叠穿白卫衣：翻领 + 铜扣 + 双胸翻盖兜 + 竖向缝线
-      px(ctx, fx, fy, 5, 0, 6, 18, stripe); // 叠穿奶白内搭
+    } else if (topStyle === 'denim_jacket') {
+      // 复古牛仔外套叠穿白卫衣：翻领 + 铜扣 + 双胸翻盖兜 + 竖向缝线
+      px(ctx, fx, fy, 5, 0, 6, 18, stripe);
       px(ctx, fx, fy, 6, 0, 4, 2, skinSh);
       px(ctx, fx, fy, 4, 0, 1, 18, shirtDeep);
       px(ctx, fx, fy, 11, 0, 1, 18, shirtDeep);
       for (const [px0, py0] of [[1, 5], [12, 5]]) {
         px(ctx, fx, fy, px0, py0, 3, 4, shirtSh);
         px(ctx, fx, fy, px0, py0, 3, 1, shirtHi);
-        dot(ctx, fx, fy, px0 + 1, py0 + 1, '#dfb868'); // 铜扣
+        dot(ctx, fx, fy, px0 + 1, py0 + 1, '#dfb868');
       }
       for (const y of [4, 9, 14]) {
         dot(ctx, fx, fy, 4, y, '#dfb868');
@@ -676,8 +726,8 @@ function paintSkinAtlas(ctx, cfg) {
       }
       px(ctx, bx, by, 4, 2, 1, 16, shirtSh);
       px(ctx, bx, by, 11, 2, 1, 16, shirtSh);
-    } else if (id === 10) {
-      // #10 丸子头针织麻花毛衣 + 围巾呼应：温暖绞花肌理 + 罗纹下摆
+    } else if (topStyle === 'cable_sweater') {
+      // 绞花针织毛衣：温暖绞花肌理 + 罗纹下摆
       for (let x = 2; x < 14; x += 3) {
         for (let y = 3; y < 17; y += 2) {
           dot(ctx, fx, fy, x, y, shirtSh);
@@ -687,28 +737,35 @@ function paintSkinAtlas(ctx, cfg) {
       }
       px(ctx, fx, fy, 0, 17, 16, 3, shirtSh);
       for (let x = 1; x < 15; x += 2) px(ctx, fx, fy, x, 17, 1, 3, shirtDeep);
-    } else if (id === 11) {
-      // #11 丁香紫针织衫：柔和奶白内领 + 珍珠扣 + 轻盈罗纹边
+    } else if (topStyle === 'lilac_knit') {
+      // 温柔针织衫：柔和奶白内领 + 珍珠扣 + 轻盈罗纹边
       px(ctx, fx, fy, 5, 0, 6, 3, stripe);
       px(ctx, fx, fy, 6, 0, 4, 1, skinSh);
       px(ctx, fx, fy, 7, 3, 2, 15, shirtSh);
-      for (const y of [5, 9, 13]) dot(ctx, fx, fy, 8, y, '#fffdf8'); // 珍珠扣
+      for (const y of [5, 9, 13]) dot(ctx, fx, fy, 8, y, '#fffdf8');
       px(ctx, fx, fy, 2, 13, 3, 3, shirtSh);
       px(ctx, fx, fy, 11, 13, 3, 3, shirtSh);
       px(ctx, fx, fy, 0, 18, 16, 2, stripeSh);
-    } else if (id === 12) {
-      // #12 焦糖针织开衫：大圆白翻领 + 木质纽扣 + 双口袋 + 浅卡其背带
+    } else if (topStyle === 'cardigan') {
+      // 翻领针织开衫：大圆白翻领 + 木质纽扣 + 双口袋
       px(ctx, fx, fy, 4, 0, 8, 3, collar);
       px(ctx, fx, fy, 6, 3, 4, 15, collar);
       px(ctx, fx, fy, 7, 4, 2, 14, shirtSh);
       for (const y of [5, 9, 13]) dot(ctx, fx, fy, 8, y, '#4a2b16');
       px(ctx, fx, fy, 1, 12, 4, 4, shirtSh);
       px(ctx, fx, fy, 11, 12, 4, 4, shirtSh);
-      // 帆布包浅色肩带
-      px(ctx, fx, fy, 2, 0, 2, 13, pack);
-      px(ctx, fx, fy, 12, 0, 2, 13, pack);
+    } else if (topStyle === 'campus_tee') {
+      // 清爽校园短袖 T 恤：圆领露肤 + 撞色领边 + 左胸校园小星徽
+      px(ctx, fx, fy, 5, 0, 6, 2, skin);
+      px(ctx, fx, fy, 5, 0, 6, 1, skinSh);
+      px(ctx, fx, fy, 4, 0, 1, 2, stripe);
+      px(ctx, fx, fy, 11, 0, 1, 2, stripe);
+      px(ctx, fx, fy, 5, 2, 6, 1, stripe);
+      px(ctx, fx, fy, 10, 5, 3, 3, stripe);
+      dot(ctx, fx, fy, 11, 6, shirt);
+      px(ctx, bx, by, 5, 0, 6, 1, stripe);
     } else {
-      // #13 热血原版无袖运动背心：深色背心 + 白滚边领口袖口 + 利落肌肉/布褶线
+      // 热血原版无袖运动背心：深色背心 + 白滚边领口袖口
       px(ctx, fx, fy, 4, 0, 8, 3, skin);
       px(ctx, fx, fy, 5, 2, 6, 1, skinSh);
       px(ctx, fx, fy, 3, 0, 1, 4, '#d8dce4');
@@ -718,6 +775,29 @@ function paintSkinAtlas(ctx, cfg) {
       px(ctx, fx, fy, 15, 0, 1, 7, '#d8dce4');
       px(ctx, bx, by, 5, 0, 6, 2, skinSh);
       px(ctx, bx, by, 4, 2, 8, 1, '#d8dce4');
+    }
+
+    // 动态联动背包肩带（选任意背包时自动在任意上衣前片叠加肩带！）
+    if (backStyle === 'backpack' || backStyle === 'drawstring' || backStyle === 'jetpack') {
+      const strapCol = backStyle === 'drawstring' ? '#f2f4f6' : pack;
+      const strapHi = backStyle === 'drawstring' ? '#ffffff' : packHi;
+      px(ctx, fx, fy, 2, 0, 2, 14, strapCol);
+      px(ctx, fx, fy, 12, 0, 2, 14, strapCol);
+      dot(ctx, fx, fy, 2, 9, strapHi);
+      dot(ctx, fx, fy, 12, 9, strapHi);
+    } else if (backStyle === 'messenger') {
+      // 复古斜挎帆布包斜肩带
+      for (let i = 0; i < 14; i++) {
+        const sx0 = 2 + Math.floor(i * 0.85);
+        px(ctx, fx, fy, Math.min(14, sx0), i, 2, 2, packSh);
+      }
+    }
+    // 校园卡挂绳前胸 V 型颈带
+    if (neckStyle === 'campus_lanyard') {
+      for (let row = 0; row < 7; row++) {
+        dot(ctx, fx, fy, 4 + Math.floor(row * 0.5), row, scarf);
+        dot(ctx, fx, fy, 11 - Math.floor(row * 0.5), row, scarf);
+      }
     }
   }
 
@@ -743,7 +823,7 @@ function paintSkinAtlas(ctx, cfg) {
     }
   }
 
-  // 2c) 百褶短裙 (skirt_side: 16×12) —— 清晰竖向百褶阴影 + 经典学院白双边线
+  // 2c) 百褶短裙 (skirt_side: 16×12) —— 支持普通百褶 / 双白边水手裙 / 英伦格纹百褶裙
   {
     const [ox, oy] = SKIN_TILES.skirt_side;
     px(ctx, ox, oy, 0, 0, 16, 12, pants);
@@ -752,15 +832,20 @@ function paintSkinAtlas(ctx, cfg) {
       px(ctx, ox, oy, x, 2, 1, 10, pantsDeep);
       px(ctx, ox, oy, x + 1, 2, 1, 10, pantsHi);
     }
-    if (id === 4 || id === 5) {
+    if (bottomStyle === 'sailor_skirt') {
       px(ctx, ox, oy, 0, 9, 16, 1, '#f4f7fb');
+      px(ctx, ox, oy, 0, 11, 16, 1, pantsDeep);
+    } else if (bottomStyle === 'plaid_skirt') {
+      px(ctx, ox, oy, 0, 4, 16, 1, '#e8e0d0');
+      px(ctx, ox, oy, 0, 8, 16, 1, '#ecc434');
+      for (let x = 2; x < 16; x += 6) px(ctx, ox, oy, x, 2, 1, 10, '#e8e0d0');
       px(ctx, ox, oy, 0, 11, 16, 1, pantsDeep);
     } else {
       px(ctx, ox, oy, 0, 10, 16, 2, pantsSh);
     }
   }
 
-  // 2d) 白大褂下摆 / 针织围巾 / 领口 / 脖子
+  // 2d) 白大褂下摆 / 针织围巾（含蓝金校庆条纹围巾）/ 领口 / 脖子
   {
     const [ox, oy] = SKIN_TILES.coat_tail;
     px(ctx, ox, oy, 0, 0, 10, 12, shirt);
@@ -773,9 +858,16 @@ function paintSkinAtlas(ctx, cfg) {
   {
     const [ox, oy] = SKIN_TILES.scarf_tex;
     px(ctx, ox, oy, 0, 0, 16, 12, scarf);
-    for (let x = 0; x < 16; x += 2) px(ctx, ox, oy, x, 0, 1, 10, x % 4 === 0 ? scarfHi : scarfSh);
-    px(ctx, ox, oy, 0, 8, 16, 1, scarfSh);
-    for (let x = 0; x < 16; x += 2) px(ctx, ox, oy, x, 10, 1, 2, scarfHi); // 流苏
+    if (neckStyle === 'anniversary_scarf') {
+      for (let x = 0; x < 16; x += 4) px(ctx, ox, oy, x, 0, 2, 10, '#ecc434');
+      px(ctx, ox, oy, 0, 5, 16, 1, '#f4f7fb');
+      px(ctx, ox, oy, 0, 9, 16, 1, scarfSh);
+      for (let x = 0; x < 16; x += 2) px(ctx, ox, oy, x, 10, 1, 2, '#ecc434');
+    } else {
+      for (let x = 0; x < 16; x += 2) px(ctx, ox, oy, x, 0, 1, 10, x % 4 === 0 ? scarfHi : scarfSh);
+      px(ctx, ox, oy, 0, 8, 16, 1, scarfSh);
+      for (let x = 0; x < 16; x += 2) px(ctx, ox, oy, x, 10, 1, 2, scarfHi);
+    }
   }
   {
     const [ox, oy] = SKIN_TILES.collar_tex;
@@ -803,12 +895,12 @@ function paintSkinAtlas(ctx, cfg) {
         px(ctx, ox, oy, 0, 0, 1, h, sleeveSh);
         px(ctx, ox, oy, w - 1, 0, 1, h, sleeveDeep);
         px(ctx, ox, oy, 2, 1, Math.max(1, w - 4), 2, sleeveHi);
-        if (id === 5) px(ctx, ox, oy, 0, 3, w, 2, stripe); // 运动袖条纹
+        if (topStyle === 'track_zip') px(ctx, ox, oy, 0, 3, w, 2, stripe); // 运动袖条纹
       }
       if (hasCuff) {
-        const cuffCol = id === 0 ? shirt : id === 4 ? collar : id === 11 ? stripe : sleeveDeep;
+        const cuffCol = topStyle === 'varsity' ? shirt : topStyle === 'sailor' ? collar : topStyle === 'lilac_knit' ? stripe : sleeveDeep;
         px(ctx, ox, oy, 0, h - 2, w, 2, cuffCol);
-        if (id === 0 || id === 4) px(ctx, ox, oy, 0, h - 2, w, 1, '#ffffff');
+        if (topStyle === 'varsity' || topStyle === 'sailor') px(ctx, ox, oy, 0, h - 2, w, 1, '#ffffff');
       }
     };
     paintSleeve('arm_up_f', 6, 14, false, !!cfg.plaid);
@@ -868,12 +960,17 @@ function paintSkinAtlas(ctx, cfg) {
         px(ctx, ox, oy, 0, 0, 1, 16, pantsSh);
         px(ctx, ox, oy, 7, 0, 1, 16, pantsDeep);
         px(ctx, ox, oy, 2, 2, 3, 10, pantsHi);
-        if (isSide && id === 2) {
+        if (isSide && bottomStyle === 'cargo_pants') {
           // 工装裤侧面大兜
           px(ctx, ox, oy, 2, 5, 4, 6, pantsSh);
           px(ctx, ox, oy, 2, 5, 4, 1, pantsHi);
-        } else if (isSide && id === 13) {
+        } else if (isSide && bottomStyle === 'sport_shorts') {
           px(ctx, ox, oy, 3, 0, 2, 16, '#d0d6e0'); // 运动短裤侧边条
+        } else if (bottomStyle === 'jeans') {
+          for (let y = 1; y < 15; y += 2) {
+            dot(ctx, ox, oy, 2 + (y % 4 === 1 ? 1 : 0), y, pantsHi);
+            dot(ctx, ox, oy, 5, y, pantsSh);
+          }
         }
         if (isShorts) {
           px(ctx, ox, oy, 0, 14, 8, 2, pantsDeep); // 短裤裤脚收边
@@ -898,70 +995,104 @@ function paintSkinAtlas(ctx, cfg) {
       }
     }
 
-    // 脚踝段：条纹白运动袜 / 挽起裤脚 / 运动短裤裸踝 (8×8)
+    // 脚踝段：条纹白运动袜 / 挽起裤脚 / 运动短裤裸踝 / 短靴靴筒 (8×8)
     for (const key of ['cuff_f', 'cuff_s']) {
       const [ox, oy] = SKIN_TILES[key];
-      if (isSkirt) {
+      if (shoeStyle === 'boots' || shoeStyle === 'aero_boots') {
+        px(ctx, ox, oy, 0, 0, 8, 4, isSkirt ? '#f4f6f8' : (isShorts ? skin : pantsSh));
+        px(ctx, ox, oy, 0, 4, 8, 4, shoe);
+        px(ctx, ox, oy, 0, 4, 8, 1, shoeStyle === 'aero_boots' ? '#ecc434' : shoeHi);
+        px(ctx, ox, oy, 0, 7, 8, 1, shoeSh);
+      } else if (isSkirt) {
         px(ctx, ox, oy, 0, 0, 8, 8, '#f4f6f8');
-        px(ctx, ox, oy, 0, 1, 8, 1, id === 4 ? '#263858' : id === 1 ? '#c83846' : '#3a4a68'); // 学院袜双条纹
-        px(ctx, ox, oy, 0, 3, 8, 1, id === 4 ? '#263858' : '#b8c0cc');
+        px(ctx, ox, oy, 0, 1, 8, 1, bottomStyle === 'sailor_skirt' ? '#263858' : bottomStyle === 'plaid_skirt' ? '#7a2838' : '#3a4a68');
+        px(ctx, ox, oy, 0, 3, 8, 1, bottomStyle === 'sailor_skirt' ? '#263858' : '#b8c0cc');
         px(ctx, ox, oy, 0, 0, 1, 8, '#d8dee6');
         px(ctx, ox, oy, 7, 0, 1, 8, '#c8d0dc');
       } else if (isShorts) {
         px(ctx, ox, oy, 0, 0, 8, 5, skin);
-        px(ctx, ox, oy, 0, 5, 8, 3, '#f4f6f8'); // 低帮白运动袜
+        px(ctx, ox, oy, 0, 5, 8, 3, '#f4f6f8');
         px(ctx, ox, oy, 0, 5, 8, 1, '#c83846');
       } else {
         px(ctx, ox, oy, 0, 0, 8, 8, pantsSh);
-        px(ctx, ox, oy, 0, 5, 8, 2, pantsDeep); // 挽脚裤边
+        px(ctx, ox, oy, 0, 5, 8, 2, pantsDeep);
         px(ctx, ox, oy, 1, 5, 6, 1, pantsHi);
       }
     }
 
-    // 球鞋顶面：精致鞋舌 + 白色交叉鞋带 + 鞋头防撞包头 (8×12)
+    // 鞋履 5 面精细分款绘制（板鞋 / 帆布鞋 / 学院乐福鞋 / 竞速跑鞋 / 马丁短靴 / 星航战靴）
     {
       const [ox, oy] = SKIN_TILES.shoe_top;
       px(ctx, ox, oy, 0, 0, 8, 12, shoe);
       px(ctx, ox, oy, 0, 0, 1, 12, shoeSh);
       px(ctx, ox, oy, 7, 0, 1, 12, shoeSh);
-      px(ctx, ox, oy, 2, 1, 4, 7, shoeSh); // 鞋舌槽
-      // 3 道精细白鞋带
-      for (const ly of [2, 4, 6]) {
-        px(ctx, ox, oy, 2, ly, 4, 1, '#f8fafc');
-        dot(ctx, ox, oy, 1, ly, '#c8d0da');
-        dot(ctx, ox, oy, 6, ly, '#c8d0da');
+      if (shoeStyle === 'loafer') {
+        px(ctx, ox, oy, 2, 1, 4, 3, shoeSh);
+        px(ctx, ox, oy, 1, 5, 6, 2, shoeHi); // 乐福横向鞋鞍
+        px(ctx, ox, oy, 3, 5, 2, 1, '#e8d8b0');
+        px(ctx, ox, oy, 1, 9, 6, 2, shoeHi);
+      } else if (shoeStyle === 'boots' || shoeStyle === 'aero_boots') {
+        px(ctx, ox, oy, 2, 1, 4, 7, shoeSh);
+        for (const ly of [2, 4, 6]) px(ctx, ox, oy, 2, ly, 4, 1, shoeStyle === 'aero_boots' ? '#ecc434' : '#3a2c22');
+        px(ctx, ox, oy, 1, 9, 6, 3, shoeStyle === 'aero_boots' ? '#dce4f0' : shoeHi);
+      } else {
+        px(ctx, ox, oy, 2, 1, 4, 7, shoeSh);
+        for (const ly of [2, 4, 6]) {
+          px(ctx, ox, oy, 2, ly, 4, 1, '#f8fafc');
+          dot(ctx, ox, oy, 1, ly, '#c8d0da');
+          dot(ctx, ox, oy, 6, ly, '#c8d0da');
+        }
+        px(ctx, ox, oy, 1, 9, 6, 3, shoeStyle === 'sport_runner' ? shoeHi : '#f2f4f8');
+        if (shoeStyle !== 'sport_runner') px(ctx, ox, oy, 2, 9, 4, 1, '#ffffff');
       }
-      // 白色防撞鞋头
-      px(ctx, ox, oy, 1, 9, 6, 3, '#f2f4f8');
-      px(ctx, ox, oy, 2, 9, 4, 1, '#ffffff');
     }
-    // 球鞋侧面：运动飞翼条纹 + 鞋眼 + 后跟提环 (12×6)
     {
       const [ox, oy] = SKIN_TILES.shoe_side;
       px(ctx, ox, oy, 0, 0, 12, 6, shoe);
       px(ctx, ox, oy, 0, 0, 12, 1, shoeHi);
       px(ctx, ox, oy, 0, 5, 12, 1, shoeSh);
-      // 白色运动条纹
-      px(ctx, ox, oy, 3, 2, 5, 1, '#f4f6fa');
-      px(ctx, ox, oy, 4, 3, 4, 1, '#f4f6fa');
-      px(ctx, ox, oy, 9, 3, 3, 3, '#f2f4f8'); // 鞋头白边
+      if (shoeStyle === 'loafer') {
+        px(ctx, ox, oy, 4, 1, 3, 2, shoeHi);
+        px(ctx, ox, oy, 0, 4, 12, 2, shoeSh);
+      } else if (shoeStyle === 'canvas_shoes') {
+        px(ctx, ox, oy, 9, 2, 3, 4, '#f4f6fa');
+        dot(ctx, ox, oy, 3, 2, '#f4f6fa');
+        dot(ctx, ox, oy, 4, 2, '#f4f6fa');
+      } else if (shoeStyle === 'sport_runner') {
+        px(ctx, ox, oy, 2, 1, 6, 1, '#f8fafc');
+        px(ctx, ox, oy, 4, 2, 5, 1, '#ecc434');
+        px(ctx, ox, oy, 6, 3, 4, 1, '#f8fafc');
+      } else if (shoeStyle === 'boots') {
+        px(ctx, ox, oy, 0, 0, 4, 6, shoeSh);
+        px(ctx, ox, oy, 0, 4, 12, 2, '#2a2420');
+      } else if (shoeStyle === 'aero_boots') {
+        px(ctx, ox, oy, 2, 2, 6, 1, '#f4f8fc');
+        px(ctx, ox, oy, 3, 3, 5, 1, '#ecc434');
+        px(ctx, ox, oy, 9, 2, 3, 4, '#dce4f0');
+      } else {
+        px(ctx, ox, oy, 3, 2, 5, 1, '#f4f6fa');
+        px(ctx, ox, oy, 4, 3, 4, 1, '#f4f6fa');
+        px(ctx, ox, oy, 9, 3, 3, 3, '#f2f4f8');
+      }
     }
     {
       const [ox, oy] = SKIN_TILES.shoe_front;
-      px(ctx, ox, oy, 0, 0, 8, 6, '#f2f4f8');
+      const isDarkToe = shoeStyle === 'loafer' || shoeStyle === 'boots';
+      px(ctx, ox, oy, 0, 0, 8, 6, isDarkToe ? shoe : '#f2f4f8');
       px(ctx, ox, oy, 1, 0, 6, 2, shoeHi);
-      px(ctx, ox, oy, 0, 4, 8, 2, '#d8dde6');
+      px(ctx, ox, oy, 0, 4, 8, 2, isDarkToe ? shoeSh : '#d8dde6');
     }
     {
       const [ox, oy] = SKIN_TILES.shoe_back;
       px(ctx, ox, oy, 0, 0, 8, 6, shoeSh);
-      px(ctx, ox, oy, 3, 0, 2, 3, '#f2f4f8'); // 后跟白提带
+      px(ctx, ox, oy, 3, 0, 2, 3, shoeStyle === 'loafer' ? shoeHi : '#f2f4f8');
     }
     for (const [key, w] of [['shoe_sole_s', 12], ['shoe_sole_f', 8]]) {
       const [ox, oy] = SKIN_TILES[key];
-      px(ctx, ox, oy, 0, 0, w, 4, '#f4f6f8');
-      px(ctx, ox, oy, 0, 0, w, 1, '#dce2ea');
-      px(ctx, ox, oy, 0, 3, w, 1, '#68707c'); // 橡胶防滑底纹
+      const darkSole = shoeStyle === 'loafer' || shoeStyle === 'boots';
+      px(ctx, ox, oy, 0, 0, w, 4, darkSole ? '#2c2826' : '#f4f6f8');
+      px(ctx, ox, oy, 0, 0, w, 1, darkSole ? '#4a423e' : (shoeStyle === 'canvas_shoes' ? '#262a32' : '#dce2ea'));
+      px(ctx, ox, oy, 0, 3, w, 1, shoeStyle === 'aero_boots' ? '#5ec8f2' : (darkSole ? '#1a1816' : '#68707c'));
     }
   }
 
@@ -1075,12 +1206,123 @@ function paintSkinAtlas(ctx, cfg) {
   }
   {
     const [ox, oy] = SKIN_TILES.glasses_tex;
-    px(ctx, ox, oy, 0, 0, 8, 8, '#242934');
-    px(ctx, ox, oy, 1, 1, 6, 2, '#424c60');
+    px(ctx, ox, oy, 0, 0, 8, 8, faceCol);
+    px(ctx, ox, oy, 1, 1, 6, 2, faceHi);
+    px(ctx, ox, oy, 0, 7, 8, 1, faceSh);
   }
   {
     const [ox, oy] = SKIN_TILES.white_clean;
     px(ctx, ox, oy, 0, 0, 8, 8, '#f6f8fb');
+  }
+
+  // =========================================================================
+  // 6. Row F 扩展模块化配件图块（贝雷帽/耳机/番茄发箍/学士帽/航空护目镜/墨镜/校园卡/斜挎包/抽绳包/书翼/喷气包）
+  // =========================================================================
+  {
+    const [ox, oy] = SKIN_TILES.headwear_extra;
+    const hwHi = tone(hwCol, 1.18);
+    const hwSh = tone(hwCol, 0.72);
+    px(ctx, ox, oy, 0, 0, 16, 12, hwCol);
+    px(ctx, ox, oy, 0, 0, 16, 2, hwHi);
+    px(ctx, ox, oy, 0, 10, 16, 2, hwSh);
+    for (let x = 0; x < 16; x += 2) dot(ctx, ox, oy, x, 4, hwHi);
+    for (let x = 1; x < 16; x += 2) dot(ctx, ox, oy, x, 8, hwSh);
+  }
+  {
+    const [ox, oy] = SKIN_TILES.headwear_accent;
+    if (headwearStyle === 'tomato_crown') {
+      px(ctx, ox, oy, 0, 0, 16, 12, '#4ea85a');
+      px(ctx, ox, oy, 2, 2, 12, 4, '#76ca7e');
+      px(ctx, ox, oy, 0, 9, 16, 3, '#347c40');
+    } else if (headwearStyle === 'grad_cap') {
+      px(ctx, ox, oy, 0, 0, 16, 12, '#ecc434');
+      px(ctx, ox, oy, 0, 0, 16, 3, '#fff0a8');
+      px(ctx, ox, oy, 0, 9, 16, 3, '#b88c22');
+    } else if (headwearStyle === 'aero_goggles') {
+      px(ctx, ox, oy, 0, 0, 16, 12, '#e6b84c');
+      px(ctx, ox, oy, 2, 2, 5, 3, '#fff4cc');
+      px(ctx, ox, oy, 0, 9, 16, 3, '#9a7026');
+    } else {
+      // 头戴耳机柔棉耳罩 / 通用配件高亮
+      px(ctx, ox, oy, 0, 0, 16, 12, '#f0f4f8');
+      px(ctx, ox, oy, 2, 2, 12, 8, tone(hwCol, 1.24));
+      px(ctx, ox, oy, 4, 4, 8, 4, hwCol);
+    }
+  }
+  {
+    const [ox, oy] = SKIN_TILES.face_extra;
+    if (faceStyle === 'sunglasses') {
+      px(ctx, ox, oy, 0, 0, 16, 12, '#1a202c');
+      px(ctx, ox, oy, 2, 2, 4, 2, '#5a7ea4');
+      px(ctx, ox, oy, 3, 4, 3, 2, '#3a5472');
+      px(ctx, ox, oy, 0, 10, 16, 2, '#0e1218');
+    } else if (faceStyle === 'star_glasses') {
+      px(ctx, ox, oy, 0, 0, 16, 12, faceCol || '#ecc434');
+      px(ctx, ox, oy, 2, 2, 12, 3, '#fff5b8');
+      px(ctx, ox, oy, 0, 9, 16, 3, tone(faceCol || '#ecc434', 0.72));
+    } else {
+      px(ctx, ox, oy, 0, 0, 16, 12, faceCol || '#d8a848');
+      px(ctx, ox, oy, 1, 1, 14, 3, faceHi);
+      px(ctx, ox, oy, 0, 9, 16, 3, faceSh);
+    }
+  }
+  {
+    const [ox, oy] = SKIN_TILES.neck_extra;
+    if (neckStyle === 'campus_lanyard') {
+      // 北航学生卡白卡面 + 蓝顶栏 + 照片框
+      px(ctx, ox, oy, 0, 0, 16, 12, '#f6f8fb');
+      px(ctx, ox, oy, 0, 0, 16, 3, scarf);
+      px(ctx, ox, oy, 2, 4, 5, 6, '#8cb8d8');
+      px(ctx, ox, oy, 9, 5, 5, 1, '#58708a');
+      px(ctx, ox, oy, 9, 7, 4, 1, '#8ea2b8');
+      px(ctx, ox, oy, 0, 11, 16, 1, '#c8d2de');
+    } else {
+      // 学院蝴蝶领结
+      px(ctx, ox, oy, 0, 0, 16, 12, scarf);
+      px(ctx, ox, oy, 2, 2, 12, 3, scarfHi);
+      px(ctx, ox, oy, 6, 4, 4, 4, '#f4e6c2');
+      px(ctx, ox, oy, 0, 9, 16, 3, scarfSh);
+    }
+  }
+  {
+    const [ox, oy] = SKIN_TILES.back_extra;
+    if (backStyle === 'study_wings') {
+      px(ctx, ox, oy, 0, 0, 16, 16, pack || '#f2f4f6');
+      for (let y = 2; y < 14; y += 3) px(ctx, ox, oy, 1, y, 14, 1, tone(pack || '#f2f4f6', 0.84));
+      px(ctx, ox, oy, 0, 0, 16, 2, '#fff8dc');
+    } else if (backStyle === 'jetpack') {
+      px(ctx, ox, oy, 0, 0, 16, 16, pack);
+      px(ctx, ox, oy, 0, 0, 2, 16, packSh);
+      px(ctx, ox, oy, 14, 0, 2, 16, packSh);
+      px(ctx, ox, oy, 3, 2, 10, 3, '#f2f4f8');
+      px(ctx, ox, oy, 4, 7, 8, 2, '#ecc434');
+      px(ctx, ox, oy, 0, 13, 16, 3, '#2c3440');
+    } else if (backStyle === 'drawstring') {
+      px(ctx, ox, oy, 0, 0, 16, 16, pack);
+      px(ctx, ox, oy, 0, 0, 2, 16, packSh);
+      px(ctx, ox, oy, 14, 0, 2, 16, packSh);
+      px(ctx, ox, oy, 2, 1, 12, 2, '#f4f6f8'); // 抽绳口
+      px(ctx, ox, oy, 5, 6, 6, 5, packHi);
+    } else {
+      // 复古帆布斜挎包主面 + 盖子 + 黄铜扣
+      px(ctx, ox, oy, 0, 0, 16, 16, pack);
+      px(ctx, ox, oy, 0, 0, 16, 7, packHi);
+      px(ctx, ox, oy, 0, 7, 16, 1, packSh);
+      px(ctx, ox, oy, 6, 6, 4, 3, '#e2be64');
+      px(ctx, ox, oy, 0, 14, 16, 2, packSh);
+    }
+  }
+  {
+    const [ox, oy] = SKIN_TILES.back_accent;
+    if (backStyle === 'jetpack') {
+      px(ctx, ox, oy, 0, 0, 16, 8, '#f0823c');
+      px(ctx, ox, oy, 3, 2, 10, 6, '#ffe278');
+      px(ctx, ox, oy, 0, 8, 16, 8, '#384454');
+    } else {
+      px(ctx, ox, oy, 0, 0, 16, 16, '#ecc434');
+      px(ctx, ox, oy, 2, 2, 12, 5, '#fff4bc');
+      px(ctx, ox, oy, 0, 12, 16, 4, '#b88e24');
+    }
   }
 }
 
@@ -1094,7 +1336,16 @@ export function buildSkinSignature(cfg) {
   return [
     cfg.hdCharId ?? 0,
     cfg.hairStyle || 'short',
+    cfg.headwearStyle || '',
+    cfg.topStyle || '',
+    cfg.bottomStyle || '',
+    cfg.shoeStyle || '',
+    cfg.faceStyle || '',
+    cfg.neckStyle || '',
+    cfg.backStyle || '',
+    cfg.eyeStyle || '',
     cfg.hairColor || '',
+    cfg.headwearColor || '',
     cfg.capColor || '',
     cfg.beanieColor || '',
     cfg.shirtColor || '',
@@ -1102,6 +1353,8 @@ export function buildSkinSignature(cfg) {
     cfg.stripeColor || '',
     cfg.pantsColor || '',
     cfg.shoeColor || '',
+    cfg.faceColor || '',
+    cfg.neckColor || '',
     cfg.collarColor || '',
     cfg.scarfColor || '',
     cfg.headbandColor || '',

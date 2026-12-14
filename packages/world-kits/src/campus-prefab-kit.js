@@ -172,8 +172,8 @@ export function createPrefabKitBuilder(parent, {
 
   const GEO = _createSharedGeometries();
 
-  // 材质分桶（严守描边分类 + 纯哑光防闪 + 水彩色彩变色规律）
-  const mkMat = (hex, { roughness = 0.88, metalness = 0.0, flatShading = false, foliageTag = null, emissive = 0x000000, emissiveIntensity = 0, noSnow = false } = {}) => {
+  // 材质分桶（严守描边分类 + 纯哑光防闪 + 水彩色彩变色规律；植被强制 shadowSide=DoubleSide 零白缝贴地阴影）
+  const mkMat = (hex, { roughness = 0.88, metalness = 0.0, flatShading = false, foliageTag = null, emissive = 0x000000, emissiveIntensity = 0, noSnow = false, shadowSide = null } = {}) => {
     const m = new THREE.MeshStandardMaterial({
       color: hex,
       roughness,
@@ -183,6 +183,7 @@ export function createPrefabKitBuilder(parent, {
       emissive,
       emissiveIntensity,
     });
+    if (shadowSide !== null) m.shadowSide = shadowSide;
     if (disposable) m.userData._disposableCampusMat = true;
     if (foliageTag) m.userData._campus3to2Patched = foliageTag;
     if (noSnow) m.userData.noSnow = true;
@@ -191,12 +192,12 @@ export function createPrefabKitBuilder(parent, {
 
   // 支持 instanceColor 的通用水彩块面植被材质（1 个材质通过实例色表达全校多树种暖顶/冷影三阶变色，极限降 DrawCall！）
   const MAT = {
-    // 植被白底实例色材质（flatShading 吃出鲜明水彩折面，alpha=0.60 轻暗描边）
-    foliageFaceted: mkMat(0xffffff, { roughness: 0.92, flatShading: true, foliageTag: 'prefab_tree' }),
-    // 修剪绿篱实例色材质（alpha=0.72 清晰 1px 顶棱与贴地描边）
-    hedgeFaceted:   mkMat(0xffffff, { roughness: 0.92, flatShading: false, foliageTag: 'prefab_hedge' }),
+    // 植被白底实例色材质（flatShading 吃出鲜明水彩折面，alpha=0.60 轻暗描边，双面阴影零白缝）
+    foliageFaceted: mkMat(0xffffff, { roughness: 0.92, flatShading: true, foliageTag: 'prefab_tree', shadowSide: THREE.DoubleSide }),
+    // 修剪绿篱实例色材质（alpha=0.72 清晰 1px 顶棱与贴地描边，双面阴影零白缝）
+    hedgeFaceted:   mkMat(0xffffff, { roughness: 0.92, flatShading: false, foliageTag: 'prefab_hedge', shadowSide: THREE.DoubleSide }),
     // 水生植物实例色材质（noSnow 避免湖面荷叶积雪诡异，alpha=0.60）
-    aquaticFaceted: mkMat(0xffffff, { roughness: 0.88, flatShading: true, foliageTag: 'prefab_aquatic', noSnow: true }),
+    aquaticFaceted: mkMat(0xffffff, { roughness: 0.88, flatShading: true, foliageTag: 'prefab_aquatic', noSnow: true, shadowSide: THREE.DoubleSide }),
     // 树干暖棕木皮
     trunk:          mkMat(0xffffff, { roughness: 0.94, flatShading: true }),
     // 结构街具实例色材质（alpha=1.00 清晰结构描边 + 受光亮边）

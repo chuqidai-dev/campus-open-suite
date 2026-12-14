@@ -1,7 +1,7 @@
 /**
- * 《航迹协议 · BUAA VALOR》前端独立多人联机房间客户端（连接 /__shooter）
- * - 负责大厅房间列表、建房/加房/换阵营/选特工、局内外打字聊天、实时状态/开火/命中/击杀/技能/空投同步
- * - 支持热替补 AI：真人随时加入等待中或交火中的房间，自动替代对应席位 AI
+ * 《猫鼠北航 · BUAA CAT & MOUSE》前端多人联机房间客户端（连接 /__shooter）
+ * - 负责大厅房间列表、建房/加房/换阵营、局内外文字聊天、实时位姿/捕获/营救/饮料刷卡饮用/技能/空投同步
+ * - 支持热替补 AI：真人随时加入等待中或进行中的房间，自动替代 1 名 AI
  */
 
 export class ShooterNetClient {
@@ -12,7 +12,7 @@ export class ShooterNetClient {
     this.sid = 0;
     this.uid = 0;
     this.gid = '';
-    this.name = '北航特工';
+    this.name = '北航同学';
     this.rooms = [];
     this.currentRoom = null;
     this._hbTimer = null;
@@ -119,31 +119,24 @@ export class ShooterNetClient {
   }
 
   requestRooms() { return this.send({ t: 'list_rooms' }); }
+  quickPlay(cfg) { return this.send({ t: 'quick_play', ...cfg }); }
   createRoom(cfg) { return this.send({ t: 'create_room', ...cfg }); }
   publishLiveRoom(cfg) { return this.send({ t: 'publish_live_room', ...cfg }); }
-  joinRoom(roomId, agentId, team, password = '') {
-    return this.send({ t: 'join_room', roomId, agentId, team, password: String(password || '') });
+  joinRoom(roomId, team, password = '') {
+    return this.send({ t: 'join_room', roomId, team, password: String(password || '') });
   }
   leaveRoom() { return this.send({ t: 'leave_room' }); }
   switchTeam() { return this.send({ t: 'switch_team' }); }
-  setAgent(agentId) { return this.send({ t: 'set_agent', agentId }); }
   updateConfig(cfg) { return this.send({ t: 'update_config', ...cfg }); }
   startMatch() { return this.send({ t: 'start_match' }); }
+  replayMatch() { return this.send({ t: 'replay_match' }); }
   backToWaiting() { return this.send({ t: 'back_to_waiting' }); }
   sendChat(text, channel = 'all') { return this.send({ t: 'chat', text, channel }); }
   sendLobbyChat(text) { return this.send({ t: 'lobby_chat', text }); }
-  joinVoice(channelId, muted = false) { return this.send({ t: 'voice_join', channelId, muted: !!muted }); }
-  leaveVoice() { return this.send({ t: 'voice_leave' }); }
-  sendVoiceState(muted, speaking) { return this.send({ t: 'voice_state', muted: !!muted, speaking: !!speaking }); }
-  sendVoiceSignal(toSid, kind, data) { return this.send({ t: 'voice_signal', toSid, kind, ...data }); }
   sendState(st) { return this.send({ t: 'p_state', ...st }); }
-  sendFire(ev) { return this.send({ t: 'p_fire', ...ev }); }
-  sendHit(ev) { return this.send({ t: 'p_hit', ...ev }); }
-  sendAiDamage(ev) { return this.send({ t: 'p_ai_dmg', ...ev }); }
+  sendTag(ev) { return this.send({ t: 'p_tag', ...ev }); }
+  sendRescue(ev) { return this.send({ t: 'p_rescue', ...ev }); }
   sendDrink(ev) { return this.send({ t: 'p_drink', ...ev }); }
-  sendBuyArmor(armorId) { return this.send({ t: 'p_buy_armor', armorId }); }
-  sendRoundReset(ev) { return this.send({ t: 'round_reset', ...ev }); }
-  sendKill(ev) { return this.send({ t: 'p_kill', ...ev }); }
   sendSkill(ev) { return this.send({ t: 'p_skill', ...ev }); }
   sendMatchSync(ev) { return this.send({ t: 'sync_match', ...ev }); }
 
@@ -157,27 +150,12 @@ export class ShooterNetClient {
       this.rooms = Array.isArray(m.rooms) ? m.rooms : [];
       this.h.onWelcome?.(m);
       this.h.onRoomsList?.(this.rooms);
-      if (Array.isArray(m.voiceChannels)) this.h.onVoiceChannels?.(m.voiceChannels);
       if (Array.isArray(m.lobbyChat)) this.h.onLobbyChatHistory?.(m.lobbyChat);
     } else if (m.t === 'rooms') {
       this.rooms = Array.isArray(m.list) ? m.list : [];
       this.h.onRoomsList?.(this.rooms);
     } else if (m.t === 'lobby_chat') {
       if (m.msg) this.h.onLobbyChat?.(m.msg);
-    } else if (m.t === 'voice_channels') {
-      if (Array.isArray(m.channels)) this.h.onVoiceChannels?.(m.channels);
-    } else if (m.t === 'voice_joined') {
-      this.h.onVoiceJoined?.(m.channelId, Array.isArray(m.peers) ? m.peers : []);
-    } else if (m.t === 'voice_left') {
-      this.h.onVoiceLeft?.();
-    } else if (m.t === 'voice_peer_joined') {
-      if (m.peer) this.h.onVoicePeerJoined?.(m.channelId, m.peer);
-    } else if (m.t === 'voice_peer_left') {
-      this.h.onVoicePeerLeft?.(m.channelId, m.sid);
-    } else if (m.t === 'voice_peer_state') {
-      this.h.onVoicePeerState?.(m);
-    } else if (m.t === 'voice_signal') {
-      this.h.onVoiceSignal?.(m);
     } else if (m.t === 'room_joined') {
       this.currentRoom = m.room;
       this.h.onRoomJoined?.(m.room);
@@ -189,7 +167,13 @@ export class ShooterNetClient {
       this.h.onRoomLeft?.();
     } else if (m.t === 'match_start') {
       this.currentRoom = m.room;
-      this.h.onMatchStart?.(m.room, !!m.hotJoin);
+      this.h.onMatchStart?.(m.room, {
+        hotJoin: !!m.hotJoin,
+        autoCreated: !!m.autoCreated,
+        isReplay: !!m.isReplay,
+        phase: m.phase || '',
+        phaseTimer: m.phaseTimer,
+      });
     } else if (m.t === 'chat') {
       if (this.currentRoom && m.msg) {
         if (!Array.isArray(this.currentRoom.chat)) this.currentRoom.chat = [];
@@ -199,18 +183,12 @@ export class ShooterNetClient {
       this.h.onChat?.(m.msg);
     } else if (m.t === 'p_state') {
       this.h.onRemoteState?.(m);
-    } else if (m.t === 'p_fire') {
-      this.h.onRemoteFire?.(m);
-    } else if (m.t === 'p_hit') {
-      this.h.onRemoteHit?.(m);
-    } else if (m.t === 'p_hit_ack') {
-      this.h.onHitAck?.(m);
-    } else if (m.t === 'p_vitals') {
-      this.h.onAuthoritativeVitals?.(m);
-    } else if (m.t === 'p_snap') {
-      this.h.onAuthoritativeSnap?.(m);
-    } else if (m.t === 'p_kill') {
-      this.h.onRemoteKill?.(m);
+    } else if (m.t === 'p_tag') {
+      this.h.onRemoteTag?.(m);
+    } else if (m.t === 'p_rescue') {
+      this.h.onRemoteRescue?.(m);
+    } else if (m.t === 'p_drink') {
+      this.h.onRemoteDrink?.(m);
     } else if (m.t === 'p_skill') {
       this.h.onRemoteSkill?.(m);
     } else if (m.t === 'sync_match') {

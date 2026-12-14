@@ -1,8 +1,14 @@
-# 开源 3D 校园 / 虚拟地图建模方法路径（WORKFLOW.md · v4.0 2D 平面剖分底图叠校 × 声明式蓝图 × 防空壳闭环版）
+# 开源 3D 校园 / 虚拟地图建模方法路径（WORKFLOW.md · v4.6 四季卫星融合 × 平面剖分 × 简洁屋顶零设备 × 1:1 室内 × AI 沙盒共创版）
 
 > 本项目是一套**完全开源、零硬编码路径、全模型普适（DeepSeek / Qwen / GPT / Claude / Gemini / Cursor / Cline）**的大面积 1:1 3D 校园与虚拟地图全生命周期方法论与工具包。
-> **v4.0 核心理念**：**「锁定底图 0.2s 2D 叠校（`compile-site --svg=... --overlay=<底图> --min-align=0.85` → 2D 互斥平面剖分 + 水密自动 3D 路缘石 + 距离场布景硬校验，彻底淘汰手拼地面与道牙接缝）× 声明式蓝图编译器（`campus-blueprint/v2` 多翼/山花/连桥 JSON 保底高质量，让 DeepSeek 等纯文本/中小模型也稳定出图）× 网格扫描与进度看板（`scan-grid` / `status`）× 结构化 JSON 修复工单（`fast-gate --format=json`）× 6 立面防空壳 + 编审分离签字闭环」**。
-> **全链路示范样板**：[packages/map-system/maps/starter-template/](packages/map-system/maps/starter-template/) 已完整跑通 `specs/basemap_orthophoto.png` → `specs/site-plan.svg`（0.2s `--overlay` 叠校）→ `compileSitePlanToThree` 零缝 3D 场地 + `specs/blueprints/*.blueprint.json` 蓝图建筑全链路。
+> **v4.6 核心演进（相对 v4.0–v4.2 新增）**：
+> - **官方总平 × 四季多源卫星底图融合**（`multi_sat_base.mjs` + `campus-sat-ground.js`）与 **中式园林 6 原型块面水岸范式**（`campus-waterfront-kit.js` + CozyTrees v2.0 + 皮克敏野花/可吹散蒲公英/低多边形水彩飞鸟）；
+> - **简洁屋顶零设备硬红线（全站零豁免）** + **L1 建筑精雕度量化门禁**（`building_fidelity_gate.mjs` / `campus_cli fidelity-gate`，自动输出 18m 贴脸 + 40m 中景街景衔接机位）；
+> - **多层 1:1 室内空间 & 插卡式新场景范式**（单层懒构 + 2–3 层 LRU 缓存 + 只读碰撞查询 + 柱网自动避让 + 统一室内矢量导览 `campus-indoor-map.js` + 隔离坐标槽 `custom-scene-registry.js`）；
+> - **Web 3D 截屏圈画 + AI 对话改模/新增场景 + Worktree 隔离白名单沙盒**（`worktree_mgr.mjs` + `studio-cloud` + `release-queue`）。
+> - **可执行 AI 技能与详细范式参考**：[skills/campus-builder/SKILL.md](skills/campus-builder/SKILL.md) · [waterfront_and_multisat_paradigm.md](skills/campus-builder/references/waterfront_and_multisat_paradigm.md) · [interior_and_cocreation_paradigm.md](skills/campus-builder/references/interior_and_cocreation_paradigm.md)。
+>
+> **全链路示范样板**：[packages/map-system/maps/starter-template/](packages/map-system/maps/starter-template/) 已完整跑通 `specs/basemap_orthophoto.png` → `specs/site-plan.svg`（0.2s `--overlay` 叠校）→ `compileSitePlanToThree` 零缝 3D 场地 + `specs/blueprints/*.blueprint.json` 蓝图建筑 + `fidelity-gate` + `road-xray` + `flicker_gate` 全链路。
 >
 > **★ 四禁最高执行铁律（Zero-Deviation Lock，全流程零容忍）**：
 > 1. **不幻想**：无实拍照片的立面/盲区绝不脑补造型，必须明确标 `L3-缺图禁脑补` 并列入《缺图补采清单》；`logic_gate` 绿灯仅是零硬伤下限，绝不代表 L1 精雕达标；

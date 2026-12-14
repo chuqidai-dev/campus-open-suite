@@ -1,4 +1,4 @@
-// hibuaa · 三校区公网共创工作台后端模块（严守安全边界：仅管理员 + 授权共创者可访问；零源码/发版暴露；OSS 密钥永不下发客户端）
+// CampusSuite · 四校区公网共创工作台后端模块（严守安全边界：仅管理员 + 授权共创者可访问；零源码/发版暴露；OSS 密钥永不下发客户端）
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -6,19 +6,43 @@ const { renderCloudStudioPage } = require('./studio-cloud-ui.js');
 const { detectAttackInFields } = require('../../community-system/server/content-filter');
 
 const CATALOG_PATH = path.join(__dirname, 'studio-catalog-data.json');
-const CATALOG = JSON.parse(fs.readFileSync(CATALOG_PATH, 'utf8'));
-const SYSTEM_LIST = (CATALOG.systems || []).filter((s) => s && s.id && s.group !== 'engine_sec');
-const SYSTEM_GROUPS = (CATALOG.systemGroups || []).filter((g) => g && g.id && g.id !== 'engine_sec');
-const BUILDING_MAP = new Map((CATALOG.buildings || []).map((b) => [b.id, { ...b, kind: 'building' }]));
-const SYSTEM_MAP = new Map(SYSTEM_LIST.map((s) => [s.id, { ...s, kind: 'system', campus: s.previewCampus || 'xueyuanlu' }]));
-const MODULE_MAP = new Map([...BUILDING_MAP.entries(), ...SYSTEM_MAP.entries()]);
+let CATALOG = {};
+let SYSTEM_LIST = [];
+let SYSTEM_GROUPS = [];
+let BUILDING_MAP = new Map();
+let SYSTEM_MAP = new Map();
+let MODULE_MAP = new Map();
+let CHILD_INTERIORS_BY_PARENT = new Map();
+
+function loadCatalogFromDisk() {
+  const next = JSON.parse(fs.readFileSync(CATALOG_PATH, 'utf8'));
+  CATALOG = next;
+  SYSTEM_LIST = (CATALOG.systems || []).filter((s) => s && s.id && s.group !== 'engine_sec');
+  SYSTEM_GROUPS = (CATALOG.systemGroups || []).filter((g) => g && g.id && g.id !== 'engine_sec');
+  BUILDING_MAP = new Map((CATALOG.buildings || []).map((b) => [b.id, { ...b, kind: 'building' }]));
+  SYSTEM_MAP = new Map(SYSTEM_LIST.map((s) => [s.id, { ...s, kind: 'system', campus: s.previewCampus || 'xueyuanlu' }]));
+  MODULE_MAP = new Map([...BUILDING_MAP.entries(), ...SYSTEM_MAP.entries()]);
+  CHILD_INTERIORS_BY_PARENT = new Map();
+  for (const b of CATALOG.buildings || []) {
+    if (b && b.isInterior && b.parentBuildingId) {
+      if (!CHILD_INTERIORS_BY_PARENT.has(b.parentBuildingId)) CHILD_INTERIORS_BY_PARENT.set(b.parentBuildingId, []);
+      CHILD_INTERIORS_BY_PARENT.get(b.parentBuildingId).push(b);
+    }
+  }
+  return CATALOG;
+}
+loadCatalogFromDisk();
 const LEGACY_MODULE_ALIAS = {
   'sys-hud-dock': 'sys-ui-hud-top',
   'sys-profile-card': 'sys-ui-profile-card',
   'sys-friends-chat': 'sys-ui-chat-bubble',
   'sys-settings-i18n': 'sys-ui-settings-i18n',
   'sys-map-events': 'sys-ui-map-events',
-  'sys-vc-butler': 'sys-vc-garden',
+  'sys-vc-butler': 'sys-vc-hall',
+  'sys-vc-social': 'sys-vc-hall',
+  'sys-vc-garden': 'sys-vc-rooms',
+  'sys-vc-pet': 'sys-study-space',
+  'hz-research': 'hz-r1-research',
 };
 function resolveModuleId(rawId) {
   const id = String(rawId || '').trim();
@@ -73,10 +97,10 @@ function normalizeRegion(raw) {
 }
 
 function normalizePrefix(raw) {
-  const p = String(raw || 'hibuaa-studio').trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
-  if (!p) return 'hibuaa-studio';
-  // 若配置文件指向 prod_db_backups 子目录，自动回退到父前缀 hibuaa-studio 以共享主图库
-  return p.replace(/\/prod_db_backups$/i, '') || 'hibuaa-studio';
+  const p = String(raw || 'campus-studio').trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  if (!p) return 'campus-studio';
+  // 若配置文件指向 prod_db_backups 子目录，自动回退到父前缀 campus-studio 以共享主图库
+  return p.replace(/\/prod_db_backups$/i, '') || 'campus-studio';
 }
 
 function encodeOssPath(key) {
@@ -209,7 +233,63 @@ function createStudioCloud({ db, dbPath, json, fail, readBody, cleanText, ipOf, 
       updated_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_sc_cprop_kind ON studio_cloud_content_proposals(kind, status, updated_at DESC);
+
+    CREATE TABLE IF NOT EXISTS studio_ai_sessions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      module_id TEXT NOT NULL,
+      module_name TEXT NOT NULL DEFAULT '',
+      campus TEXT NOT NULL DEFAULT 'xueyuanlu',
+      is_interior INTEGER NOT NULL DEFAULT 0,
+      tp_key TEXT NOT NULL DEFAULT '',
+      title TEXT NOT NULL DEFAULT '',
+      author_id INTEGER NOT NULL DEFAULT 0,
+      author_name TEXT NOT NULL DEFAULT '',
+      branch_name TEXT NOT NULL DEFAULT '',
+      worktree_path TEXT NOT NULL DEFAULT '',
+      latest_commit_sha TEXT NOT NULL DEFAULT '',
+      touched_files_json TEXT NOT NULL DEFAULT '[]',
+      check_report TEXT NOT NULL DEFAULT '',
+      latest_before_img TEXT NOT NULL DEFAULT '',
+      latest_after_img TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'queued',
+      proposal_id INTEGER NOT NULL DEFAULT 0,
+      worker_id TEXT NOT NULL DEFAULT '',
+      claimed_at INTEGER NOT NULL DEFAULT 0,
+      error_msg TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_sc_ai_sess_mod ON studio_ai_sessions(module_id, author_id, updated_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_sc_ai_sess_st ON studio_ai_sessions(status, updated_at ASC);
+
+    CREATE TABLE IF NOT EXISTS studio_ai_messages (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      session_id INTEGER NOT NULL,
+      role TEXT NOT NULL DEFAULT 'user',
+      text TEXT NOT NULL DEFAULT '',
+      annotated_img TEXT NOT NULL DEFAULT '',
+      camera_pose_json TEXT NOT NULL DEFAULT '',
+      ref_photo_ids_json TEXT NOT NULL DEFAULT '[]',
+      before_img TEXT NOT NULL DEFAULT '',
+      after_img TEXT NOT NULL DEFAULT '',
+      touched_files_json TEXT NOT NULL DEFAULT '[]',
+      commit_sha TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'done',
+      error_msg TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_sc_ai_msg_sess ON studio_ai_messages(session_id, id ASC);
   `);
+
+  // 幂等补齐「✨ AI 对话新增新场景（新室内 / 新室外 / 独立场景）」扩展列（零破坏线上旧库）
+  for (const colSql of [
+    "ALTER TABLE studio_ai_sessions ADD COLUMN session_mode TEXT NOT NULL DEFAULT 'modify'",
+    "ALTER TABLE studio_ai_sessions ADD COLUMN scene_spec_json TEXT NOT NULL DEFAULT '{}'",
+    "ALTER TABLE studio_ai_messages ADD COLUMN ref_images_json TEXT NOT NULL DEFAULT '[]'",
+  ]) {
+    try { db.exec(colSql); } catch {}
+  }
 
   const Q = {
     allPhotos: db.prepare('SELECT * FROM studio_cloud_photos ORDER BY created_at ASC'),
@@ -265,10 +345,220 @@ function createStudioCloud({ db, dbPath, json, fail, readBody, cleanText, ipOf, 
     updateContentPropReview: db.prepare(`UPDATE studio_cloud_content_proposals
       SET status = ?, reviewer_id = ?, reviewer_name = ?, review_note = ?, updated_at = ? WHERE id = ?`),
     deleteContentProp: db.prepare('DELETE FROM studio_cloud_content_proposals WHERE id = ?'),
+    aiSessionById: db.prepare('SELECT * FROM studio_ai_sessions WHERE id = ?'),
+    listAiSessionsByModAndUser: db.prepare('SELECT * FROM studio_ai_sessions WHERE module_id = ? AND author_id = ? ORDER BY updated_at DESC LIMIT 20'),
+    listAiSessionsByModAll: db.prepare('SELECT * FROM studio_ai_sessions WHERE module_id = ? ORDER BY updated_at DESC LIMIT 40'),
+    listNewSceneSessionsByUser: db.prepare("SELECT * FROM studio_ai_sessions WHERE session_mode != 'modify' AND author_id = ? ORDER BY updated_at DESC LIMIT 30"),
+    listNewSceneSessionsAll: db.prepare("SELECT * FROM studio_ai_sessions WHERE session_mode != 'modify' ORDER BY updated_at DESC LIMIT 60"),
+    listAiSessionsByUser: db.prepare('SELECT * FROM studio_ai_sessions WHERE author_id = ? ORDER BY updated_at DESC LIMIT 40'),
+    listAiSessionsAll: db.prepare('SELECT * FROM studio_ai_sessions ORDER BY updated_at DESC LIMIT 80'),
+    listAllNewSceneSpecs: db.prepare("SELECT scene_spec_json FROM studio_ai_sessions WHERE session_mode != 'modify'"),
+    insertAiSession: db.prepare(`INSERT INTO studio_ai_sessions(
+      module_id, module_name, campus, is_interior, tp_key, title, author_id, author_name,
+      session_mode, scene_spec_json, status, created_at, updated_at
+    ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)`),
+    updateAiSessionMeta: db.prepare(`UPDATE studio_ai_sessions SET module_id = ?, tp_key = ?, scene_spec_json = ? WHERE id = ?`),
+    updateAiSessionQueue: db.prepare(`UPDATE studio_ai_sessions
+      SET status = 'queued', tp_key = CASE WHEN ? != '' THEN ? ELSE tp_key END, error_msg = '', claimed_at = 0, updated_at = ? WHERE id = ?`),
+    claimNextAiSession: db.prepare(`SELECT * FROM studio_ai_sessions WHERE status = 'queued' ORDER BY updated_at ASC, id ASC LIMIT 1`),
+    markAiSessionClaimed: db.prepare(`UPDATE studio_ai_sessions SET status = 'running', worker_id = ?, claimed_at = ?, error_msg = '', updated_at = ? WHERE id = ? AND status = 'queued'`),
+    recoverStaleAiSessions: db.prepare(`UPDATE studio_ai_sessions SET status = 'failed', error_msg = '本地 AI 施工超时（超过15分钟未回传），请重试', claimed_at = 0, updated_at = ? WHERE status = 'running' AND claimed_at > 0 AND claimed_at < ?`),
+    updateAiSessionReport: db.prepare(`UPDATE studio_ai_sessions
+      SET status = ?, branch_name = CASE WHEN ? != '' THEN ? ELSE branch_name END,
+          worktree_path = CASE WHEN ? != '' THEN ? ELSE worktree_path END,
+          latest_commit_sha = CASE WHEN ? != '' THEN ? ELSE latest_commit_sha END,
+          touched_files_json = CASE WHEN ? != '' THEN ? ELSE touched_files_json END,
+          check_report = CASE WHEN ? != '' THEN ? ELSE check_report END,
+          latest_before_img = CASE WHEN ? != '' THEN ? ELSE latest_before_img END,
+          latest_after_img = CASE WHEN ? != '' THEN ? ELSE latest_after_img END,
+          error_msg = ?, claimed_at = 0, updated_at = ?
+      WHERE id = ?`),
+    linkAiSessionProposal: db.prepare(`UPDATE studio_ai_sessions SET status = 'submitted', proposal_id = ?, updated_at = ? WHERE id = ?`),
+    countQueuedAiSessions: db.prepare(`SELECT COUNT(*) AS n FROM studio_ai_sessions WHERE status IN ('queued', 'running')`),
+    listAiMessages: db.prepare('SELECT * FROM studio_ai_messages WHERE session_id = ? ORDER BY id ASC LIMIT 120'),
+    latestUserAiMessage: db.prepare(`SELECT * FROM studio_ai_messages WHERE session_id = ? AND role = 'user' ORDER BY id DESC LIMIT 1`),
+    insertAiMessage: db.prepare(`INSERT INTO studio_ai_messages(
+      session_id, role, text, annotated_img, camera_pose_json, ref_photo_ids_json, ref_images_json,
+      before_img, after_img, touched_files_json, commit_sha, status, error_msg, created_at, updated_at
+    ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+    markAiUserTurnStatus: db.prepare('UPDATE studio_ai_messages SET status = ?, error_msg = ?, updated_at = ? WHERE id = ?'),
+    countUserAiTurnsSince: db.prepare(`SELECT COUNT(*) AS n FROM studio_ai_messages m
+      JOIN studio_ai_sessions s ON s.id = m.session_id
+      WHERE s.author_id = ? AND m.role = 'user' AND m.created_at >= ?`),
   };
 
-  // ---------- 2. 本地上传降级目录与阿里云 OSS 零依赖签名客户端 ----------
+  // ---------- 2. 本地上传降级目录、AI 沙盒截图目录与阿里云 OSS 零依赖签名客户端 ----------
   const localUploadDir = path.join(path.dirname(dbPath), 'studio_cloud_uploads');
+  const studioAiMediaDir = path.join(path.dirname(dbPath), 'studio_ai_media');
+  const AI_DAILY_TURN_LIMIT = Math.max(2, Math.min(50, Number(process.env.STUDIO_AI_DAILY_LIMIT || 6)));
+  const AI_STALE_MS = 15 * 60 * 1000;
+  const VALID_AI_SESSION_MODES = new Set(['modify', 'new_interior', 'new_outdoor', 'new_standalone']);
+  const VALID_CAMPUSES = new Set(['xueyuanlu', 'shahe', 'hangzhou', 'baimahu']);
+  const AI_HARD_DENY_RE = /(^|\/)(green-garden\.js|tools\/|db\/|\.env|ai-config|mail-config|oss-config|main\.js$|campus-world\.js$|pixel-pass\.js$|pixel-shading\.js$|server\.js$|api\.js$)/i;
+
+  function makeSafeSceneSlug(sid, sceneName, mode) {
+    const ascii = String(sceneName || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 24);
+    const kindTag = mode === 'new_interior' ? 'interior' : (mode === 'new_standalone' ? 'space' : 'scene');
+    return `s${Number(sid)}-${ascii || kindTag}`;
+  }
+
+  function allocateIndoorOriginX() {
+    let maxSlot = 6700;
+    try {
+      for (const row of Q.listAllNewSceneSpecs.all()) {
+        const sp = safeParseJson(row.scene_spec_json, null);
+        const ox = Number(sp && sp.indoorOriginX);
+        if (Number.isFinite(ox) && ox > maxSlot) maxSlot = ox;
+      }
+    } catch {}
+    return Math.ceil((maxSlot + 300) / 300) * 300;
+  }
+
+  function resolveAiSessionAllowedFiles(sess, mod) {
+    const mode = String(sess?.session_mode || 'modify');
+    if (mode !== 'modify') {
+      const sp = safeParseJson(sess?.scene_spec_json, {}) || {};
+      const slug = String(sp.slug || '').replace(/[^a-z0-9-]/g, '');
+      if (slug) {
+        return [
+          `demo3d/zones/custom-scenes/${slug}.js`,
+          `demo3d/zones/custom-scenes/${slug}/`,
+          'demo3d/zones/custom-scenes/scene-registry.js',
+        ];
+      }
+      return ['demo3d/zones/custom-scenes/'];
+    }
+    return Array.isArray(mod?.allowedFiles) ? mod.allowedFiles : [];
+  }
+
+  function saveAiRefImages(sessionId, rawList) {
+    if (!Array.isArray(rawList) || !rawList.length) return [];
+    const saved = [];
+    for (const item of rawList.slice(0, 4)) {
+      const fn = saveAiMediaDataUrl(sessionId, 'uref', typeof item === 'string' ? item : item?.dataUrl);
+      if (fn) saved.push(fn);
+    }
+    return saved;
+  }
+
+  function todayStartMsUtc8() {
+    const now = Date.now();
+    const tzOff = 8 * 3600 * 1000;
+    const d = new Date(now + tzOff);
+    d.setUTCHours(0, 0, 0, 0);
+    return d.getTime() - tzOff;
+  }
+
+  function getUserDailyAiTurns(userId) {
+    try {
+      const r = Q.countUserAiTurnsSince.get(Number(userId || 0), todayStartMsUtc8());
+      return Number(r?.n || 0);
+    } catch {
+      return 0;
+    }
+  }
+
+  function saveAiMediaDataUrl(sessionId, prefix, dataUrl) {
+    if (!dataUrl || typeof dataUrl !== 'string') return '';
+    const dec = decodeImageDataUrl(dataUrl, 6 * 1024 * 1024);
+    if (!dec) return '';
+    const dir = path.join(studioAiMediaDir, `s_${Number(sessionId)}`);
+    fs.mkdirSync(dir, { recursive: true });
+    const fname = `${prefix}_${Date.now()}_${crypto.randomBytes(4).toString('hex')}.${dec.ext}`;
+    fs.writeFileSync(path.join(dir, fname), dec.buf);
+    return fname;
+  }
+
+  function validateAiTouchedFiles(sess, mod, rawFiles) {
+    const arr = Array.isArray(rawFiles) ? rawFiles : [];
+    const normalized = [];
+    const seen = new Set();
+    const isNewScene = Boolean(sess && sess.session_mode && sess.session_mode !== 'modify');
+    const allowed = resolveAiSessionAllowedFiles(sess, mod);
+    const maxFiles = isNewScene ? 10 : 6;
+    for (const raw of arr) {
+      const p = String(raw || '').trim().replace(/\\/g, '/').replace(/^\.\//, '');
+      if (!p || seen.has(p)) continue;
+      seen.add(p);
+      normalized.push(p);
+      if (p.includes('..') || p.startsWith('/') || /^[a-z]:/i.test(p)) {
+        return { ok: false, reason: `非法路径：${p}`, files: normalized };
+      }
+      if (AI_HARD_DENY_RE.test(p)) {
+        return { ok: false, reason: `触及系统红线文件（禁止共创 AI 修改）：${p}`, files: normalized };
+      }
+      if (allowed.length > 0) {
+        const hit = allowed.some((rule) => (rule.endsWith('/') ? p.startsWith(rule) : p === rule));
+        if (!hit) {
+          return { ok: false, reason: `越出当前${isNewScene ? '新场景' : '建筑'}「${mod?.name || sess?.module_name || ''}」允许修改范围：${p}`, files: normalized };
+        }
+      }
+    }
+    if (!normalized.length) return { ok: false, reason: '未检测到改动文件', files: normalized };
+    if (normalized.length > maxFiles) return { ok: false, reason: `改动文件过多（${normalized.length} > ${maxFiles}）`, files: normalized };
+    return { ok: true, reason: '', files: normalized };
+  }
+
+  function formatAiMessage(row) {
+    const sid = Number(row.session_id);
+    const mediaUrl = (fn) => (fn ? `/api/studio-cloud/ai-media/${sid}/${encodeURIComponent(fn)}` : '');
+    const refImageFiles = safeParseJson(row.ref_images_json, []) || [];
+    return {
+      id: row.id,
+      sessionId: sid,
+      role: row.role || 'user',
+      text: row.text || '',
+      annotatedImg: mediaUrl(row.annotated_img),
+      annotatedFile: row.annotated_img || '',
+      refImages: refImageFiles.map(mediaUrl),
+      refImageFiles,
+      cameraPose: safeParseJson(row.camera_pose_json, null),
+      refPhotoIds: safeParseJson(row.ref_photo_ids_json, []) || [],
+      beforeImg: mediaUrl(row.before_img),
+      afterImg: mediaUrl(row.after_img),
+      touchedFiles: safeParseJson(row.touched_files_json, []) || [],
+      commitSha: row.commit_sha || '',
+      status: row.status || 'done',
+      errorMsg: row.error_msg || '',
+      createdAt: Number(row.created_at || 0),
+      updatedAt: Number(row.updated_at || 0),
+    };
+  }
+
+  function formatAiSession(row) {
+    const sid = Number(row.id);
+    const mediaUrl = (fn) => (fn ? `/api/studio-cloud/ai-media/${sid}/${encodeURIComponent(fn)}` : '');
+    const sceneSpec = safeParseJson(row.scene_spec_json, null);
+    return {
+      id: sid,
+      moduleId: row.module_id,
+      moduleName: row.module_name || row.module_id,
+      campus: row.campus || 'xueyuanlu',
+      isInterior: Boolean(row.is_interior),
+      sessionMode: row.session_mode || 'modify',
+      sceneSpec: sceneSpec && typeof sceneSpec === 'object' ? sceneSpec : null,
+      tpKey: row.tp_key || '',
+      title: row.title || '',
+      authorId: Number(row.author_id || 0),
+      authorName: row.author_name || '',
+      branchName: row.branch_name || '',
+      worktreePath: row.worktree_path || '',
+      latestCommitSha: row.latest_commit_sha || '',
+      touchedFiles: safeParseJson(row.touched_files_json, []) || [],
+      checkReport: row.check_report || '',
+      latestBeforeImg: mediaUrl(row.latest_before_img),
+      latestAfterImg: mediaUrl(row.latest_after_img),
+      status: row.status || 'queued',
+      proposalId: Number(row.proposal_id || 0),
+      errorMsg: row.error_msg || '',
+      createdAt: Number(row.created_at || 0),
+      updatedAt: Number(row.updated_at || 0),
+    };
+  }
   const uploadRateMap = new Map(); // userId -> timestamps[]
 
   function isUploadRateLimited(userId) {
@@ -292,7 +582,7 @@ function createStudioCloud({ db, dbPath, json, fail, readBody, cleanText, ipOf, 
       path.join(path.dirname(dbPath), 'oss-config.json'),
       '/opt/campus/db/oss-config.json',
       '/opt/campus/oss-backup.json',
-      '.\\_archive\\creator_studio\\oss-config.json',
+      'F:\\claude\\_archive\\creator_studio\\oss-config.json',
     ].filter(Boolean);
     let loaded = null;
     for (const fp of candidates) {
@@ -305,7 +595,7 @@ function createStudioCloud({ db, dbPath, json, fail, readBody, cleanText, ipOf, 
             region: normalizeRegion(parsed.region || 'oss-cn-beijing'),
             accessKeyId: String(parsed.accessKeyId).trim(),
             accessKeySecret: String(parsed.accessKeySecret).trim(),
-            prefix: normalizePrefix(parsed.prefix || 'hibuaa-studio'),
+            prefix: normalizePrefix(parsed.prefix || 'campus-studio'),
             useInternal: Boolean(parsed.useInternal),
             endpointOverride: String(parsed.endpointOverride || '').trim(),
           };
@@ -437,16 +727,18 @@ function createStudioCloud({ db, dbPath, json, fail, readBody, cleanText, ipOf, 
 
   function formatProposalRow(r) {
     const mod = MODULE_MAP.get(r.module_id);
+    const payload = safeParseJson(r.payload_json, {}) || {};
+    const customSceneName = String(payload?.aiBuild?.sceneSpec?.sceneName || '').trim();
     return {
       id: r.id,
       moduleId: r.module_id,
-      moduleName: mod ? mod.name : r.module_id,
+      moduleName: mod ? mod.name : (customSceneName || r.module_id),
       moduleKind: r.module_kind || (mod ? mod.kind : 'building'),
       campus: r.campus || (mod ? mod.campus : 'xueyuanlu') || 'xueyuanlu',
       title: r.title,
       summary: r.summary || '',
       tag: r.tag || '',
-      payload: safeParseJson(r.payload_json, {}) || {},
+      payload,
       photoIds: safeParseJson(r.photo_ids_json, []) || [],
       previewUrl: r.preview_url || '',
       status: r.status || 'pending_review',
@@ -633,6 +925,7 @@ function createStudioCloud({ db, dbPath, json, fail, readBody, cleanText, ipOf, 
       const modTasks = tasksByMod.get(b.id) || [];
       const modProps = proposalsByMod.get(b.id) || [];
       const openTaskCount = modTasks.filter((t) => t.status === 'open' || t.status === 'in_progress').length;
+      const parentObj = b.parentBuildingId ? BUILDING_MAP.get(b.parentBuildingId) : null;
       return {
         id: b.id,
         kind: 'building',
@@ -644,6 +937,13 @@ function createStudioCloud({ db, dbPath, json, fail, readBody, cleanText, ipOf, 
         cat: b.cat || 'study',
         tier: b.tier || 2,
         protected: Boolean(b.protected),
+        aiEditable: b.aiEditable !== false && !b.protected,
+        allowedFiles: Array.isArray(b.allowedFiles) ? b.allowedFiles : [],
+        isInterior: Boolean(b.isInterior),
+        parentBuildingId: b.parentBuildingId || '',
+        parentBuildingName: parentObj ? parentObj.name : '',
+        interiorFloors: Array.isArray(b.interiorFloors) ? b.interiorFloors : [],
+        childInteriors: [],
         desc: b.desc || '',
         focusScope: b.focusScope || '',
         status,
@@ -656,6 +956,25 @@ function createStudioCloud({ db, dbPath, json, fail, readBody, cleanText, ipOf, 
         health: computeBuildingHealth(status, mergedPhotos, openTaskCount),
       };
     });
+
+    // 为拥有独立 3D 室内的父建筑挂接 childInteriors 摘要，方便工作台一键内外切换与按楼层直达
+    const bldgMergedById = new Map(buildings.map((b) => [b.id, b]));
+    for (const b of buildings) {
+      if (b.isInterior && b.parentBuildingId) {
+        const parent = bldgMergedById.get(b.parentBuildingId);
+        if (parent) {
+          parent.childInteriors.push({
+            id: b.id,
+            name: b.name,
+            status: b.status,
+            tpKey: b.tpKey || '',
+            photoCount: b.photos.length,
+            healthLevel: b.health?.level || 'missing',
+            interiorFloors: b.interiorFloors || [],
+          });
+        }
+      }
+    }
 
     const systems = SYSTEM_LIST.map((s) => {
       const baseSt = base.moduleStates[s.id] || {};
@@ -692,6 +1011,16 @@ function createStudioCloud({ db, dbPath, json, fail, readBody, cleanText, ipOf, 
       };
     });
 
+    let totalPhotos = 0;
+    for (const b of buildings) totalPhotos += b.photos.length;
+    for (const s of systems) totalPhotos += s.photos.length;
+    const interiorCount = buildings.filter((b) => b.isInterior).length;
+
+    const depsBoot = getDeps();
+    const wStat = depsBoot && depsBoot.getBugAgentWorkerStatus ? depsBoot.getBugAgentWorkerStatus() : { workerOnline: false };
+    const aiDailyUsed = getUserDailyAiTurns(me.id);
+    const newSceneRows = isReviewer ? Q.listNewSceneSessionsAll.all() : Q.listNewSceneSessionsByUser.all(me.id);
+
     return {
       viewer: {
         id: me.id,
@@ -704,6 +1033,18 @@ function createStudioCloud({ db, dbPath, json, fail, readBody, cleanText, ipOf, 
       },
       ossReady: Boolean(loadOssCfg()),
       ossBackedUpAt: base.backedUpAt || '',
+      ossPhotoCount: base.photoById.size,
+      totalPhotos,
+      interiorCount,
+      newSceneSessions: newSceneRows.map(formatAiSession),
+      aiWorkerOnline: Boolean(wStat.workerOnline),
+      aiDailyUsed,
+      aiDailyLimit: isAdmin ? 999 : AI_DAILY_TURN_LIMIT,
+      latestVersion: CATALOG.latestVersion || '',
+      latestReleasedAt: CATALOG.latestReleasedAt || '',
+      recentReleases: Array.isArray(CATALOG.recentReleases) ? CATALOG.recentReleases : [],
+      catalogGeneratedAt: CATALOG.generatedAt || '',
+      cloudLibrary: CATALOG.cloudLibrary || null,
       maps: CATALOG.maps,
       categories: CATALOG.categories,
       systemGroups: SYSTEM_GROUPS,
@@ -759,6 +1100,174 @@ function createStudioCloud({ db, dbPath, json, fail, readBody, cleanText, ipOf, 
       return true;
     };
 
+    // 0) 本地 Antigravity AI 守卫专用通道（仅允许持 BUG_AGENT_SECRET Bearer 密钥的本机轮询客户端）
+    if (pathname.startsWith('/api/studio-cloud/ai-agent/')) {
+      if (depsTop.checkAdminRateLimit && depsTop.checkAdminRateLimit(req).limited) {
+        return fail(res, 429, '后台请求过于频繁，请稍后再试'), true;
+      }
+      const auth = depsTop.isBugAgentAuthorized ? depsTop.isBugAgentAuthorized(req) : { ok: false, code: 503, error: 'AI 守卫认证未就绪' };
+      if (!auth.ok) {
+        if (depsTop.checkAdminRateLimit) depsTop.checkAdminRateLimit(req, { isFailure: true });
+        return fail(res, auth.code || 401, auth.error || '守卫密钥无效'), true;
+      }
+      if (pathname === '/api/studio-cloud/ai-agent/claim' && m === 'POST') {
+        const b = await readBody(req, 16 * 1024).catch(() => ({}));
+        const wid = cleanText(b.workerId || 'local-antigravity', 64) || 'local-antigravity';
+        if (depsTop.touchBugAgentHeartbeat) depsTop.touchBugAgentHeartbeat(wid);
+        const now = Date.now();
+        Q.recoverStaleAiSessions.run(now, now - AI_STALE_MS);
+        const nextRow = Q.claimNextAiSession.get();
+        if (!nextRow) {
+          return json(res, 200, { ok: true, hasJob: false }), true;
+        }
+        const upd = Q.markAiSessionClaimed.run(wid, now, now, nextRow.id);
+        if (!upd || Number(upd.changes || 0) === 0) {
+          return json(res, 200, { ok: true, hasJob: false }), true;
+        }
+        const sess = Q.aiSessionById.get(nextRow.id);
+        const msgs = Q.listAiMessages.all(nextRow.id).map(formatAiMessage);
+        const latestTurn = Q.latestUserAiMessage.get(nextRow.id);
+        if (latestTurn) Q.markAiUserTurnStatus.run('running', '', now, latestTurn.id);
+        const mod = findAnyMod(sess.module_id) || {};
+        const sceneSpec = safeParseJson(sess.scene_spec_json, null);
+        const sessionMode = sess.session_mode || 'modify';
+        const allowedFiles = resolveAiSessionAllowedFiles(sess, mod);
+        // 附带本建筑（或新室内所属父建筑）最新参考图清单（最多 6 张），方便本地 AI 下载比对实拍
+        const refLookupModId = (sessionMode !== 'modify' && sceneSpec && sceneSpec.parentBuildingId) ? sceneSpec.parentBuildingId : sess.module_id;
+        const baseSnap = await loadOssBaseSnapshot(false);
+        const baseRefs = (baseSnap.photosByMod[refLookupModId] || []).slice(0, 6).map((p) => ({
+          id: p.id, filename: p.filename, caption: p.caption || '', pitchHint: p.pitchHint || 'eye',
+          cameraPose: p.cameraPose || null,
+          mediaPath: `/api/studio-cloud/ai-agent/ref-photo/${encodeURIComponent(refLookupModId)}/${encodeURIComponent(p.filename)}`,
+        }));
+        const userRefImages = [];
+        for (const mg of msgs) {
+          for (const rf of (mg.refImageFiles || [])) {
+            userRefImages.push({
+              turnId: mg.id,
+              filename: rf,
+              mediaPath: `/api/studio-cloud/ai-agent/media/${sess.id}/${encodeURIComponent(rf)}`,
+            });
+          }
+        }
+        return json(res, 200, {
+          ok: true,
+          hasJob: true,
+          session: formatAiSession(sess),
+          sessionMode,
+          sceneSpec,
+          latestTurn: latestTurn ? formatAiMessage(latestTurn) : null,
+          messages: msgs,
+          allowedFiles,
+          buildingMeta: {
+            id: mod.id || sess.module_id,
+            name: mod.name || sess.module_name,
+            campus: mod.campus || sess.campus,
+            x: Number.isFinite(Number(sceneSpec?.anchorX)) ? Number(sceneSpec.anchorX) : mod.x,
+            z: Number.isFinite(Number(sceneSpec?.anchorZ)) ? Number(sceneSpec.anchorZ) : mod.z,
+            tpKey: sess.tp_key || mod.tpKey || '',
+            isInterior: Boolean(sess.is_interior || mod.isInterior),
+            desc: mod.desc || '',
+          },
+          refPhotos: baseRefs,
+          userRefImages: userRefImages.slice(-8),
+        }), true;
+      }
+      if (pathname === '/api/studio-cloud/ai-agent/report' && m === 'POST') {
+        const b = await readBody(req, 18 * 1024 * 1024);
+        const sid = Number(b.sessionId || 0);
+        const sess = Q.aiSessionById.get(sid);
+        if (!sess) return fail(res, 404, 'AI 会话不存在'), true;
+        const mod = findAnyMod(sess.module_id) || { id: sess.module_id, name: sess.module_name, allowedFiles: [] };
+        const now = Date.now();
+        let nextStatus = ['ready', 'needs_human', 'failed'].includes(b.status) ? b.status : 'ready';
+        let errMsg = cleanText(b.errorMsg || '', 600);
+        let touchedFiles = [];
+        if (nextStatus === 'ready') {
+          const chk = validateAiTouchedFiles(sess, mod, b.touchedFiles);
+          if (!chk.ok) {
+            nextStatus = 'needs_human';
+            errMsg = `安全白名单拦截：${chk.reason}`;
+            touchedFiles = chk.files;
+          } else {
+            touchedFiles = chk.files;
+          }
+        } else if (Array.isArray(b.touchedFiles)) {
+          touchedFiles = b.touchedFiles.map((x) => String(x || '').trim()).filter(Boolean).slice(0, 12);
+        }
+        const beforeFile = saveAiMediaDataUrl(sid, 'before', b.beforeImageDataUrl);
+        const afterFile = saveAiMediaDataUrl(sid, 'after', b.afterImageDataUrl);
+        const replyText = cleanText(
+          b.replyText || (nextStatus === 'ready' ? '已在隔离分支完成修改并生成前后 3D 实机对比图，请查看效果并可继续追问微调～' : (errMsg || '该需求暂需人工确认')),
+          2000
+        );
+        const branchName = cleanText(b.branchName || '', 120);
+        const worktreePath = cleanText(b.worktreePath || '', 260);
+        const commitSha = cleanText(b.commitSha || '', 64);
+        const checkReport = cleanText(b.checkReport || '', 1500);
+        const turnId = Number(b.turnId || 0) || Number(Q.latestUserAiMessage.get(sid)?.id || 0);
+        if (turnId) {
+          Q.markAiUserTurnStatus.run(nextStatus === 'ready' ? 'done' : nextStatus, errMsg, now, turnId);
+        }
+        const msgIns = Q.insertAiMessage.run(
+          sid, 'assistant', replyText, '', '', '[]', '[]',
+          beforeFile, afterFile, JSON.stringify(touchedFiles), commitSha,
+          nextStatus === 'ready' ? 'done' : nextStatus, errMsg, now, now
+        );
+        Q.updateAiSessionReport.run(
+          nextStatus,
+          branchName, branchName,
+          worktreePath, worktreePath,
+          commitSha, commitSha,
+          touchedFiles.length ? JSON.stringify(touchedFiles) : '', touchedFiles.length ? JSON.stringify(touchedFiles) : '',
+          checkReport, checkReport,
+          beforeFile, beforeFile,
+          afterFile, afterFile,
+          errMsg, now, sid
+        );
+        return json(res, 200, {
+          ok: true,
+          session: formatAiSession(Q.aiSessionById.get(sid)),
+          message: formatAiMessage(db.prepare('SELECT * FROM studio_ai_messages WHERE id = ?').get(Number(msgIns.lastInsertRowid))),
+        }), true;
+      }
+      const agentMediaRe = /^\/api\/studio-cloud\/ai-agent\/media\/(\d+)\/([a-zA-Z0-9._-]+)$/.exec(pathname);
+      if (agentMediaRe && m === 'GET') {
+        const sid = Number(agentMediaRe[1]);
+        const fname = path.basename(agentMediaRe[2]);
+        const fp = path.join(studioAiMediaDir, `s_${sid}`, fname);
+        const ext = path.extname(fname).toLowerCase();
+        if (!streamSafeFile(fp, { 'Content-Type': MIME_BY_EXT[ext] || 'image/jpeg', 'Cache-Control': 'private, max-age=300' })) {
+          fail(res, 404, '媒体文件不存在');
+        }
+        return true;
+      }
+      const agentRefRe = /^\/api\/studio-cloud\/ai-agent\/ref-photo\/([a-z0-9-]+)\/([a-zA-Z0-9._-]+)$/.exec(pathname);
+      if (agentRefRe && m === 'GET') {
+        const modId = agentRefRe[1];
+        const fname = path.basename(agentRefRe[2]);
+        const cfg = loadOssCfg();
+        const dbRow = db.prepare('SELECT * FROM studio_cloud_photos WHERE module_id = ? AND filename = ? AND deleted = 0').get(modId, fname);
+        if (dbRow && dbRow.storage === 'local') {
+          const fp = path.join(localUploadDir, modId, fname);
+          if (!streamSafeFile(fp, { 'Content-Type': MIME_BY_EXT[path.extname(fname).toLowerCase()] || 'image/jpeg' })) fail(res, 404, '文件不存在');
+          return true;
+        }
+        if (!cfg) return fail(res, 404, 'OSS 未配置'), true;
+        let ossKey = (dbRow && dbRow.oss_key) ? dbRow.oss_key : `${cfg.prefix}/media/${modId}/${fname}`;
+        if (!dbRow) {
+          const base = await loadOssBaseSnapshot(false);
+          const hit = (base.photosByMod[modId] || []).find((p) => p.filename === fname);
+          if (hit && hit.ossKey) ossKey = hit.ossKey;
+        }
+        const signed = signPublicGetUrl(cfg, ossKey, 300);
+        res.writeHead(302, { Location: signed, 'Cache-Control': 'no-store' });
+        res.end();
+        return true;
+      }
+      return fail(res, 404, '未知的 AI 守卫接口'), true;
+    }
+
     const requireStudioAdmin = (action, denyMsg) => {
       if (depsTop.checkAdminRateLimit && depsTop.checkAdminRateLimit(req).limited) {
         if (depsTop.recordAdminAudit) depsTop.recordAdminAudit({ req, me, action: `${action}_ratelimited`, ok: false, detail: '429' });
@@ -773,6 +1282,30 @@ function createStudioCloud({ db, dbPath, json, fail, readBody, cleanText, ipOf, 
       }
       return true;
     };
+
+    if (pathname === '/api/studio-cloud/manual' && m === 'GET') {
+      if (depsTop.checkAdminRateLimit && depsTop.checkAdminRateLimit(req).limited) {
+        res.writeHead(429, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end('<!doctype html><meta charset="utf-8"><body style="background:#0c1320;color:#e6eef8;font-family:system-ui,sans-serif;padding:36px"><h2>请求过于频繁</h2><p>请稍后再试。</p></body>');
+        return true;
+      }
+      if (!isAuthorized) {
+        if (depsTop.checkAdminRateLimit) depsTop.checkAdminRateLimit(req, { isFailure: true });
+        res.writeHead(403, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end('<!doctype html><meta charset="utf-8"><body style="background:#0c1320;color:#e6eef8;font-family:system-ui,sans-serif;padding:36px"><h2>仅授权共创者可查看使用说明</h2><p><a href="/" style="color:#6ec3f8">返回校园</a></p></body>');
+        return true;
+      }
+      const manualPath = path.join(__dirname, 'studio-manual.html');
+      if (!streamSafeFile(manualPath, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'private, max-age=300',
+        'X-Content-Type-Options': 'nosniff',
+        'Referrer-Policy': 'same-origin',
+      })) {
+        fail(res, 404, '共创图文操作说明书暂未部署');
+      }
+      return true;
+    }
 
     if (pathname === '/api/studio-cloud/page' && m === 'GET') {
       if (depsTop.checkAdminRateLimit && depsTop.checkAdminRateLimit(req).limited) {
@@ -789,7 +1322,7 @@ function createStudioCloud({ db, dbPath, json, fail, readBody, cleanText, ipOf, 
           'X-Frame-Options': 'DENY',
           'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
         });
-        res.end('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><body style="background:#0c1320;color:#e6eef8;font-family:system-ui,sans-serif;padding:36px;line-height:1.7"><h2 style="margin:0 0 12px">🔒 无权访问三校区共创工作台</h2><p style="color:#9eb3cc">本工作台仅对管理员与已授权的校园共创者开放。<br>请先在 <a href="/" style="color:#58b4ff">campus.example.edu</a> 登录已授权账号后再从「设置」进入，或联系管理员开通共创权限。</p></body>');
+        res.end('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><body style="background:#0c1320;color:#e6eef8;font-family:system-ui,sans-serif;padding:36px;line-height:1.7"><h2 style="margin:0 0 12px">🔒 无权访问三校区共创工作台</h2><p style="color:#9eb3cc">本工作台仅对管理员与已授权的校园共创者开放。<br>请先在 <a href="/" style="color:#58b4ff">campus.example.org</a> 登录已授权账号后再从「设置」进入，或联系管理员开通共创权限。</p></body>');
         return true;
       }
       if (depsTop.recordAdminAudit && isAdmin) depsTop.recordAdminAudit({ req, me, action: 'studio_cloud_page_open', ok: true });
@@ -1211,7 +1744,8 @@ function createStudioCloud({ db, dbPath, json, fail, readBody, cleanText, ipOf, 
           if (deps && deps.enqueueReleaseFromProposal) {
             try {
               const savedProp = formatProposalRow(Q.proposalById.get(pid));
-              const modInfo = findAnyMod(row.module_id) || { id: row.module_id, name: row.module_id, kind: row.module_kind, campus: row.campus };
+              const spName = savedProp?.payload?.aiBuild?.sceneSpec?.sceneName || savedProp?.title || row.module_id;
+              const modInfo = findAnyMod(row.module_id) || { id: row.module_id, name: spName, kind: row.module_kind, campus: row.campus };
               const rq = deps.enqueueReleaseFromProposal(savedProp, modInfo);
               if (rq && rq.ok) releaseItem = rq.item;
             } catch {}
@@ -1284,12 +1818,19 @@ function createStudioCloud({ db, dbPath, json, fail, readBody, cleanText, ipOf, 
       return true;
     }
 
-    // 9) 管理员：强制刷新 OSS 基线图库缓存 & 导出云端增量给本机 8124 工作台
+    // 9) 管理员：强制刷新 OSS 基线图库缓存 + 热重载最新目录清单 & 导出云端增量给本机 8124 工作台
     if (pathname === '/api/studio-cloud/admin/refresh-oss' && m === 'POST') {
       if (!requireStudioAdmin('studio_admin_refresh_oss', '仅管理员可刷新云端缓存')) return true;
+      try { loadCatalogFromDisk(); } catch {}
       const snap = await loadOssBaseSnapshot(true);
       if (depsTop.recordAdminAudit) depsTop.recordAdminAudit({ req, me, action: 'studio_admin_refresh_oss', ok: true, detail: `count=${snap.photoById.size}` });
-      json(res, 200, { ok: true, baseCount: snap.photoById.size, backedUpAt: snap.backedUpAt });
+      json(res, 200, {
+        ok: true,
+        baseCount: snap.photoById.size,
+        backedUpAt: snap.backedUpAt,
+        latestVersion: CATALOG.latestVersion || '',
+        interiorCount: (CATALOG.buildings || []).filter((b) => b.isInterior).length,
+      });
       return true;
     }
     if (pathname === '/api/studio-cloud/export-delta' && m === 'GET') {
@@ -1452,6 +1993,299 @@ function createStudioCloud({ db, dbPath, json, fail, readBody, cleanText, ipOf, 
       return true;
     }
 
+    // 11) 共创者 AI 对话建模沙盒（截图圈画 + 多轮隔离分支真改 3D 模型 + 改前/改后对比图 + 一键提审）
+    const aiMediaRe = /^\/api\/studio-cloud\/ai-media\/(\d+)\/([a-zA-Z0-9._-]+)$/.exec(pathname);
+    if (aiMediaRe && m === 'GET') {
+      const sid = Number(aiMediaRe[1]);
+      const fname = path.basename(aiMediaRe[2]);
+      const fp = path.join(studioAiMediaDir, `s_${sid}`, fname);
+      const ext = path.extname(fname).toLowerCase();
+      if (!streamSafeFile(fp, { 'Content-Type': MIME_BY_EXT[ext] || 'image/jpeg', 'Cache-Control': 'private, max-age=600' })) {
+        fail(res, 404, '沙盒图片不存在');
+      }
+      return true;
+    }
+
+    if (pathname === '/api/studio-cloud/ai-sessions' && m === 'GET') {
+      const modId = String(url.searchParams.get('moduleId') || '').trim();
+      const modeFilter = String(url.searchParams.get('mode') || '').trim();
+      const rows = modeFilter === 'new'
+        ? (isReviewer ? Q.listNewSceneSessionsAll.all() : Q.listNewSceneSessionsByUser.all(me.id))
+        : (modId
+            ? (isReviewer ? Q.listAiSessionsByModAll.all(modId) : Q.listAiSessionsByModAndUser.all(modId, me.id))
+            : (isReviewer ? Q.listAiSessionsAll.all() : Q.listAiSessionsByUser.all(me.id)));
+      const wStat = depsTop.getBugAgentWorkerStatus ? depsTop.getBugAgentWorkerStatus() : { workerOnline: false };
+      const qCnt = Number(Q.countQueuedAiSessions.get()?.n || 0);
+      return json(res, 200, {
+        ok: true,
+        sessions: rows.map(formatAiSession),
+        workerOnline: Boolean(wStat.workerOnline),
+        queueDepth: qCnt,
+        dailyUsed: getUserDailyAiTurns(me.id),
+        dailyLimit: isAdmin ? 999 : AI_DAILY_TURN_LIMIT,
+      }), true;
+    }
+
+    if (pathname === '/api/studio-cloud/ai-sessions' && m === 'POST') {
+      const b = await readBody(req, 16 * 1024 * 1024);
+      const reqMode = VALID_AI_SESSION_MODES.has(String(b.mode || 'modify')) ? String(b.mode || 'modify') : 'modify';
+      const isNewScene = reqMode !== 'modify';
+      let mod = null;
+      let parentMod = null;
+      let sceneName = '';
+      let campusId = VALID_CAMPUSES.has(String(b.campus || '')) ? String(b.campus) : 'xueyuanlu';
+      let floorsText = '';
+      let anchorX = null;
+      let anchorZ = null;
+
+      if (!isNewScene) {
+        const modId = resolveModuleId(b.moduleId);
+        mod = modId ? findAnyMod(modId) : null;
+        if (!mod || mod.kind !== 'building') return fail(res, 400, '请选择有效的建筑或室内空间'), true;
+        if (mod.protected || mod.aiEditable === false) {
+          return fail(res, 403, `「${mod.name}」为保护区核心模型，暂不开放共创 AI 自动修改`), true;
+        }
+        campusId = mod.campus || 'xueyuanlu';
+      } else {
+        sceneName = cleanText(b.sceneName || '', 44);
+        if (sceneName.length < 2) return fail(res, 400, '请为新场景起一个名称（至少 2 个字，如「新主楼 1F 学术大厅」）'), true;
+        if (b.parentBuildingId) {
+          const pid = resolveModuleId(b.parentBuildingId);
+          parentMod = pid ? findAnyMod(pid) : null;
+          if (parentMod && parentMod.kind === 'building') {
+            if (parentMod.protected || parentMod.aiEditable === false) {
+              return fail(res, 403, `「${parentMod.name}」为保护区核心模型，暂不开放挂接 AI 自动新增场景`), true;
+            }
+            campusId = parentMod.campus || campusId;
+          }
+        }
+        floorsText = cleanText(b.floors || '', 120);
+        if (Number.isFinite(Number(b.anchorX)) && Number.isFinite(Number(b.anchorZ))) {
+          anchorX = Math.round(Number(b.anchorX) * 10) / 10;
+          anchorZ = Math.round(Number(b.anchorZ) * 10) / 10;
+        } else if (parentMod && Number.isFinite(Number(parentMod.x)) && Number.isFinite(Number(parentMod.z))) {
+          anchorX = Number(parentMod.x);
+          anchorZ = Number(parentMod.z);
+        }
+      }
+
+      const text = cleanText(b.text || '', 1200);
+      if (text.length < 3) return fail(res, 400, isNewScene ? '请至少输入 3 个字描述你想新建的场景造型与细节' : '请至少输入 3 个字描述你想怎么修改模型'), true;
+      const dailyUsed = getUserDailyAiTurns(me.id);
+      if (!isAdmin && dailyUsed >= AI_DAILY_TURN_LIMIT) {
+        return fail(res, 429, `今日 AI 建模对话额度已达上限（${AI_DAILY_TURN_LIMIT} 轮/天），明天再来继续打磨吧`), true;
+      }
+      const checkInputs = [{ subject: 'AI建模指令', text, mode: 'strict' }];
+      if (sceneName) checkInputs.push({ subject: '新场景名称', text: sceneName, mode: 'strict' });
+      if (floorsText) checkInputs.push({ subject: '楼层规划', text: floorsText, mode: 'strict' });
+      const atk = checkStudioAttack(req, me, checkInputs, pathname);
+      if (atk) return fail(res, 400, `内容包含不安全字符（${atk.label}），已被拦截`), true;
+      if (typeof moderateText === 'function') {
+        const tm = await moderateText(`${sceneName} ${text}`.trim(), 'comment', { subject: isNewScene ? '共创AI新增新场景' : '共创AI建模指令', userId: me?.id || 0, userName: me?.name || '' });
+        if (tm && tm.blocked) return fail(res, 400, tm.error || '描述包含敏感词，请修改后再发'), true;
+      }
+      if (typeof b.annotatedImage === 'string' && b.annotatedImage.startsWith('data:image/') && typeof moderateImage === 'function') {
+        const im = await moderateImage(b.annotatedImage, { subject: '共创3D圈画截图', userId: me?.id || 0, userName: me?.name || '' });
+        if (im && im.blocked) return fail(res, 400, im.error || '截图未通过内容安全审核'), true;
+      }
+      const rawRefImages = Array.isArray(b.refImages) ? b.refImages.slice(0, 4) : [];
+      if (rawRefImages.length && typeof moderateImage === 'function') {
+        for (const rImg of rawRefImages) {
+          const du = typeof rImg === 'string' ? rImg : rImg?.dataUrl;
+          if (typeof du === 'string' && du.startsWith('data:image/')) {
+            const im = await moderateImage(du, { subject: '共创新场景参考图', userId: me?.id || 0, userName: me?.name || '' });
+            if (im && im.blocked) return fail(res, 400, im.error || '上传的参考图未通过内容安全审核'), true;
+          }
+        }
+      }
+      const now = Date.now();
+      const title = cleanText(b.title || (isNewScene ? sceneName : text.slice(0, 36)), 60);
+      const isInteriorFlag = isNewScene ? (reqMode === 'new_interior' ? 1 : 0) : (mod.isInterior ? 1 : 0);
+      const initModId = isNewScene ? 'newscene-pending' : mod.id;
+      const initModName = isNewScene ? sceneName : mod.name;
+      const initTpKey = isNewScene ? '' : cleanText(b.tpKey || mod.tpKey || '', 64);
+      const insSess = Q.insertAiSession.run(
+        initModId, initModName, campusId, isInteriorFlag, initTpKey, title,
+        me.id, me.name || '共创者', reqMode, '{}', now, now
+      );
+      const sid = Number(insSess.lastInsertRowid);
+      if (isNewScene) {
+        const slug = makeSafeSceneSlug(sid, sceneName, reqMode);
+        const newModId = `newscene-${slug}`;
+        const newTpKey = `custom_${slug.replace(/-/g, '_')}`;
+        const indoorOriginX = (reqMode === 'new_interior' || reqMode === 'new_standalone') ? allocateIndoorOriginX() : null;
+        const spec = {
+          slug,
+          sceneName,
+          mode: reqMode,
+          campus: campusId,
+          parentBuildingId: parentMod ? parentMod.id : '',
+          parentBuildingName: parentMod ? parentMod.name : '',
+          floors: floorsText,
+          anchorX,
+          anchorZ,
+          indoorOriginX,
+          indoorOriginZ: indoorOriginX ? -260 : null,
+          tpKey: newTpKey,
+          targetFile: `demo3d/zones/custom-scenes/${slug}.js`,
+          registryFile: 'demo3d/zones/custom-scenes/scene-registry.js',
+        };
+        Q.updateAiSessionMeta.run(newModId, newTpKey, JSON.stringify(spec), sid);
+      }
+      const annotFile = saveAiMediaDataUrl(sid, 'annot', b.annotatedImage);
+      const refImageFiles = saveAiRefImages(sid, rawRefImages);
+      const camPoseJson = (b.cameraPose && typeof b.cameraPose === 'object') ? JSON.stringify(b.cameraPose).slice(0, 800) : '';
+      const refIds = Array.isArray(b.refPhotoIds)
+        ? b.refPhotoIds.map((x) => String(x || '').trim()).filter((x) => /^[a-zA-Z0-9_]{3,40}$/.test(x)).slice(0, 6)
+        : [];
+      Q.insertAiMessage.run(
+        sid, 'user', text, annotFile, camPoseJson, JSON.stringify(refIds), JSON.stringify(refImageFiles),
+        '', '', '[]', '', 'pending', '', now, now
+      );
+      const wStat = depsTop.getBugAgentWorkerStatus ? depsTop.getBugAgentWorkerStatus() : { workerOnline: false };
+      return json(res, 200, {
+        ok: true,
+        session: formatAiSession(Q.aiSessionById.get(sid)),
+        messages: Q.listAiMessages.all(sid).map(formatAiMessage),
+        workerOnline: Boolean(wStat.workerOnline),
+        dailyUsed: dailyUsed + 1,
+        dailyLimit: isAdmin ? 999 : AI_DAILY_TURN_LIMIT,
+      }), true;
+    }
+
+    const aiSessOneRe = /^\/api\/studio-cloud\/ai-sessions\/(\d+)$/.exec(pathname);
+    if (aiSessOneRe && m === 'GET') {
+      const sid = Number(aiSessOneRe[1]);
+      const sess = Q.aiSessionById.get(sid);
+      if (!sess) return fail(res, 404, 'AI 对话会话不存在'), true;
+      if (!isReviewer && Number(sess.author_id) !== Number(me.id)) {
+        return fail(res, 403, '仅会话创建者或审批者可查看'), true;
+      }
+      const wStat = depsTop.getBugAgentWorkerStatus ? depsTop.getBugAgentWorkerStatus() : { workerOnline: false };
+      return json(res, 200, {
+        ok: true,
+        session: formatAiSession(sess),
+        messages: Q.listAiMessages.all(sid).map(formatAiMessage),
+        workerOnline: Boolean(wStat.workerOnline),
+        dailyUsed: getUserDailyAiTurns(me.id),
+        dailyLimit: isAdmin ? 999 : AI_DAILY_TURN_LIMIT,
+      }), true;
+    }
+
+    const aiSessTurnRe = /^\/api\/studio-cloud\/ai-sessions\/(\d+)\/turns$/.exec(pathname);
+    if (aiSessTurnRe && m === 'POST') {
+      const sid = Number(aiSessTurnRe[1]);
+      const sess = Q.aiSessionById.get(sid);
+      if (!sess) return fail(res, 404, 'AI 对话会话不存在'), true;
+      if (!isAdmin && Number(sess.author_id) !== Number(me.id)) {
+        return fail(res, 403, '仅本人或管理员可继续该对话微调'), true;
+      }
+      if (sess.status === 'queued' || sess.status === 'running') {
+        return fail(res, 409, '上一轮 AI 还在隔离分支施工中，请稍候几十秒看效果图后再发下一句'), true;
+      }
+      const b = await readBody(req, 16 * 1024 * 1024);
+      const text = cleanText(b.text || '', 1200);
+      if (text.length < 2) return fail(res, 400, '请输入你想继续微调的内容'), true;
+      const dailyUsed = getUserDailyAiTurns(me.id);
+      if (!isAdmin && dailyUsed >= AI_DAILY_TURN_LIMIT) {
+        return fail(res, 429, `今日 AI 建模对话额度已达上限（${AI_DAILY_TURN_LIMIT} 轮/天）`), true;
+      }
+      const atk = checkStudioAttack(req, me, [{ subject: 'AI建模追问', text, mode: 'strict' }], pathname);
+      if (atk) return fail(res, 400, `内容包含不安全字符（${atk.label}），已被拦截`), true;
+      if (typeof moderateText === 'function') {
+        const tm = await moderateText(text, 'comment', { subject: '共创AI建模追问', userId: me?.id || 0, userName: me?.name || '' });
+        if (tm && tm.blocked) return fail(res, 400, tm.error || '内容包含敏感词，请修改后再发'), true;
+      }
+      if (typeof b.annotatedImage === 'string' && b.annotatedImage.startsWith('data:image/') && typeof moderateImage === 'function') {
+        const im = await moderateImage(b.annotatedImage, { subject: '共创3D圈画截图', userId: me?.id || 0, userName: me?.name || '' });
+        if (im && im.blocked) return fail(res, 400, im.error || '截图未通过内容安全审核'), true;
+      }
+      const rawRefImages = Array.isArray(b.refImages) ? b.refImages.slice(0, 4) : [];
+      if (rawRefImages.length && typeof moderateImage === 'function') {
+        for (const rImg of rawRefImages) {
+          const du = typeof rImg === 'string' ? rImg : rImg?.dataUrl;
+          if (typeof du === 'string' && du.startsWith('data:image/')) {
+            const im = await moderateImage(du, { subject: '共创新场景参考图', userId: me?.id || 0, userName: me?.name || '' });
+            if (im && im.blocked) return fail(res, 400, im.error || '上传的参考图未通过内容安全审核'), true;
+          }
+        }
+      }
+      const now = Date.now();
+      const annotFile = saveAiMediaDataUrl(sid, 'annot', b.annotatedImage);
+      const refImageFiles = saveAiRefImages(sid, rawRefImages);
+      const camPoseJson = (b.cameraPose && typeof b.cameraPose === 'object') ? JSON.stringify(b.cameraPose).slice(0, 800) : '';
+      const refIds = Array.isArray(b.refPhotoIds)
+        ? b.refPhotoIds.map((x) => String(x || '').trim()).filter((x) => /^[a-zA-Z0-9_]{3,40}$/.test(x)).slice(0, 6)
+        : [];
+      Q.insertAiMessage.run(
+        sid, 'user', text, annotFile, camPoseJson, JSON.stringify(refIds), JSON.stringify(refImageFiles),
+        '', '', '[]', '', 'pending', '', now, now
+      );
+      const nextTp = cleanText(b.tpKey || '', 64);
+      Q.updateAiSessionQueue.run(nextTp, nextTp, now, sid);
+      const wStat = depsTop.getBugAgentWorkerStatus ? depsTop.getBugAgentWorkerStatus() : { workerOnline: false };
+      return json(res, 200, {
+        ok: true,
+        session: formatAiSession(Q.aiSessionById.get(sid)),
+        messages: Q.listAiMessages.all(sid).map(formatAiMessage),
+        workerOnline: Boolean(wStat.workerOnline),
+        dailyUsed: dailyUsed + 1,
+        dailyLimit: isAdmin ? 999 : AI_DAILY_TURN_LIMIT,
+      }), true;
+    }
+
+    const aiSessSubmitRe = /^\/api\/studio-cloud\/ai-sessions\/(\d+)\/submit-proposal$/.exec(pathname);
+    if (aiSessSubmitRe && m === 'POST') {
+      const sid = Number(aiSessSubmitRe[1]);
+      const sess = Q.aiSessionById.get(sid);
+      if (!sess) return fail(res, 404, 'AI 对话会话不存在'), true;
+      if (!isAdmin && Number(sess.author_id) !== Number(me.id)) {
+        return fail(res, 403, '仅本人或管理员可提交审批'), true;
+      }
+      if (!sess.latest_commit_sha || !sess.branch_name) {
+        return fail(res, 400, '尚未生成已验证的隔离分支改动，请先等 AI 返回效果图'), true;
+      }
+      const b = await readBody(req, 32 * 1024).catch(() => ({}));
+      const isNewScene = Boolean(sess.session_mode && sess.session_mode !== 'modify');
+      const sceneSpec = safeParseJson(sess.scene_spec_json, null);
+      const mod = findAnyMod(sess.module_id) || { id: sess.module_id, name: sess.module_name, campus: sess.campus, kind: isNewScene ? 'new_scene' : 'building' };
+      const msgs = Q.listAiMessages.all(sid);
+      const userPromptDigest = msgs.filter((x) => x.role === 'user').map((x, i) => `第${i + 1}轮：${x.text}`).join('\n');
+      const modeTag = sess.session_mode === 'new_interior'
+        ? '✨ 新增3D室内'
+        : (sess.session_mode === 'new_standalone' ? '🏝️ 新增独立场景' : (sess.session_mode === 'new_outdoor' ? '✨ 新增室外场景' : 'AI建模沙盒'));
+      const title = cleanText(b.title || sess.title || (isNewScene ? `新增场景：${sess.module_name}` : `${mod.name} AI 细化方案`), 60);
+      const summary = cleanText(b.summary || userPromptDigest, 1000);
+      const touched = safeParseJson(sess.touched_files_json, []) || [];
+      const payload = {
+        aiBuild: {
+          sessionId: sid,
+          sessionMode: sess.session_mode || 'modify',
+          sceneSpec: isNewScene ? sceneSpec : null,
+          branchName: sess.branch_name,
+          commitSha: sess.latest_commit_sha,
+          touchedFiles: touched,
+          checkReport: sess.check_report || '',
+          beforeImg: sess.latest_before_img ? `/api/studio-cloud/ai-media/${sid}/${encodeURIComponent(sess.latest_before_img)}` : '',
+          afterImg: sess.latest_after_img ? `/api/studio-cloud/ai-media/${sid}/${encodeURIComponent(sess.latest_after_img)}` : '',
+          turns: msgs.filter((x) => x.role === 'user').length,
+        },
+      };
+      const now = Date.now();
+      const ins = Q.insertProposal.run(
+        mod.id, isNewScene ? 'new_scene' : 'building', mod.campus || sess.campus || 'xueyuanlu',
+        title, summary, modeTag, JSON.stringify(payload), '[]', '',
+        'pending_review', me.id, me.name || '共创者', now, now
+      );
+      const pid = Number(ins.lastInsertRowid);
+      Q.linkAiSessionProposal.run(pid, now, sid);
+      return json(res, 200, {
+        ok: true,
+        proposal: formatProposalRow(Q.proposalById.get(pid)),
+        session: formatAiSession(Q.aiSessionById.get(sid)),
+      }), true;
+    }
+
     return false;
   }
 
@@ -1506,22 +2340,23 @@ function createStudioCloud({ db, dbPath, json, fail, readBody, cleanText, ipOf, 
     [/聊天|私聊|密聊|世界频道|地图频道|附近频道|头顶气泡|聊天气泡|时间复制|好友列表|好友浮窗/, 'sys-ui-chat-bubble'],
     [/大地图|全屏地图|校园活动|活动日历|活动抽屉|一键传送/, 'sys-ui-map-events'],
     [/系统设置|设置面板|设置里|设置中|开关|画质|省电|镜头|视角|三语|英文|法文|翻译|文案|说明文字|操作说明/, 'sys-ui-settings-i18n'],
-    // 🏘️ 虚拟社区（9 细块）
+    // 🍅 自习空间与小屋
+    [/自习|番茄|破冰|白噪音|目标清单|循环习惯|热力图|星砂|ai复盘|努力卡|自习搭子|防切屏/, 'sys-study-space'],
+    [/图书馆[1-6一二三四五六][f楼层]|图书馆室内|借还机|航宇史料展/, 'xyl-library-interior'],
+    [/7公寓室内|七公寓室内|7公寓[1-7][f楼层]/, 'xyl-dorm7-interior'],
+    [/物美|地下超市|5公寓地下|五公寓地下/, 'xyl-wumart-interior'],
     [/社区ui|社区界面|社团侧栏|左侧轨|快捷交互条|快捷浮条|社区编辑条|社区手机/, 'sys-vc-ui'],
     [/ai.*家具|生成家具|家具生成|ai建筑师|社团建筑师|一句话建社|防巨物化|建筑师提示词/, 'sys-vc-architect'],
     [/家具|积木|摆件|花瓶|花盆|沙发|桌子|椅子|书桌|咖啡摊|黑板|墙饰|展架|航模架|钢琴/, 'sys-vc-furniture'],
     [/网格|蓝图|圈选|局部改造|装修编辑器|1m网格|标尺/, 'sys-vc-editor'],
-    [/花圃|种花|浇水|偷花|护花|花卉|花篮|向日葵|海棠|玫瑰|庭院/, 'sys-vc-garden'],
-    [/宠物|像素猫|像素狗|领养|喂粮|喂水|抚摸|陪玩|铲屎官|爱心榜/, 'sys-vc-pet'],
-    [/小屋|独立小屋|宿舍装修|串门/, 'sys-vc-rooms'],
-    [/社团广场|拉新|社团频道|书架|留言簿|ai管家|大厅管家|社团搜索/, 'sys-vc-social'],
-    [/社团大厅|公共大厅|纯室外|街景|林荫街区|开窗|窗洞|格子上限|社区壳体|虚拟社区/, 'sys-vc-hall'],
-    // 🎯 无畏北航 FPS（5 细块）
-    [/fps.*(?:ui|hud|房间|联机|语音|准星|击杀)|准星|击杀播报/, 'sys-sh-net-ui'],
-    [/枪|弹道|步枪|狙击|手枪|后坐力|换弹|伤害/, 'sys-sh-weapons'],
-    [/特工|烟雾弹|闪光弹|技能冷却/, 'sys-sh-agents'],
-    [/战区|掩体|回合|人机|机器人瞄准/, 'sys-sh-map-ai'],
-    [/无畏|fps|开火|射击|第一人称/, 'sys-sh-ctrl'],
+    [/小屋|独立小屋|宿舍装修|串门|氛围光/, 'sys-vc-rooms'],
+    [/社团大厅|小组自习室|社团编号|公共大厅|纯室外|街景|林荫街区|开窗|窗洞|格子上限|社区壳体|虚拟社区/, 'sys-vc-hall'],
+    // 🐱 猫鼠北航 (3v3)
+    [/猫鼠.*(?:ui|hud|房间|联机|匹配)|fps.*(?:ui|hud|房间|联机|语音|准星|击杀)|准星|击杀播报/, 'sys-sh-net-ui'],
+    [/饮料机|特饮|枪|弹道|步枪|狙击|手枪|后坐力|换弹|伤害/, 'sys-sh-weapons'],
+    [/猫方|鼠方|特工|烟雾弹|闪光弹|技能冷却/, 'sys-sh-agents'],
+    [/猫鼠.*地图|战区|掩体|回合|人机|机器人瞄准/, 'sys-sh-map-ai'],
+    [/猫鼠|无畏|fps|开火|射击|追逐|第一人称/, 'sys-sh-ctrl'],
     // 🥊 校园小游戏（5 细块）
     [/格斗.*(?:舞台|特效|音效|背景)|打击粒子/, 'sys-nk-art-vfx'],
     [/格斗.*(?:ai|电脑|随机事件|pvp)/, 'sys-nk-ai-pvp'],
@@ -1529,14 +2364,14 @@ function createStudioCloud({ db, dbPath, json, fail, readBody, cleanText, ipOf, 
     [/北京一号|飞机|飞行|航线|穿环/, 'sys-beijing1'],
     [/体能|走廊|qte|跑酷|排行榜/, 'sys-corridor'],
     // 🚲 角色、载具与校园互动（6 细块）
-    [/换装|皮肤|衣橱|穿搭|院服|发色|步速/, 'sys-char-skin'],
-    [/动作|坐下|吉他|跳舞|躺平|表情|巡逻|蓝圈|吸烟|弹跳|捶地/, 'sys-char-emote'],
+    [/换装|皮肤|衣橱|穿搭|院服|发色|头饰|背包|眼饰|颈饰|兑换码|解锁服饰|步速/, 'sys-char-skin'],
+    [/动作|坐下|座椅|长椅|牵手|呼唤波纹|放烟花|送花|击掌|拥抱|摸头|吉他|跳舞|躺平|表情|巡逻|蓝圈|吸烟|弹跳|捶地/, 'sys-char-emote'],
     [/单车|电动车|电瓶车|骑车|自行车/, 'sys-bikes'],
     [/汽车|开车|巴士|suv|轿车|迷你电车/, 'sys-cars'],
-    [/行人|npc|台词|彩蛋/, 'sys-npc-ped'],
-    [/肖肖|ai向导|知识库/, 'sys-xiaoxiao'],
-    // ✨ 跨校区与共创体验（2 细块）
-    [/切校区|校车切换|三校区|沙河切换|杭州切换/, 'sys-campus-switch'],
+    [/行人|npc|台词|彩蛋|飞鸟/, 'sys-npc-ped'],
+    [/肖肖|潇潇|ai向导|知识库/, 'sys-xiaoxiao'],
+    // ✨ 四校区与共创体验（2 细块）
+    [/切校区|校车切换|三校区|四校区|沙河切换|杭州切换|白马湖|高研院|大运村/, 'sys-campus-switch'],
     [/共创|工作台|bug弹窗|上报弹窗|反馈弹窗/, 'sys-cocreate'],
   ];
 
