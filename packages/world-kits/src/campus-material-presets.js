@@ -378,7 +378,7 @@ export const MATERIAL_PRESET_CATALOG = Object.freeze({
 });
 
 /**
- * 看图材质决策器：输入从第 1 道实拍照片观察到的视觉线索，返回推荐的策略与标准预设 ID
+ * 看图材质决策器：输入从第 1 道外观参考观察到的视觉线索，返回推荐的策略与标准预设 ID
  */
 export function recommendMaterialRecipe({ photoCue = 'unknown', role = 'wall' } = {}) {
   const cue = String(photoCue || 'unknown').toLowerCase();

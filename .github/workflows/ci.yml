@@ -8,7 +8,7 @@ on:
 
 jobs:
   auto-review-gates:
-    name: Syntax, Hygiene, Drop-In Schema & Workflow v3.3 Gates
+    name: Syntax, Hygiene, Drop-In Schema & Workflow v5.0 Gates
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -31,5 +31,5 @@ jobs:
       - name: Gate 4 · Static CAD & zone-contract check across all maps
         run: node packages/workflow-tools/src/logic_gate.mjs --campus=all --static-only
 
-      - name: Gate 5 · Workflow v3.3 12-case self-test
+      - name: Gate 5 · Workflow v5.0 43-case self-test
         run: npm run test:workflow

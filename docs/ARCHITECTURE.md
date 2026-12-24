@@ -1,11 +1,11 @@
-# Campus Open Suite Architecture (9 Clean Modules · v1.3.0 / Workflow v4.6)
+# Campus Open Suite Architecture (9 Clean Modules · v1.5.0 / Workflow v5.0)
 
 ```mermaid
 flowchart TB
   subgraph Core["Layer 1 · Core 3D Engine & World Building"]
-    AE["packages/art-engine<br/>#768 Glass · PixelPass · GhibliSky · Perf · Occlusion · Snow"]
-    WK["packages/world-kits<br/>Site Compiler v2 · 6-Archetype Waterfronts · Sat Ground · CozyTrees v2<br/>Pikmin Flora & Dandelions · Birds · Rounded Aprons · Vehicles · Blueprints v2"]
-    AV["packages/avatar-studio<br/>8-Slot 128x128 Wardrobe · Drop-In Outfits · Emote VFX · Pedestrians<br/>NPCs · Web 3D AI Co-Creation Studio & Release Queue"]
+    AE["packages/art-engine<br/>#768 Glass · PixelPass · GhibliSky · First-Person · HLOD & LOD · Perf · Occlusion · Weather/Snow"]
+    WK["packages/world-kits<br/>Site Compiler v2 · 6-Archetype Waterfronts & Water Shader · Interior Kit & Auto-Door<br/>2D Boolean Ruler Paths · CozyTrees v2 (Layer-7 Shadow Proxy) · Universal Flora & Birds · Vehicles · Blueprints v2"]
+    AV["packages/avatar-studio<br/>FaceDNA v3 Sculpting & DIY UI · Articulated Bone Rig · Local MC Skin Decoder<br/>8-Slot 128x128 Wardrobe · Drop-In Outfits · Emote VFX · Pedestrians & Generic Seat Interact"]
   end
 
   subgraph Contracts["Layer 2 · Zero-Coupling Contracts"]
@@ -13,15 +13,15 @@ flowchart TB
   end
 
   subgraph Systems["Layer 3 · Pluggable Campus Systems"]
-    MS["packages/map-system<br/>Multi-Map Switcher · 2D/3D POI UI · Multi-Floor Indoor Map<br/>Drop-In Custom Scene Registry · starter-template"]
+    MS["packages/map-system<br/>Shared Stage 3A Base World · Multi-Map Switcher · 2D/3D POI UI<br/>Sanitized Multi-Floor Indoor Map · Drop-In Custom Scene Registry · starter-template"]
     AC["packages/activities-system<br/>3D ActivityPinLayer · Events API · Purified Feishu & ICS/Webhook Adapters"]
     CS["packages/community-system<br/>client/ (Cozy Full-Screen Deco · 18 Themes · Pomodoro Study v2.2 · 119 Solar Badges · i18n)<br/>server/ (Community/Study/Deco/Auth/WS Multiplayer/Moderation/Captcha)"]
-    MG["packages/minigames-system<br/>brawler/ · shooter/ (Non-Violent Cat-and-Mouse Chase) · patrol-qte/"]
+    MG["packages/minigames-system<br/>plugins/ (Drop-In Plugin Standard + starter-campus-quiz) · brawler/ · shooter/ (Cat-and-Mouse) · patrol-qte/"]
   end
 
-  subgraph Tooling["Layer 4 · Workflow v4.6 & Runnable App"]
-    WF["packages/workflow-tools<br/>campus_cli v4.6 · multi_sat_base · fidelity-gate · Clean Roofline Lock<br/>0.125m Micro-XRay · worktree_mgr Sandbox · verify_shot · hygiene_scan"]
-    APP["apps/demo-campus<br/>Zero-Config Runnable Web Showcase"]
+  subgraph Tooling["Layer 4 · Workflow v5.0 & Runnable App"]
+    WF["packages/workflow-tools<br/>campus_cli v5.0 · build_campus_base · auto_align_basemaps · compliance_rules (Gate 2C)<br/>Archetype fidelity-gate · 0.125m Micro-XRay · worktree_mgr · verify_shot · hygiene_scan (43 Tests)"]
+    APP["apps/demo-campus<br/>Zero-Config Runnable Web Showcase (3D / First-Person + FaceDNA v3 Wardrobe)"]
   end
 
   APP --> CT

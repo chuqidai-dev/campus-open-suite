@@ -21,42 +21,26 @@ function getEvChargerFrontTex() {
   const ctx = cv.getContext('2d');
   ctx.fillStyle = '#f2f5f9';
   ctx.fillRect(0, 0, 128, 256);
-  // 顶部蓝底抬头
+  // 顶部蓝底抬头（无文字纯色条）
   ctx.fillStyle = '#1858b8';
   ctx.fillRect(0, 0, 128, 44);
-  ctx.fillStyle = '#ffffff';
-  ctx.font = 'bold 17px "Microsoft YaHei", sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('智能充电桩', 64, 23);
+  ctx.fillStyle = 'rgba(255,255,255,0.28)';
+  ctx.fillRect(24, 20, 80, 4);
   // 翠绿状态灯带
   ctx.fillStyle = '#22c55e';
   ctx.fillRect(16, 54, 96, 10);
-  // 黑色液晶状态屏
+  // 黑色液晶状态屏（纯色面板 + 细指示条，无文字）
   ctx.fillStyle = '#1c2430';
-  ctx.fillRect(20, 74, 88, 56);
+  ctx.fillRect(20, 74, 88, 68);
   ctx.fillStyle = '#38bdf8';
-  ctx.font = 'bold 13px Consolas, monospace';
-  ctx.fillText('220V  7kW', 64, 94);
+  ctx.fillRect(32, 94, 64, 6);
   ctx.fillStyle = '#4ade80';
-  ctx.fillText('READY', 64, 114);
-  // 扫码充电二维码区
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(32, 144, 64, 64);
-  ctx.strokeStyle = '#1858b8';
-  ctx.lineWidth = 3;
-  ctx.strokeRect(32, 144, 64, 64);
-  ctx.fillStyle = '#1e242c';
-  for (let r = 0; r < 5; r++) {
-    for (let c = 0; c < 5; c++) {
-      if ((r + c) % 2 === 0 || (r === 0 && c === 4) || (r === 4 && c === 0)) {
-        ctx.fillRect(40 + c * 10, 152 + r * 10, 8, 8);
-      }
-    }
-  }
+  ctx.fillRect(40, 114, 48, 6);
+  // 下部清爽蓝白面板装饰条（无二维码、无文字）
+  ctx.fillStyle = '#dce6f4';
+  ctx.fillRect(24, 158, 80, 56);
   ctx.fillStyle = '#1858b8';
-  ctx.font = 'bold 14px "Microsoft YaHei", sans-serif';
-  ctx.fillText('扫码充电', 64, 226);
+  ctx.fillRect(32, 224, 64, 8);
 
   _qrFaceTex = new THREE.CanvasTexture(cv);
   _qrFaceTex.colorSpace = THREE.SRGBColorSpace;

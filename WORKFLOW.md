@@ -1,12 +1,12 @@
-# 开源 3D 校园 / 虚拟地图建模方法路径（WORKFLOW.md · v4.6 四季卫星融合 × 平面剖分 × 简洁屋顶零设备 × 1:1 室内 × AI 沙盒共创版）
+# 开源 3D 校园 / 虚拟地图建模方法路径（WORKFLOW.md · v5.0 两步建校法 × 景观设计思维 × 合规脱敏硬闸 × 通用基座与 HLOD 性能版）
 
-> 本项目是一套**完全开源、零硬编码路径、全模型普适（DeepSeek / Qwen / GPT / Claude / Gemini / Cursor / Cline）**的大面积 1:1 3D 校园与虚拟地图全生命周期方法论与工具包。
-> **v4.6 核心演进（相对 v4.0–v4.2 新增）**：
-> - **官方总平 × 四季多源卫星底图融合**（`multi_sat_base.mjs` + `campus-sat-ground.js`）与 **中式园林 6 原型块面水岸范式**（`campus-waterfront-kit.js` + CozyTrees v2.0 + 皮克敏野花/可吹散蒲公英/低多边形水彩飞鸟）；
-> - **简洁屋顶零设备硬红线（全站零豁免）** + **L1 建筑精雕度量化门禁**（`building_fidelity_gate.mjs` / `campus_cli fidelity-gate`，自动输出 18m 贴脸 + 40m 中景街景衔接机位）；
-> - **多层 1:1 室内空间 & 插卡式新场景范式**（单层懒构 + 2–3 层 LRU 缓存 + 只读碰撞查询 + 柱网自动避让 + 统一室内矢量导览 `campus-indoor-map.js` + 隔离坐标槽 `custom-scene-registry.js`）；
-> - **Web 3D 截屏圈画 + AI 对话改模/新增场景 + Worktree 隔离白名单沙盒**（`worktree_mgr.mjs` + `studio-cloud` + `release-queue`）。
-> - **可执行 AI 技能与详细范式参考**：[skills/campus-builder/SKILL.md](skills/campus-builder/SKILL.md) · [waterfront_and_multisat_paradigm.md](skills/campus-builder/references/waterfront_and_multisat_paradigm.md) · [interior_and_cocreation_paradigm.md](skills/campus-builder/references/interior_and_cocreation_paradigm.md)。
+> 本项目是一套**完全开源、零硬编码路径、零外部 npm 依赖、全模型普适（DeepSeek / Qwen / GPT / Claude / Gemini / Cursor / Cline）**的大面积 1:1 3D 校园与虚拟地图全生命周期方法论与工具包。
+> **v5.0 核心演进（相对 v4.6 新增）**：
+> - **两步固定建校法 + 景观尺规硬铁律**（[docs/TWO_STEP_WORKFLOW.md](docs/TWO_STEP_WORKFLOW.md) · [docs/LANDSCAPE_HARD_RULES.md](docs/LANDSCAPE_HARD_RULES.md) · 新技能 [skills/landscape-design-thinking/SKILL.md](skills/landscape-design-thinking/SKILL.md)）：严格先「`① 打好基座`（底图自动配准 `<2m`、零断头路、等宽人行道尺规、`≤5.0m` 建筑全联通、围合完整性草坪）」再「`② 单体精雕`（实拍比例解剖表、4× 地面剖面、360° 隐蔽角、共享单例收口）」；
+> - **全站自动合规与脱敏硬闸（Gate 2C）+ 原型分流 `fidelity-gate`**（`compliance_rules.mjs` + `verify_demo3d.mjs` + `building_fidelity_gate.mjs`）：按 `--archetype=auto|building|gate|pavilion|monument` 分类评分不逼牌坊石门塞假窗；自动硬拦屋顶/外景设备杂件、商业 Logo/真校徽/书法字、监控/消防/配电/管井、室内真实房号与源码照片文件名溯源注释；
+> - **通用多校基座与 1:1 标准化室内/生态套件**：多校共享运行时基座（`packages/map-system/src/base-world/`：`campus-base-world.js`、`campus-roads-builder.js`、`campus-block-lawns.js`、`campus-road-scale.js`、`campus-arch-details.js`、`campus-ambient-life.js`）、标准化室内套件（`packages/world-kits/src/interior-kit/` + `campus-auto-door.js`）、2D 布尔圆角步径（`campus-ruler-paths.js`）、全校通用绿园生态（`campus-universal-flora.js`）、水生植物与水彩水面着色器（`campus-aquatic-plants.js`、`campus-water-shader.js`）以及白模替换与底图配准工具（`add_whitebox_exclude.mjs`、`auto_align_basemaps.mjs`）；
+> - **零视觉损失渲染性能 & 第一人称漫游 & FaceDNA v3**：Layer-7 树影简模代理（阴影面数 `-93.9%`）、停放车辆细部空间分格 LOD、PC 端 HLOD（`campus-hlod.js`）+ 亚像素微构件剔除（`campus-lod.js`）、第一人称漫游控制器（`campus-first-person.js`）以及 FaceDNA v3 捏脸/DIY 涂装/本地 MC 皮肤解码全套 UI；
+> - **可执行 AI 技能与详细范式参考**：[skills/campus-builder/SKILL.md](skills/campus-builder/SKILL.md) · [skills/landscape-design-thinking/SKILL.md](skills/landscape-design-thinking/SKILL.md) · [waterfront_and_multisat_paradigm.md](skills/campus-builder/references/waterfront_and_multisat_paradigm.md) · [interior_and_cocreation_paradigm.md](skills/campus-builder/references/interior_and_cocreation_paradigm.md)。
 >
 > **全链路示范样板**：[packages/map-system/maps/starter-template/](packages/map-system/maps/starter-template/) 已完整跑通 `specs/basemap_orthophoto.png` → `specs/site-plan.svg`（0.2s `--overlay` 叠校）→ `compileSitePlanToThree` 零缝 3D 场地 + `specs/blueprints/*.blueprint.json` 蓝图建筑 + `fidelity-gate` + `road-xray` + `flicker_gate` 全链路。
 >
@@ -17,9 +17,11 @@
 > 4. **严禁 AI 自主改道**：严禁 AI 以“省时间/合并做/先简化”为由擅自跳过 `route` / `shard-zones` / `CP1` / `CP2` / `CP3` / 逐立面拆解卡或独立并排找茬；任何偏离本标准路径的捷径，**必须先停下来征得用户明确同意**！
 >
 > **配套权威文档（单一真源，不跨文件重复抄写）**：
-> - 全栈美术与角色规范（3D 场景/建筑/`#764` 单帧柔焦烘焙玻璃与三时段昼夜美学/水体 + 128×128 像素角色与服饰）：[docs/ART_STYLE_GUIDE.md](docs/ART_STYLE_GUIDE.md)
-> - 三块独立开源架构契约（美术引擎 / 活动导览 / 虚拟社区）：[OPEN_SOURCE_ARCHITECTURE.md](OPEN_SOURCE_ARCHITECTURE.md)
-> - AI 协作规则模板：[AGENTS.template.md](AGENTS.template.md)
+> - 两步建校固定工作流与踩坑库：[docs/TWO_STEP_WORKFLOW.md](docs/TWO_STEP_WORKFLOW.md)
+> - 景观与道路尺规硬规则：[docs/LANDSCAPE_HARD_RULES.md](docs/LANDSCAPE_HARD_RULES.md)
+> - 全栈美术与角色规范（3D 场景/建筑/`#768` 物理玻璃/室内/水体 + FaceDNA v3 像素角色与服饰）：[docs/ART_STYLE_GUIDE.md](docs/ART_STYLE_GUIDE.md)
+> - 模块化开源架构契约：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+> - AI 协作规则模板：[AGENTS.md](AGENTS.md)
 
 ---
 

@@ -17,7 +17,7 @@ const { createAliyunModeration } = require('./moderation-adapter');
 const { createAliyunCaptcha } = require('./captcha-adapter');
 const { createAnalytics } = require('./analytics');
 const { createNameAiAuditor } = require('./name-ai-audit');
-const { createStudioCloud } = require('../../avatar-studio/server/studio-cloud');
+const studioCloud = null; // 已移除旧版网页 AI 建模工作台，统一转为本地开源插卡共创 + PR/代合流程
 const { grantBounceReward, grantPoundReward, grantPatrolPointReward } = require('../../minigames-system/patrol-qte/server/patrol-logic');
 const { normalizePixelId, isValidPixelId, allocateUniquePixelId } = require('./pixel-id');
 const corridorAC = require('../../minigames-system/patrol-qte/server/corridor-anticheat');
@@ -3423,113 +3423,6 @@ nameAiAuditor = createNameAiAuditor({
   resolveCompletionsEndpoint: (b) => feishu.resolveCompletionsEndpoint(b),
   detectLocalRisk: (nm) => detectNameRisk(nm),
 });
-const studioCloud = createStudioCloud({
-  db,
-  dbPath: CFG.dbPath,
-  json,
-  fail,
-  readBody,
-  cleanText,
-  ipOf,
-  moderateText,
-  moderateImage,
-  onSecurityAlert: (ev) => feishu.notifySecurityAlert(ev),
-  getDeps: () => ({
-    listUsers: (kw = '') => {
-      const q = String(kw || '').trim();
-      const cols = 'id, account, name, gid, role, cocreator, studio_reviewer, vstatus, banned, created';
-      if (!q) return db.prepare(`SELECT ${cols} FROM users WHERE banned = 0 ORDER BY created DESC LIMIT 30`).all().map((u) => ({
-        id: u.id, account: u.account || '', name: u.name, gid: u.gid || '', role: u.role, cocreator: Boolean(u.cocreator || u.studio_reviewer || u.role === 'admin'), studioReviewer: Boolean(u.studio_reviewer || u.role === 'admin'), vstatus: u.vstatus || 'none',
-      }));
-      const like = `%${q}%`;
-      const prefix = `${q}%`;
-      return db.prepare(`SELECT ${cols} FROM users WHERE banned = 0 AND (name LIKE ? OR COALESCE(account,'') LIKE ? OR gid LIKE ?) ORDER BY (name LIKE ?) DESC, created DESC LIMIT 30`)
-        .all(like, like, like, prefix)
-        .map((u) => ({
-          id: u.id, account: u.account || '', name: u.name, gid: u.gid || '', role: u.role, cocreator: Boolean(u.cocreator || u.studio_reviewer || u.role === 'admin'), studioReviewer: Boolean(u.studio_reviewer || u.role === 'admin'), vstatus: u.vstatus || 'none',
-        }));
-    },
-    listCoCreators: () => db.prepare("SELECT id, account, name, gid, role, cocreator, studio_reviewer, vstatus, banned, created FROM users WHERE banned = 0 AND (role = 'admin' OR cocreator = 1 OR studio_reviewer = 1) ORDER BY (role = 'admin') DESC, studio_reviewer DESC, id ASC LIMIT 200")
-      .all()
-      .map((u) => ({
-        id: u.id, account: u.account || '', name: u.name, gid: u.gid || '', role: u.role, cocreator: Boolean(u.cocreator || u.studio_reviewer || u.role === 'admin'), studioReviewer: Boolean(u.studio_reviewer || u.role === 'admin'), vstatus: u.vstatus || 'none',
-      })),
-    setUserCoCreator: (userId, enabled, studioReviewer) => {
-      const id = Number(userId);
-      if (!Number.isInteger(id) || id <= 0) return { ok: false, code: 400, error: '账号参数不对' };
-      const u = Q.userById.get(id);
-      if (!u) return { ok: false, code: 404, error: '找不到该账号' };
-      if (u.role === 'admin') return { ok: true, id: u.id, name: u.name, cocreator: true, studioReviewer: true };
-      const curCo = u.cocreator ? 1 : 0;
-      const curRev = u.studio_reviewer ? 1 : 0;
-      let nextRev = studioReviewer !== undefined ? (studioReviewer ? 1 : 0) : curRev;
-      let nextCo = enabled !== undefined ? (enabled ? 1 : 0) : curCo;
-      if (nextRev === 1) nextCo = 1;
-      if (enabled === false && studioReviewer === undefined) nextRev = 0;
-      db.prepare('UPDATE users SET cocreator = ?, studio_reviewer = ? WHERE id = ?').run(nextCo, nextRev, u.id);
-      return { ok: true, id: u.id, name: u.name, cocreator: Boolean(nextCo), studioReviewer: Boolean(nextRev) };
-    },
-    grantBounceReward: (userId, sourceKey, reasonLabel) => grantBounceReward(db, userId, sourceKey, reasonLabel, hooks.syncBounceReward),
-    grantPoundReward: (userId, sourceKey, reasonLabel) => grantPoundReward(db, userId, sourceKey, reasonLabel, hooks.syncPoundReward),
-    recordAdminAudit: (info) => recordAdminAudit(info),
-    checkAdminRateLimit: (req, opts) => checkAdminRateLimit(req, opts),
-    getContentSnapshot: () => {
-      const fSnap = (feishu && feishu.getContentSnapshot) ? feishu.getContentSnapshot() : { npcs: [], kb: [], npcZones: [] };
-      let events = [];
-      try {
-        events = db.prepare('SELECT id, campus, venue, title, event_date, time_range, description, source, created FROM campus_events ORDER BY id DESC LIMIT 60').all().map((e) => ({
-          id: e.id,
-          campus: e.campus || 'xueyuanlu',
-          zone: e.venue || '',
-          title: e.title || '',
-          timeText: [e.event_date, e.time_range].filter(Boolean).join(' '),
-          desc: e.description || '',
-          createdAt: e.created || 0,
-        }));
-      } catch {}
-      return { ...fSnap, events };
-    },
-    publishContentProposal: (kind, payload, reviewerName) => {
-      if (kind === 'event') {
-        if (!eventsApi || !eventsApi.createEvent) return { ok: false, error: '活动模块未就绪' };
-        const today = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
-        const dateM = /(\d{4}-\d{2}-\d{2})/.exec(String(payload.timeText || ''));
-        const evDate = dateM ? dateM[1] : today;
-        const timeRange = String(payload.timeText || '').replace(evDate, '').trim().slice(0, 40);
-        const descFull = [payload.organizer ? `主办：${payload.organizer}` : '', payload.desc || ''].filter(Boolean).join('\n');
-        return eventsApi.createEvent({
-          campus: /沙河/.test(String(payload.zone || '')) ? 'shahe' : 'xueyuanlu',
-          venue: payload.zone || '学院路校园',
-          title: payload.title || '',
-          eventDate: evDate,
-          timeRange,
-          description: descFull,
-          source: `studio:${reviewerName || 'admin'}`,
-        });
-      }
-      if (feishu && feishu.publishContentProposal) return feishu.publishContentProposal(kind, payload, reviewerName);
-      return { ok: false, error: '内容发布通道未就绪' };
-    },
-    enqueueReleaseFromProposal: (proposal, modInfo) => (
-      feishu && feishu.enqueueStudioProposalToReleaseQueue
-        ? feishu.enqueueStudioProposalToReleaseQueue(proposal, modInfo)
-        : null
-    ),
-    isBugAgentAuthorized: (req) => (
-      feishu && feishu.isBugAgentAuthorized
-        ? feishu.isBugAgentAuthorized(req)
-        : { ok: false, code: 503, error: 'AI 守卫认证未就绪' }
-    ),
-    touchBugAgentHeartbeat: (workerId) => {
-      if (feishu && feishu.touchBugAgentHeartbeat) feishu.touchBugAgentHeartbeat(workerId);
-    },
-    getBugAgentWorkerStatus: () => (
-      feishu && feishu.getBugAgentWorkerStatus
-        ? feishu.getBugAgentWorkerStatus()
-        : { workerOnline: false, lastSeen: 0, workerId: '' }
-    ),
-  }),
-});
 eventsApi = createEventsApi({
   db,
   dbPath: CFG.dbPath,
@@ -4352,7 +4245,7 @@ async function handle(req, res, pathname) {
     ) {
       if (await feishu.handle(req, res, pathname, me, url)) return true;
     }
-    if (pathname === '/api/studio-cloud' || pathname.startsWith('/api/studio-cloud/')) {
+    if (studioCloud && (pathname === '/api/studio-cloud' || pathname.startsWith('/api/studio-cloud/'))) {
       if (await studioCloud.handle(req, res, pathname, me, url)) return true;
     }
     if (

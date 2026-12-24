@@ -150,8 +150,8 @@ function measureDefaultRects() {
     return { w: fbW, h: fbW, cx: fbCx, cy: fbCy };
   };
 
-  const defJoy = readBox(joy, 108, 82, vh - 96);
-  const defInteract = readBox(interact, 60, vw - 58, vh - 86);
+  const defJoy = readBox(joy, 96, 66, vh - 112);
+  const defInteract = readBox(interact, 58, vw - 49, vh - 112);
   const defSub = readBox(flyDown, 38, defInteract.cx - 46, defInteract.cy - 40);
 
   if (flyDown) {

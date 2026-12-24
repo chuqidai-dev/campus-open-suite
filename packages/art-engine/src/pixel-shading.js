@@ -43,6 +43,65 @@ function createDummyGlassEnvCube() {
 
 const _DUMMY_GLASS_ENV_TEX = createDummyGlassEnvCube();
 
+// 极致档专用 256×256 无缝建筑花岗岩微粒 + 干挂大板微起伏法线图（RG=切线法线梯度, B=矿物颗粒光泽微差；8×各向异性 Mipmap 零闪烁）
+function createUltraStoneNormTex() {
+  const S = 256;
+  const hMap = new Float32Array(S * S);
+  const h2 = (ix, iy, seed) => {
+    let h = (Math.imul(ix & 255, 374761393) + Math.imul(iy & 255, 668265263) + Math.imul(seed, 1442695041)) | 0;
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967295;
+  };
+  const vN = (x, y, p, seed) => {
+    const fx = (x / S) * p, fy = (y / S) * p;
+    const x0 = Math.floor(fx), y0 = Math.floor(fy);
+    const tx = fx - x0, ty = fy - y0;
+    const sx = tx * tx * (3 - 2 * tx), sy = ty * ty * (3 - 2 * ty);
+    const ix0 = ((x0 % p) + p) % p, ix1 = (ix0 + 1) % p;
+    const iy0 = ((y0 % p) + p) % p, iy1 = (iy0 + 1) % p;
+    const n00 = h2(ix0, iy0, seed), n10 = h2(ix1, iy0, seed);
+    const n01 = h2(ix0, iy1, seed), n11 = h2(ix1, iy1, seed);
+    return (n00 + (n10 - n00) * sx) * (1 - sy) + (n01 + (n11 - n01) * sx) * sy;
+  };
+  for (let y = 0; y < S; y++) {
+    const row = y * S;
+    for (let x = 0; x < S; x++) {
+      const m1 = vN(x, y, 8, 31);
+      const m2 = vN(x, y, 24, 67);
+      const grain = vN(x, y, 64, 113) * 0.6 + h2(x, y, 179) * 0.4;
+      hMap[row + x] = m1 * 0.30 + m2 * 0.32 + grain * 0.38;
+    }
+  }
+  const data = new Uint8Array(S * S * 4);
+  const mask = S - 1;
+  for (let y = 0; y < S; y++) {
+    const ym = ((y - 1) & mask) * S, y0 = y * S, yp = ((y + 1) & mask) * S;
+    for (let x = 0; x < S; x++) {
+      const xm = (x - 1) & mask, xp = (x + 1) & mask;
+      const dx = (hMap[ym + xp] + 2 * hMap[y0 + xp] + hMap[yp + xp]) - (hMap[ym + xm] + 2 * hMap[y0 + xm] + hMap[yp + xm]);
+      const dy = (hMap[yp + xm] + 2 * hMap[yp + x]  + hMap[yp + xp]) - (hMap[ym + xm] + 2 * hMap[ym + x]  + hMap[ym + xp]);
+      let nx = -dx * 2.1, ny = -dy * 2.1;
+      const inv = 1.0 / Math.hypot(nx, ny, 1.0);
+      nx *= inv; ny *= inv;
+      const o = (y0 + x) * 4;
+      data[o + 0] = Math.max(0, Math.min(255, Math.round((nx * 0.5 + 0.5) * 255)));
+      data[o + 1] = Math.max(0, Math.min(255, Math.round((ny * 0.5 + 0.5) * 255)));
+      data[o + 2] = Math.max(0, Math.min(255, Math.round(Math.min(1, Math.max(0, hMap[y0 + x])) * 255)));
+      data[o + 3] = 255;
+    }
+  }
+  const tex = new THREE.DataTexture(data, S, S, THREE.RGBAFormat, THREE.UnsignedByteType);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = true;
+  tex.anisotropy = 8;
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+const _ULTRA_STONE_NORM_TEX = createUltraStoneNormTex();
+
 export const PIXEL_SHADING_UNIFORMS = {
   uPxMix: { value: 1.0 },
   uPxPass: { value: 1.0 }, // 1=走 pixelPass 后处理（写入 alpha=0.6 描边类别）；0=高清直出（严禁写 a<1 防浏览器白底混合发白）
@@ -66,6 +125,9 @@ export const PIXEL_SHADING_UNIFORMS = {
   uGlassEnvMix: { value: 0.0 },
   uGlassEnvCenter: { value: new THREE.Vector3(0, 22, 0) },
   uGlassEnvBoxHalf: { value: new THREE.Vector3(380, 140, 380) },
+  // 极致动画电影 PBR 光影模式（1.0=释放真 PBR 高光+IBL+微表面反光，0.0=普通/优质保持原貌）
+  uUltraPbr: { value: 0.0 },
+  uUltraStoneNormTex: { value: _ULTRA_STONE_NORM_TEX },
 };
 
 const PX_VERT_SNOW_PARS = /* glsl */ `
@@ -127,6 +189,8 @@ uniform float uCamFocusDist;
 uniform float uSnowAmount;
 uniform float uSnowAllow;
 uniform float uPlaygroundFlood;
+uniform float uUltraPbr;
+uniform sampler2D uUltraStoneNormTex;
 #ifdef PX_ENABLE_GLASS
 uniform float uGlassMode;
 uniform samplerCube uGlassEnvMap;
@@ -190,8 +254,89 @@ vec4 pxApplyWorldSnow( vec3 albedo ) {
   #endif
   return vec4( outAlb, outCov );
 }
-vec3 pxToon( vec3 pbr, vec3 albedo, vec3 n, vec3 emissive, vec3 viewPos ) {
-  if ( uPxMix < 0.01 ) return pbr;
+vec3 pxEvalUltraIbl( vec3 wPos, vec3 wN, vec3 albedo, float rough, float metal, float smSoft ) {
+  vec3 toCam = cameraPosition - wPos;
+  float camD = length( toCam );
+  vec3 wV = isOrthographic
+    ? normalize( vec3( viewMatrix[ 0 ][ 2 ], viewMatrix[ 1 ][ 2 ], viewMatrix[ 2 ][ 2 ] ) )
+    : ( toCam / max( camD, 1e-4 ) );
+  float ndv = clamp( dot( wN, wV ), 0.001, 1.0 );
+  vec3 R = reflect( -wV, wN );
+  vec3 sDir = normalize( uSunDir );
+  float ndl = max( dot( wN, sDir ), 0.0 );
+
+  // 真实天空 + 地平线晚霞 + 地面反射解析环境光（金属/清漆/玻璃/沥青共用的物理 IBL！）
+  float up = clamp( R.y, 0.0, 1.0 );
+  float azW = smoothstep( -0.35, 0.95, dot( normalize( R.xz + vec2( 1e-5, 0.0 ) ), normalize( sDir.xz + vec2( 1e-5, 0.0 ) ) ) );
+  vec3 envDay = R.y >= 0.0 ? mix( vec3( 0.78, 0.91, 1.05 ), vec3( 0.16, 0.50, 0.98 ), smoothstep( 0.0, 0.42, up ) ) : vec3( 0.30, 0.37, 0.46 );
+  vec3 setHor = mix( vec3( 0.48, 0.42, 0.72 ), vec3( 1.38, 0.72, 0.34 ), azW );
+  vec3 envSet = R.y >= 0.0 ? mix( setHor, vec3( 0.14, 0.22, 0.58 ), smoothstep( 0.0, 0.40, up ) ) : vec3( 0.22, 0.22, 0.36 );
+  vec3 envSky = mix( mix( vec3( 0.06, 0.09, 0.18 ), vec3( 0.02, 0.04, 0.12 ), up ), mix( envDay, envSet, uSunsetFactor ), uDayFactor );
+
+  float om = 1.0 - ndv;
+  float fresnel = om * om * om * om * om; // 精确 Schlick Fresnel (1 - N·V)^5
+  float gloss = clamp( 1.0 - rough, 0.0, 1.0 );
+  float distCool = 1.0 - smoothstep( 120.0, 360.0, camD ) * 0.35;
+  vec3 H = normalize( sDir + wV );
+  float ndh = max( dot( wN, H ), 0.0 );
+  vec3 sunColMix = mix( vec3( 1.08, 1.00, 0.86 ), vec3( 1.48, 0.86, 0.42 ), uSunsetFactor );
+
+  // 物理材质分类（零改色、纯光学 BRDF 分化！）：
+  // ① 金属（灯杆/栏杆/窗框/雕塑） ② 清漆烤漆（汽车/漆面） ③ 丝绒棉布（草坪/植物/布料） ④ 粗面石材/沥青
+  float isMetal = smoothstep( 0.28, 0.65, metal );
+  float isClearcoat = ( 1.0 - isMetal ) * smoothstep( 0.48, 0.20, rough );
+  float isGreenVelvet = ( 1.0 - isMetal ) * smoothstep( 0.04, 0.16, albedo.g - max( albedo.r, albedo.b ) );
+  float isMatteCloth = ( 1.0 - isMetal ) * ( 1.0 - isClearcoat ) * smoothstep( 0.68, 0.90, rough );
+
+  // 1) 基础 GGX 镜面反射 + 环境 IBL（金属受本体色染色且极强镜像，草坪/灌木严格关闭平面镜面反光杜绝“发亮塑料地板”！）
+  float vegNoMirror = 1.0 - isGreenVelvet * 0.94;
+  vec3 F0 = mix( vec3( 0.045 ), albedo, metal );
+  vec3 kSpec = F0 + ( max( vec3( gloss * 0.95 ), F0 ) - F0 ) * fresnel;
+  float metalEnvBoost = mix( 1.0, 1.85, isMetal );
+  vec3 iblSpec = envSky * kSpec * ( smoothstep( 0.06, 0.60, gloss ) * ( 0.34 + 0.66 * gloss ) ) * metalEnvBoost * vegNoMirror * mix( 0.62, 0.86, uSunsetFactor ) * distCool;
+
+  float a = max( 0.055, rough * rough );
+  float a2 = a * a;
+  float denom = ndh * ndh * ( a2 - 1.0 ) + 1.0;
+  float D = a2 / max( 3.14159265 * denom * denom, 1e-4 );
+  float specSun = min( D * 0.18, 1.85 ) * ( 1.0 + fresnel * mix( 1.35, 2.25, uSunsetFactor ) ) * smoothstep( 0.0, 0.12, ndl ) * smSoft * distCool;
+  vec3 sunGlint = F0 * sunColMix * ( uDayFactor * specSun * ( 0.45 + 1.15 * gloss ) * mix( 1.0, 1.65, isMetal ) * vegNoMirror );
+
+  // 2) 金属拉丝/镀铬双叶高光（灯杆/栏杆/窗框一眼认出冷硬金属质感！）
+  if ( isMetal > 0.05 ) {
+    float metalSharp = pow( max( ndh, 0.0001 ), 120.0 ) * smoothstep( 0.02, 0.18, ndl ) * smSoft;
+    float metalSatin = pow( max( ndh, 0.0001 ), 18.0 ) * smoothstep( 0.0, 0.30, ndl ) * smSoft * 0.24;
+    vec3 mTint = mix( vec3( 0.88, 0.92, 0.98 ), albedo * 1.15, 0.68 );
+    sunGlint += sunColMix * mTint * ( metalSharp * 1.35 + metalSatin ) * isMetal * distCool * uDayFactor;
+  }
+
+  // 3) 汽车/烤漆双层透明清漆 BRDF（Clearcoat: F0=0.04, rough=0.05 刀锋级白亮天光反光带！）
+  if ( isClearcoat > 0.05 ) {
+    float coatFres = 0.04 + 0.96 * fresnel;
+    float coatSpec = pow( max( ndh, 0.0001 ), 180.0 ) * smoothstep( 0.02, 0.16, ndl ) * smSoft;
+    iblSpec += envSky * coatFres * 0.58 * isClearcoat * distCool;
+    sunGlint += sunColMix * coatSpec * 1.45 * isClearcoat * distCool * uDayFactor;
+  }
+
+  // 4) 哑光植绒草地 & 棉布逆反射绒光（草地极克制 0.06 防发亮塑料感，全靠真实草叶微法线展现松软哑光草毯！）
+  vec3 sheenAdd = vec3( 0.0 );
+  if ( isGreenVelvet > 0.05 ) {
+    float turfSoft = pow( om, 3.6 ) * smoothstep( 0.0, 0.65, ndl ) * smSoft;
+    sheenAdd += ( albedo * 0.45 + vec3( 0.06, 0.08, 0.02 ) ) * turfSoft * 0.06 * isGreenVelvet * distCool * uDayFactor;
+  } else if ( isMatteCloth > 0.15 ) {
+    // 哑光棉布与粉质粗石的柔和边缘绒感（Oren-Nayar / Charlie 微逆反射，告别塑料光滑感！）
+    float fuzzGraz = pow( om, 3.4 ) * smoothstep( -0.15, 0.55, ndl ) * ( 0.40 + 0.60 * smSoft );
+    sheenAdd += ( albedo * 0.55 + envSky * 0.25 ) * fuzzGraz * 0.14 * isMatteCloth * distCool * uDayFactor;
+  }
+
+  float skyHem = 0.5 + 0.5 * wN.y;
+  vec3 iblDiff = albedo * ( 1.0 - metal ) * mix( vec3( 0.004, 0.008, 0.020 ) * skyHem, mix( mix( vec3( 0.04, 0.06, 0.09 ), vec3( 0.07, 0.12, 0.21 ), skyHem ), mix( vec3( 0.05, 0.04, 0.10 ), vec3( 0.12, 0.08, 0.18 ), skyHem ), uSunsetFactor ), uDayFactor ) * 0.34;
+  return iblDiff + iblSpec + sunGlint + sheenAdd;
+}
+vec3 pxToon( vec3 pbr, vec3 albedo, vec3 n, vec3 emissive, vec3 viewPos, float roughF, float metalF ) {
+  if ( uPxMix < 0.01 && uUltraPbr < 0.5 ) return pbr;
+  bool isGlassPx = false;
+  vec3 floodAdd = vec3( 0.0 );
   vec4 snRes = pxApplyWorldSnow( albedo );
   albedo = snRes.rgb;
   float snowCov = snRes.a;
@@ -279,7 +424,8 @@ vec3 pxToon( vec3 pbr, vec3 albedo, vec3 n, vec3 emissive, vec3 viewPos ) {
     float hFade = smoothstep( 14.0, 1.5, vPxWPos.y );
     float upCatch = 0.58 + 0.42 * max( 0.0, vPxWNorm.y );
     float snowDamp = mix( 1.0, 0.48, snowCov );
-    col += base * vec3( 0.86, 0.78, 0.60 ) * floodW * hFade * upCatch * snowDamp;
+    floodAdd = base * vec3( 0.86, 0.78, 0.60 ) * floodW * hFade * upCatch * snowDamp;
+    col += floodAdd;
   }
   // 四校区统一零闪烁「真实建筑玻璃光学：上方映天 × 下方映对面建筑与树影」着色器：
   // 1) 真实光线高度交汇（rayHitY = vPxWPos.y + effReflY * 42m）：
@@ -291,6 +437,7 @@ vec3 pxToon( vec3 pbr, vec3 albedo, vec3 n, vec3 emissive, vec3 viewPos ) {
   // uGlassMode: 1.0 = 建筑立面窗墙/幕墙；2.0 = 玻璃金字塔/天窗/入口雨棚（0 额外 DrawCall / 0 闪烁 / 全端稳锁 60 FPS）
   #ifdef PX_ENABLE_GLASS
   if ( uGlassMode > 0.5 && vPxWPos.x < 1050.0 && vPxWPos.y > 0.6 && vPxWPos.y < 140.0 ) {
+    isGlassPx = true;
     vec3 wN = normalize( vPxWNorm );
     vec3 toCam = cameraPosition - vPxWPos;
     float camDist = length( toCam );
@@ -457,7 +604,7 @@ vec3 pxToon( vec3 pbr, vec3 albedo, vec3 n, vec3 emissive, vec3 viewPos ) {
         lowerOppCol = mix( lowerOppCol, envLowSample, uGlassEnvMix * 0.28 );
       }
 
-      // 合成「上方是天 × 下方是对面建筑与树影」！
+      // 合成「上方是天 × 下方是对面建筑与树影」（极致纯叠加：100% 保持原优质清新玻璃色相，绝不压黑！）
       skyRefl = mix( lowerOppCol, upperSky, aboveSkyline );
 
       // (f) 镀膜滤色：高饱和蓝玻（如新主楼）让上方天光呈清亮晴空天蓝、下方对面建筑呈干净银冰蓝石带×深青蓝窗影（绝不发灰脏乱！）
@@ -521,11 +668,28 @@ vec3 pxToon( vec3 pbr, vec3 albedo, vec3 n, vec3 emissive, vec3 viewPos ) {
       // 物理玻璃反射融合：镀膜蓝玻清晰呈现「上方晴天×下方对面建筑」层次，深色凹窗克制保深沉，夜晚归零！
       float reflMin = mix( mix( 0.22, 0.14, deepFactor ), 0.42, coatedBlue );
       float reflMax = mix( mix( 0.54, 0.36, deepFactor ), 0.72, coatedBlue );
-      float glassFresnel = clamp( reflMin + ( reflMax - reflMin ) * pow( 1.0 - ndv, 1.85 ) + brightSkyBand * 0.12, 0.12, 0.78 );
+      float fresExp = 1.85;
+      vec3 glassBodyUse = glassDayCol;
+      if ( uUltraPbr > 0.5 ) {
+        // 极致真镜面玻璃 BRDF（不改原玻璃色！以极低粗糙度 F0 + 精确 Schlick Fresnel + 针尖级太阳高光呈现硬质水晶玻璃感！）
+        reflMin = mix( mix( 0.18, 0.14, deepFactor ), 0.38, coatedBlue );
+        reflMax = mix( mix( 0.82, 0.66, deepFactor ), 0.94, coatedBlue );
+        fresExp = 2.85;
+      }
+      float paneGlintVar = uUltraPbr > 0.5 ? ( 1.0 + paneToneJitter * 1.15 ) : 1.0;
+      float glassFresnel = clamp( ( reflMin + ( reflMax - reflMin ) * pow( clamp( 1.0 - ndv, 0.0, 1.0 ), fresExp ) + brightSkyBand * 0.16 ) * paneGlintVar, 0.10, 0.95 );
       float skyWeight = glassFresnel * reflTimeGate;
-      skyWeight *= mix( 1.0, 0.38, isLit * paneMask * nightGlowAmt );
+      skyWeight *= mix( 1.0, 0.32, isLit * paneMask * nightGlowAmt );
       vec3 skyGlaze = mix( skyRefl, skyRefl * mix( vec3( 0.78, 0.90, 1.04 ), vec3( 1.00, 0.88, 0.80 ), uSunsetFactor ), deepFactor * 0.34 );
-      vec3 glassComp = mix( glassDayCol, skyGlaze, skyWeight );
+      if ( uUltraPbr > 0.5 ) {
+        // 针尖级硬质镜面玻璃太阳反光高光（pow 190 锐利镜光 + 轻微宽散光晕）
+        vec3 gSunDir = normalize( uSunDir );
+        vec3 gHalf = normalize( gSunDir + wV );
+        float gDot = max( dot( wN, gHalf ), 0.0001 );
+        float gSpec = ( pow( gDot, 190.0 ) * 1.85 + pow( gDot, 36.0 ) * 0.22 ) * reflTimeGate * smSoft;
+        skyGlaze += mix( vec3( 1.25, 1.22, 1.14 ), vec3( 1.75, 1.12, 0.64 ), uSunsetFactor ) * gSpec;
+      }
+      vec3 glassComp = mix( glassBodyUse, skyGlaze, skyWeight );
       float sillGlint = smoothstep( 0.18, 0.06, wFrac.y ) * smoothstep( 0.0, 0.05, wFrac.y ) * intFade * reflTimeGate * 0.06;
       glassComp += skyGlaze * sillGlint;
 
@@ -584,6 +748,42 @@ vec3 pxToon( vec3 pbr, vec3 albedo, vec3 n, vec3 emissive, vec3 viewPos ) {
   #endif
   col += emissive;
   if ( uPxMix >= 0.995 ) return col;
+  if ( uUltraPbr > 0.5 ) {
+    // 极致动画电影 PBR 光影：保留建筑光学玻璃倒影/亮窗、积雪覆盖与操场夜灯，
+    // 主体全面释放真 PBR 太阳光照 + 零重编译解析式 HDR 天空 IBL 与低角度 GGX 掠射高光带！
+    if ( isGlassPx ) {
+      return mix( pbr, col, 0.90 );
+    }
+    vec3 ultraIbl = vec3( 0.0 );
+    float bldgGroundAO = 1.0;
+    #ifdef PX_HAS_WORLD_SNOW
+    if ( vPxWPos.x < 1050.0 ) {
+      // 使用经过 normal_fragment_maps 碎石/石材法线扰动后的真实世界法线，让柏油路与干挂花岗岩的高光全部具备微凹凸颗粒质感！
+      vec3 pertWN = normalize( n * mat3( viewMatrix ) );
+      ultraIbl = pxEvalUltraIbl( vPxWPos, pertWN, albedo, roughF, metalF, smSoft );
+      // 建筑立面纯物理承托微影（移除所有涂抹颜色的暗纹，石材分缝全部交给 normal_fragment_maps 真法线反射呈现！）
+      float isVertWall = 1.0 - smoothstep( 0.35, 0.72, abs( vPxWNorm.y ) );
+      if ( isVertWall > 0.15 && roughF > 0.48 ) {
+        float lowBaseAO = 1.0 - smoothstep( 0.0, 1.8, vPxWPos.y );
+        bldgGroundAO = clamp( 1.0 - isVertWall * lowBaseAO * 0.065 * uDayFactor, 0.92, 1.0 );
+      }
+    }
+    #endif
+    vec3 filmPbr = ( pbr + ultraIbl ) * bldgGroundAO + floodAdd + skyFill * ( 0.30 * uDayFactor ) + termScatter * ( 0.30 * uDayFactor );
+    // 电影级分层阴影叠加：清透冷蓝阴影润色 + 4096 斑驳树影/建筑影暖金半影散射边（保持画面通透明亮不发暗！）
+    float castSh = ( 1.0 - smSoft ) * uDayFactor;
+    float shRatio = max( castSh, ( 1.0 - kMask ) * 0.68 * uDayFactor );
+    vec3 coolFilmShadow = mix( vec3( 0.88, 0.94, 1.10 ), vec3( 0.86, 0.84, 1.14 ), uSunsetFactor );
+    filmPbr *= mix( vec3( 1.0 ), coolFilmShadow * mix( 0.92, 0.88, uSunsetFactor ), shRatio * 0.42 );
+    float penumbra = 4.0 * smSoft * ( 1.0 - smSoft ) * uDayFactor;
+    vec3 penumbraGlow = mix( vec3( 0.055, 0.052, 0.022 ), vec3( 0.185, 0.095, 0.026 ), uSunsetFactor );
+    filmPbr += albedo * penumbraGlow * penumbra;
+    // 夜景压低非发光草坪/大地面环境底亮，凸显建筑暖金亮窗与路灯
+    float isNightGnd = ( 1.0 - uDayFactor ) * smoothstep( 0.03, 0.14, albedo.g - max( albedo.r, albedo.b ) );
+    filmPbr *= mix( 1.0, 0.48, isNightGnd );
+    float effMix = max( uPxMix, snowCov * 0.86 );
+    return mix( filmPbr, col, clamp( effMix, 0.0, 1.0 ) );
+  }
   return mix( pbr, col, uPxMix );
 }
 `;
@@ -603,13 +803,17 @@ function patchToon(mat) {
   // 凡开启 transparent、alphaMap 或 alphaTest 的材质（围网/球网/玻璃/透底标牌等），
   // 绝不可强行覆盖 gl_FragColor.a = 1.0，否则贴图透明镂空洞会被刷成不透明纯黑墙
   const transparent = !!mat.transparent || !!mat.alphaMap || (mat.alphaTest ?? 0) > 0;
-  // 0.25 = 小型载具（自行车/电瓶车：置于植物 0.60 下方，彻底杜绝 MSAA 硬件抗锯齿在树冠 0.60 与建筑 1.00 交界处混出误判！）
+  // 0.25 = 小型载具（自行车/电瓶车：置于植物 0.60 下方，避免与结构混出误判）
+  // 0.86 = 极细建筑线脚/窗梃/斜撑/高精度微构件/动森叶缘（置于植物 0.80 与结构 0.93 之间，MSAA 与 1.00 混合永落 [0.86, 1.00]，0% 撞入 isBike/isHedge/foliage！）
   const isBike = !transparent && mat.userData?._pxOutlineClass === 'bike';
+  const isFine = !transparent && mat.userData?._pxOutlineClass === 'fine_detail';
   const alphaStmt = transparent
     ? ''
-    : (isBike
-      ? 'if ( uPxPass > 0.5 ) gl_FragColor.a = 0.25; else if ( uPxMix > 0.01 ) gl_FragColor.a = 1.0;'
-      : 'if ( uPxMix > 0.01 ) gl_FragColor.a = 1.0;');
+    : (isFine
+      ? 'if ( uPxPass > 0.5 ) gl_FragColor.a = 0.86; else if ( uPxMix > 0.01 ) gl_FragColor.a = 1.0;'
+      : (isBike
+        ? 'if ( uPxPass > 0.5 ) gl_FragColor.a = 0.25; else if ( uPxMix > 0.01 ) gl_FragColor.a = 1.0;'
+        : 'if ( uPxMix > 0.01 ) gl_FragColor.a = 1.0;'));
   const prev = mat.onBeforeCompile;
   mat.onBeforeCompile = (shader, renderer) => {
     if (typeof prev === 'function') prev.call(mat, shader, renderer);
@@ -636,10 +840,80 @@ function patchToon(mat) {
       fs = definesPrefix + fs;
     }
     fs = fs.replace('#include <shadowmap_pars_fragment>', '#include <shadowmap_pars_fragment>\n' + PX_FRAG_PARS);
+    const isCustomAsphalt = fs.includes('uAsphGritTex');
+    const isCustomHedge = fs.includes('uHedgeUltraPbr');
+    const isCustomLawn = fs.includes('uLawnUltraPbr');
+    // 极致动画电影 PBR 微表面粗糙度与建筑石材凹凸法线层次（零额外 DrawCall、零静态合批拆分、普通/优质 uUltraPbr=0 完全零开销）：
+    // ① 垂直外墙（新主楼干挂花岗岩/砖石墙/柱廊）：干挂板块微光泽差 + 花岗岩矿物颗粒法线微凹凸；
+    // ② 水平广场花岗岩/人行道：火烧面石粒凹凸法线 + 温润石光；③ 金属窗框/车漆：锐利清漆丝光！
+    if (!isGlass && !isCustomAsphalt && !isCustomHedge && !isCustomLawn && fs.includes('#include <roughnessmap_fragment>') && fs.includes('PX_HAS_WORLD_SNOW')) {
+      fs = fs.replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+        if ( uUltraPbr > 0.5 && vPxWPos.x < 1050.0 ) {
+          vec3 _upN = normalize( vPxWNorm );
+          float _isUpSurf = smoothstep( 0.70, 0.92, _upN.y );
+          float _isVertSurf = 1.0 - smoothstep( 0.35, 0.72, abs( _upN.y ) );
+          float _isGreenVeg = smoothstep( 0.04, 0.16, diffuseColor.g - max( diffuseColor.r, diffuseColor.b ) );
+          vec2 _surfUv = _isUpSurf > 0.5 ? vPxWPos.xz : ( abs( _upN.x ) > abs( _upN.z ) ? vPxWPos.zy : vPxWPos.xy );
+          float _fwSurf = max( length( fwidth( _surfUv ) ), 0.004 );
+          float _nearSurf = 1.0 - smoothstep( 0.06, 0.34, _fwSurf );
+          if ( _isUpSurf > 0.15 && _isGreenVeg < 0.35 && roughnessFactor > 0.60 ) {
+            float _sPat = pxSnowNoise2( vPxWPos.xz * 0.24 + vec2( 3.7, -8.1 ) ) * 0.65
+                        + pxSnowNoise2( vPxWPos.xz * 0.85 + vec2( -11.4, 5.2 ) ) * 0.35;
+            float _stoneG = texture2D( uUltraStoneNormTex, vPxWPos.xz * 0.55 ).b;
+            float _targetR = mix( 0.68, mix( 0.52, 0.82, clamp( _sPat * 0.62 + _stoneG * 0.38, 0.0, 1.0 ) ), _nearSurf );
+            roughnessFactor = mix( roughnessFactor, min( roughnessFactor, _targetR ), _isUpSurf * ( 1.0 - _isGreenVeg ) * 0.85 );
+          } else if ( _isVertSurf > 0.25 && _isGreenVeg < 0.35 && roughnessFactor > 0.58 ) {
+            // 建筑干挂石材立面：每块 1.2m×0.9m 石板呈现自然抛光微差 + 细石粒粗糙度起伏
+            vec2 _panelId = floor( vec2( _surfUv.x / 1.20, _surfUv.y / 0.90 ) );
+            float _panelVar = pxSnowHash2( _panelId + vec2( 19.3, 47.1 ) );
+            float _stoneG = texture2D( uUltraStoneNormTex, _surfUv * 0.46 ).b;
+            float _wallR = mix( 0.56, 0.84, clamp( _panelVar * 0.55 + _stoneG * 0.45, 0.0, 1.0 ) );
+            roughnessFactor = mix( roughnessFactor, _wallR, _isVertSurf * _nearSurf * 0.78 );
+          } else if ( roughnessFactor < 0.55 ) {
+            roughnessFactor = max( 0.14, roughnessFactor * 0.82 );
+          }
+        }`
+      );
+    }
+    if (!isGlass && !isCustomAsphalt && !isCustomHedge && !isCustomLawn && fs.includes('#include <normal_fragment_maps>') && fs.includes('PX_HAS_WORLD_SNOW')) {
+      fs = fs.replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+        if ( uUltraPbr > 0.5 && vPxWPos.x < 1050.0 ) {
+          vec3 _snBase = normalize( vPxWNorm );
+          float _snGreen = smoothstep( 0.04, 0.16, diffuseColor.g - max( diffuseColor.r, diffuseColor.b ) );
+          if ( _snGreen < 0.35 && roughnessFactor > 0.50 ) {
+            vec3 _snAbs = abs( _snBase );
+            vec2 _snUv = _snAbs.y > 0.65 ? vPxWPos.xz : ( _snAbs.x > _snAbs.z ? vPxWPos.zy : vPxWPos.xy );
+            float _snFw = max( length( fwidth( _snUv ) ), 0.004 );
+            float _snFade = 1.0 - smoothstep( 0.04, 0.28, _snFw );
+            if ( _snFade > 0.01 ) {
+              vec2 _gN = ( texture2D( uUltraStoneNormTex, _snUv * 0.48 ).rg * 2.0 - 1.0 ) * 0.22;
+              // 干挂石材微缝凹凸梯度（仅建筑立面生效，1.2m×0.9m 模数极轻缝边立体高光！）
+              if ( _snAbs.y < 0.55 ) {
+                vec2 _pf = fract( vec2( _snUv.x / 1.20, _snUv.y / 0.90 ) );
+                float _sx = ( smoothstep( 0.04, 0.0, _pf.x ) - smoothstep( 0.96, 1.0, _pf.x ) ) * 0.26;
+                float _sy = ( smoothstep( 0.05, 0.0, _pf.y ) - smoothstep( 0.95, 1.0, _pf.y ) ) * 0.26;
+                _gN += vec2( _sx, _sy ) * ( 1.0 - smoothstep( 0.03, 0.16, _snFw ) );
+              }
+              vec3 _wTanU = _snAbs.y > 0.65 ? vec3( 1.0, 0.0, 0.0 ) : ( _snAbs.x > _snAbs.z ? vec3( 0.0, 0.0, 1.0 ) : vec3( 1.0, 0.0, 0.0 ) );
+              vec3 _wTanV = _snAbs.y > 0.65 ? vec3( 0.0, 0.0, 1.0 ) : vec3( 0.0, 1.0, 0.0 );
+              vec3 _wPertS = normalize( _snBase + ( _wTanU * _gN.x + _wTanV * _gN.y ) * _snFade );
+              vec3 _vPertS = normalize( ( viewMatrix * vec4( _wPertS, 0.0 ) ).xyz );
+              normal = normalize( mix( normal, _vPertS, 0.72 * _snFade ) );
+            }
+          }
+        }`
+      );
+    }
     const emissive = fs.includes('totalEmissiveRadiance') ? 'totalEmissiveRadiance' : 'vec3( 0.0 )';
     // 零画质损提速：默认 normal/high 档 uPxMix == 1.0，直接用 uniform 分支跳过 Three.js 原生 PBR/Lambert/Phong 光照块与重复的第一次 5-tap 阴影采样，
     // 仅在 ultra 混合模式（uPxMix = 0.36）或直出模式（uPxMix = 0）执行原生 PBR；画面 100% 逐像素等价！
-    const lightTag = fs.includes('#include <lights_physical_fragment>')
+    const hasPbrRM = fs.includes('#include <lights_physical_fragment>');
+    const rmArgs = hasPbrRM ? 'roughnessFactor, metalnessFactor' : '0.85, 0.0';
+    const lightTag = hasPbrRM
       ? '#include <lights_physical_fragment>'
       : (fs.includes('#include <lights_lambert_fragment>')
         ? '#include <lights_lambert_fragment>'
@@ -656,14 +930,14 @@ function patchToon(mat) {
         + 'vec3 outgoingLight = vec3( 0.0 );\nif ( uPxMix < 0.995 ) {\n'
         + patchedMid
         + '}\nvec3 geometryNormal = normal;\n'
-        + `outgoingLight = pxToon( outgoingLight, diffuseColor.rgb, normal, ${emissive}, vViewPosition );\n`
+        + `outgoingLight = pxToon( outgoingLight, diffuseColor.rgb, normal, ${emissive}, vViewPosition, ${rmArgs} );\n`
         + '#include <opaque_fragment>\n'
         + alphaStmt
         + fs.slice(opaqueIdx + '#include <opaque_fragment>'.length);
     } else {
       fs = fs.replace(
         '#include <opaque_fragment>',
-        `outgoingLight = pxToon( outgoingLight, diffuseColor.rgb, normal, ${emissive}, vViewPosition );
+        `outgoingLight = pxToon( outgoingLight, diffuseColor.rgb, normal, ${emissive}, vViewPosition, ${rmArgs} );
 #include <opaque_fragment>
 ${alphaStmt}`
       );
@@ -673,7 +947,7 @@ ${alphaStmt}`
   wrapCacheKey(mat, prev, (m) => {
     const ud = m?.userData;
     const hasGlass = !!(ud && (ud._isSkylightGlass || ud._archGlassPreset || ud._isWindowGlass));
-    const base = transparent ? '|pxToonT9' : (isBike ? '|pxToonBike6' : '|pxToon8');
+    const base = transparent ? '|pxToonT10' : (isFine ? '|pxToonFine2' : (isBike ? '|pxToonBike7' : '|pxToon9'));
     return `${base}${hasGlass ? 'G' : ''}`;
   });
   mat.userData._pxShade = 'toon';
@@ -749,9 +1023,10 @@ export function applyCampusPixelShading(root) {
   return stats;
 }
 
-export function setPixelShadingMix(on, usePass = on) {
+export function setPixelShadingMix(on, usePass = on, ultraPbr = false) {
   PIXEL_SHADING_UNIFORMS.uPxMix.value = typeof on === 'number' ? on : (on ? 1.0 : 0.0);
   PIXEL_SHADING_UNIFORMS.uPxPass.value = usePass ? 1.0 : 0.0;
+  PIXEL_SHADING_UNIFORMS.uUltraPbr.value = ultraPbr ? 1.0 : 0.0;
 }
 
 /**
@@ -780,6 +1055,10 @@ export function createCampusGlassEnvBaker(renderer, scene, options = {}) {
   let activeFaceIdx = -1;
   let activeBakeT0 = 0;
   let activeBakeKey = '';
+  let compilePending = false;
+  let compileReady = false;
+  let compileStartedAt = 0;
+  let compileGen = 0;
 
   function ensureTarget() {
     if (cubeRT && cubeCam) return true;
@@ -929,33 +1208,82 @@ export function createCampusGlassEnvBaker(renderer, scene, options = {}) {
     pending = true;
   }
 
-  // 分帧渐进烘焙（每帧仅渲染 1 个立方体面，~1.2ms/帧，彻底消除首帧 GPU TDR 丢上下文与低端机顿挫！）
+  function ensureCompiledAsync(now) {
+    if (compileReady) return true;
+    if (typeof renderer.compileAsync !== 'function') {
+      compileReady = true;
+      return true;
+    }
+    if (compilePending) {
+      if ((now - compileStartedAt) < 4500) return false;
+      compilePending = false;
+      compileReady = true;
+      return true;
+    }
+    if (!ensureTarget()) return false;
+    const gen = ++compileGen;
+    compilePending = true;
+    compileStartedAt = now;
+    const prevRT = renderer.getRenderTarget();
+    const prevCubeFace = renderer.getActiveCubeFace ? renderer.getActiveCubeFace() : 0;
+    const prevMipLevel = renderer.getActiveMipmapLevel ? renderer.getActiveMipmapLevel() : 0;
+    const prevPxPass = PIXEL_SHADING_UNIFORMS.uPxPass.value;
+    const prevEnvMap = PIXEL_SHADING_UNIFORMS.uGlassEnvMap.value;
+    const prevEnvMix = PIXEL_SHADING_UNIFORMS.uGlassEnvMix.value;
+    try {
+      PIXEL_SHADING_UNIFORMS.uGlassEnvMix.value = 0.0;
+      PIXEL_SHADING_UNIFORMS.uGlassEnvMap.value = _DUMMY_GLASS_ENV_TEX;
+      PIXEL_SHADING_UNIFORMS.uPxPass.value = 0.0;
+      const c = PIXEL_SHADING_UNIFORMS.uGlassEnvCenter.value;
+      cubeCam.position.set(c.x, c.y, c.z);
+      cubeCam.updateMatrixWorld(true);
+      renderer.setRenderTarget(cubeRT, 0, 0);
+      renderer.compileAsync(scene, cubeCam.children[0]).then(
+        () => { if (gen === compileGen) { compilePending = false; compileReady = true; } },
+        () => { if (gen === compileGen) { compilePending = false; compileReady = true; } }
+      );
+    } catch {
+      if (gen === compileGen) { compilePending = false; compileReady = true; }
+    } finally {
+      PIXEL_SHADING_UNIFORMS.uPxPass.value = prevPxPass;
+      PIXEL_SHADING_UNIFORMS.uGlassEnvMap.value = prevEnvMap;
+      PIXEL_SHADING_UNIFORMS.uGlassEnvMix.value = prevEnvMix;
+      renderer.setRenderTarget(prevRT, prevCubeFace, prevMipLevel);
+    }
+    return false;
+  }
+
+  // 分帧渐进烘焙（每帧仅渲染 1 个立方体面，且先并行异步 compileAsync 预编译新材质，彻底消除首帧/流式挂载后的 getProgramInfoLog 主线程卡死！）
   function consumePending(getCfgFn) {
     if (!pending && activeFaceIdx < 0) return false;
     const gl = renderer?.getContext?.();
     if (!gl || gl.isContextLost?.()) return false;
 
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
     if (activeFaceIdx < 0) {
-      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
       if (now < pendingDueAt) return false;
-      const force = pendingForce;
-      pending = false;
-      pendingForce = false;
       const cfg = typeof getCfgFn === 'function' ? getCfgFn() : {};
       const timePreset = cfg.timePreset || '';
       const isNight = timePreset === 'night' || PIXEL_SHADING_UNIFORMS.uDayFactor.value < 0.08;
       if (isNight) {
+        pending = false;
+        pendingForce = false;
         PIXEL_SHADING_UNIFORMS.uGlassEnvMix.value = 0.0;
         return true;
       }
       if (!ensureTarget()) return false;
       applyBoxUniforms(cfg.center, cfg.boxHalf);
       const cacheKey = cfg.cacheKey ? String(cfg.cacheKey) : '';
-      if (!force && !cfg.force && hasValidBake && cacheKey && cacheKey === lastBakedKey) {
+      if (!pendingForce && !cfg.force && hasValidBake && cacheKey && cacheKey === lastBakedKey) {
+        pending = false;
+        pendingForce = false;
         PIXEL_SHADING_UNIFORMS.uGlassEnvMap.value = cubeRT.texture;
         PIXEL_SHADING_UNIFORMS.uGlassEnvMix.value = 1.0;
         return true;
       }
+      if (!ensureCompiledAsync(now)) return false;
+      pending = false;
+      pendingForce = false;
       activeFaceIdx = 0;
       activeBakeT0 = now;
       activeBakeKey = cacheKey;
@@ -973,10 +1301,11 @@ export function createCampusGlassEnvBaker(renderer, scene, options = {}) {
       return true;
     }
     // 若烘焙中途再次请求重烘，从第 0 面重新开始
-    if (pending && (typeof performance !== 'undefined' ? performance.now() : Date.now()) >= pendingDueAt) {
+    if (pending && now >= pendingDueAt) {
       activeFaceIdx = -1;
       return consumePending(getCfgFn);
     }
+    if (!ensureCompiledAsync(now)) return false;
     const f = activeFaceIdx;
     const ok = renderCubeFaces(cfg, f, f);
     if (!ok) { activeFaceIdx = -1; return false; }
@@ -994,10 +1323,18 @@ export function createCampusGlassEnvBaker(renderer, scene, options = {}) {
     return true;
   }
 
+  function markSceneDirty() {
+    if (!pending && activeFaceIdx < 0 && hasValidBake) return;
+    compileReady = false;
+    compilePending = false;
+    compileGen++;
+  }
+
   function invalidate() {
     hasValidBake = false;
     lastBakedKey = '';
     activeFaceIdx = -1;
+    markSceneDirty();
     PIXEL_SHADING_UNIFORMS.uGlassEnvMix.value = 0.0;
     PIXEL_SHADING_UNIFORMS.uGlassEnvMap.value = _DUMMY_GLASS_ENV_TEX;
   }
@@ -1024,5 +1361,5 @@ export function createCampusGlassEnvBaker(renderer, scene, options = {}) {
     cubeCam = null;
   }
 
-  return { bake, requestBake, consumePending, invalidate, getStats, dispose };
+  return { bake, requestBake, consumePending, markSceneDirty, invalidate, getStats, dispose };
 }

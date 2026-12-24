@@ -1,4 +1,7 @@
+export * from './pixel-face-rig.js';
+export * from './pixel-rig-motion.js';
 export * from './pixel-human-skin.js';
+export * from './pixel-diy-creator.js';
 export * from './wardrobe-catalog.js';
 export * from './character.js';
 export * from './campus-wardrobe-ui.js';
@@ -7,4 +10,5 @@ export * from './nekketsu-3d-expressions.js';
 export * from './campus-emote-fx.js';
 export * from './campus-pedestrians.js';
 export * from './campus-npc-dialogue.js';
+export * from './generic-seat-interact.js';
 export * from './pixel-identity.js';

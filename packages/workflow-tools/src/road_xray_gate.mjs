@@ -66,7 +66,7 @@ const SCENE_MICRO_XRAY_FN = `(function auditSceneMicroXRay(zoneBox) {
   const toGX = (wx) => Math.floor((wx - minX) / CELL);
   const toGZ = (wz) => Math.floor((wz - minZ) / CELL);
 
-  const ignoreObjRe = /ghibli|sky|cloud|snow|player|npc|pedestrian|shadow|outline|marker|decal|ring|cursor|highlight|bike|scooter|car|vehicle|tree|canopy|leaf|leaves|trunk|foliage|lamp|light|bench|trash|bin|sign|flag|pole|bollard|fence|net|hoop|goal|marking|zebra|crosswalk|dash|stripe|arrow/i;
+  const ignoreObjRe = /ghibli|sky|cloud|snow|player|npc|pedestrian|shadow|outline|marker|decal|ring|cursor|highlight|bike|scooter|car|vehicle|tree|canopy|leaf|leaves|trunk|foliage|lamp|light|bench|trash|bin|sign|flag|pole|bollard|fence|net|hoop|goal|marking|zebra|crosswalk|dash|stripe|arrow|BasePlate|OutsideGround|Backdrop|WaterBed/i;
   const isIgnored = (obj) => {
     let p = obj;
     while (p) {

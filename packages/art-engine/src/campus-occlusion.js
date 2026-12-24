@@ -43,7 +43,7 @@ export function initCampusBuildingOcclusion(scene, { campusRoot, playgroundRoot 
   matOuterEdge.userData.noPixelShade = true;
 
   const GROUND_NAME_RE = /ground|road|asphalt|plaza|lawn|grass|water|pond|lake|curb|sidewalk|track|field|turf|bridge|sunken|shadow|line|mark|parking|fence|gate_bar/i;
-  const SKIP_GROUP_RE = /^(CampusTrees|Zone_ZhixingNorth_Interior|Zone_Dorm7_Interior_1F_7F|Zone_CampusCars|Zone_CampusBikes|Campus_Unified_Bikes|Online_Remote_Players|Player_Root|West_Grandstand|Teleport_Beam_VFX)|(Bikes|Scooters)$/i;
+  const SKIP_GROUP_RE = /^(CampusTrees|Campus_Static_Batches|Campus_Static_Batches_Interior|Zone_ZhixingNorth_Interior|Zone_Dorm7_Interior_1F_7F|Zone_CampusCars|Zone_CampusBikes|Campus_Unified_Bikes|Online_Remote_Players|Player_Root|West_Grandstand|Teleport_Beam_VFX)|(Bikes|Scooters)$/i;
 
   function isSkippedAncestry(obj) {
     let cur = obj;
@@ -87,7 +87,12 @@ export function initCampusBuildingOcclusion(scene, { campusRoot, playgroundRoot 
     );
   }
 
-  const roots = [campusRoot, playgroundRoot].filter(Boolean);
+  const allClusters = [];
+  const allLinkedUnits = [];
+
+  function ingestRoots(inputRoots, { treatRootAsZone = false } = {}) {
+  const roots = (Array.isArray(inputRoots) ? inputRoots : [inputRoots]).filter(Boolean);
+  if (!roots.length) return { clusters: [], linkedUnits: [] };
   for (const r of roots) r.updateMatrixWorld(true);
 
   const candidateItems = [];
@@ -102,13 +107,13 @@ export function initCampusBuildingOcclusion(scene, { campusRoot, playgroundRoot 
       if (isFoliageMat(obj.material)) return;
       if (obj.name && GROUND_NAME_RE.test(obj.name)) return;
 
-      const zoneObj = getTopZoneObj(obj, r);
+      const zoneObj = treatRootAsZone ? r : getTopZoneObj(obj, r);
 
       if (obj.isInstancedMesh) {
         if (!obj.geometry || !obj.count) return;
         if (!obj.geometry.boundingBox) obj.geometry.computeBoundingBox();
         if (!obj.geometry.boundingBox) return;
-        candidateInstMeshes.push({ mesh: obj, zoneObj, isRootDirect: obj.parent === r });
+        candidateInstMeshes.push({ mesh: obj, zoneObj, isRootDirect: !treatRootAsZone && obj.parent === r });
         return;
       }
 
@@ -118,7 +123,7 @@ export function initCampusBuildingOcclusion(scene, { campusRoot, playgroundRoot 
       tmpBox.copy(obj.geometry.boundingBox).applyMatrix4(obj.matrixWorld);
 
       if (tmpBox.isEmpty()) return;
-      if (tmpBox.min.x > 1200) return; // 跳过独立室内空间（如物美地下室 x=1280、知行室内 x=1600+）
+      if (tmpBox.min.x > 1200) return; // 跳过独立室内空间（如生活服务配套地下室 x=1280、知行室内 x=1600）
 
       const sx = tmpBox.max.x - tmpBox.min.x;
       const sy = tmpBox.max.y - tmpBox.min.y;
@@ -857,7 +862,7 @@ export function initCampusBuildingOcclusion(scene, { campusRoot, playgroundRoot 
     }
   }
 
-  // 收录所有 InstancedMesh（窗户玻璃、窗框、分格缝、空调外机、百叶、飞椽、立柱）的逐实例精确归属
+  // 收录所有 InstancedMesh（窗户玻璃、窗框、分格缝、建筑外观构件、百叶、飞椽、立柱）的逐实例精确归属
   {
     const instMat = new THREE.Matrix4();
     const worldMat = new THREE.Matrix4();
@@ -994,7 +999,7 @@ export function initCampusBuildingOcclusion(scene, { campusRoot, playgroundRoot 
         if (!targetClusters.length) continue;
 
         linkedUnits.push({
-          name: grp.name || `LinkedUnit_${linkedUnits.length}`,
+          name: grp.name || `LinkedUnit_${allLinkedUnits.length + linkedUnits.length}`,
           zoneObj,
           group: grp,
           allMeshes,
@@ -1004,6 +1009,21 @@ export function initCampusBuildingOcclusion(scene, { campusRoot, playgroundRoot 
       }
     }
   }
+
+  for (let i = 0; i < clusters.length; i++) {
+    allClusters.push(clusters[i]);
+    const g = ensureOuterGhost(clusters[i]);
+    if (g) g.visible = false;
+  }
+  for (let i = 0; i < linkedUnits.length; i++) {
+    allLinkedUnits.push(linkedUnits[i]);
+  }
+  _lastPx = 1e9;
+  return { clusters, linkedUnits };
+  }
+
+  const clusters = allClusters;
+  const linkedUnits = allLinkedUnits;
 
   // =========================================================================
   // 第四步：构建纯净外轮廓半透明壳 + 外棱线（支持真庭院中空洞，零内部体块分割线与零底座）
@@ -1317,11 +1337,8 @@ export function initCampusBuildingOcclusion(scene, { campusRoot, playgroundRoot 
     return changed;
   }
 
-  // 启动阶段一次性预构建全部 68 栋建筑的虚影外壳几何体（初始隐藏），彻底杜绝传送或首次靠近大建筑时主线程运行 ExtrudeGeometry 卡顿
-  for (let i = 0; i < clusters.length; i++) {
-    const g = ensureOuterGhost(clusters[i]);
-    if (g) g.visible = false;
-  }
+  // 启动阶段一次性构建首屏可见建筑的遮挡簇与虚影外壳几何体（后续流式挂载分区通过 appendRoots 在合批前增量追加）
+  ingestRoots([campusRoot, playgroundRoot]);
 
   function getBuildingFootprints() {
     const out = [];
@@ -1346,12 +1363,13 @@ export function initCampusBuildingOcclusion(scene, { campusRoot, playgroundRoot 
       if (cl.faded) {
         try { setClusterFaded(cl, false, performance.now(), 0, true); } catch {}
       }
-      if (cl.ghostGroup) {
-        cl.ghostGroup.traverse((obj) => {
+      if (cl.outerGhostGroup) {
+        cl.outerGhostGroup.traverse((obj) => {
           if (obj.geometry) {
             try { obj.geometry.dispose(); } catch {}
           }
         });
+        cl.outerGhostGroup = null;
       }
     }
     if (outlineRoot.parent) outlineRoot.parent.remove(outlineRoot);
@@ -1359,7 +1377,8 @@ export function initCampusBuildingOcclusion(scene, { campusRoot, playgroundRoot 
     try { matOuterFill.dispose(); } catch {}
     try { matOuterEdge.dispose(); } catch {}
     clusters.length = 0;
+    linkedUnits.length = 0;
   }
 
-  return { update, clusters, linkedUnits, getBuildingFootprints, dispose };
+  return { update, appendRoots: ingestRoots, clusters, linkedUnits, getBuildingFootprints, dispose };
 }

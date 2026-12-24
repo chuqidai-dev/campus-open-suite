@@ -20,6 +20,8 @@ import {
   CAMPUS_ASPHALT_MAT,
   CAMPUS_CURB_GRAY_MAT,
   CAMPUS_HEDGE_MAT,
+  XYL_ROAD_MARKING_WHITE_MAT,
+  XYL_ROAD_MARKING_YELLOW_MAT,
 } from './campus-materials.js';
 
 // 语义类别编码（高优先级覆盖低优先级）
@@ -640,15 +642,44 @@ export function rasterizeSitePlan(plan, { cutoutWater = false, skipRgba = false 
   grid.fill(baseCls);
 
   // 逐图层严格按序覆盖（后写覆盖先写 → 数学级零缝隙零重叠！）
+  // 若图层声明 filletJunctionR > 0（如园内人行小路），同步记录解析折线并构建局部亚像素连续 2D SDF 布尔并集（sminCircular 精确滚球圆角），
+  // 配合 Marching Squares 线性插值 t=d0/(d0-d1)，从数学根源实现 ±3mm 严格等宽 + C1 严密相切圆角 + 零两层错台！
+  let baseGrid = null;
+  const filletPaths = [];
+  let filletMaxR = 0;
+  let filletTargetCls = SITE_CLASS.PLAZA;
+  let fMinGX = gw, fMaxGX = -1, fMinGZ = gh, fMaxGZ = -1;
+
   for (const layer of (plan.layers || [])) {
     const cls = typeof layer.classId === 'number'
       ? layer.classId
       : (CLASS_NAME_MAP[String(layer.surface || '').toLowerCase()] ?? SITE_CLASS.VOID);
     if (!cls) continue;
 
+    const hasFilletJunc = layer.filletJunctionR && layer.filletJunctionR > 0.05;
+    if (hasFilletJunc && !baseGrid) {
+      baseGrid = new Uint8Array(grid);
+    }
+
     if (layer.kind === 'corridor' && Array.isArray(layer.pts) && layer.pts.length >= 2) {
-      const poly = strokePolylineToPolygonXZ(layer.pts, layer.width || 2.0, !!layer.capRound);
+      const srcPts = (layer.smoothSegs && layer.smoothSegs >= 4 && layer.pts.length >= 3)
+        ? sampleCatmullRomXZ(layer.pts, layer.smoothSegs, false)
+        : layer.pts;
+      const poly = strokePolylineToPolygonXZ(srcPts, layer.width || 2.0, !!layer.capRound);
       fillPolygonOnGrid(grid, gw, gh, b.minX, b.minZ, cell, poly, cls);
+      if (hasFilletJunc) {
+        filletMaxR = Math.max(filletMaxR, layer.filletJunctionR);
+        filletTargetCls = cls;
+        filletPaths.push({ pts: srcPts, hw: (layer.width || 2.0) * 0.5, rFillet: layer.filletJunctionR, capRound: !!layer.capRound });
+        for (const p of poly) {
+          const gx = Math.floor((p[0] - b.minX) / cell);
+          const gz = Math.floor((p[1] - b.minZ) / cell);
+          if (gx < fMinGX) fMinGX = gx;
+          if (gx > fMaxGX) fMaxGX = gx;
+          if (gz < fMinGZ) fMinGZ = gz;
+          if (gz > fMaxGZ) fMaxGZ = gz;
+        }
+      }
     } else if (layer.kind === 'rect') {
       const hw = (layer.w || 1) * 0.5, hd = (layer.d || 1) * 0.5;
       const raw = [
@@ -673,6 +704,142 @@ export function rasterizeSitePlan(plan, { cutoutWater = false, skipRgba = false 
       const poly = layer.filletR ? filletPolygonXZ(layer.pts, layer.filletR, 8) : layer.pts;
       fillPolygonOnGrid(grid, gw, gh, b.minX, b.minZ, cell, poly, cls);
     }
+  }
+
+  // 亚像素连续 2D SDF 布尔并集 + sminCircular 精确滚球圆角（±3mm 严格等宽，彻底杜绝像素宽窄波动与 Laplacian 收缩！）
+  let junctionSdf = null;
+  if (filletPaths.length > 0 && baseGrid && fMaxGX >= fMinGX) {
+    const padC = Math.max(4, Math.ceil((filletMaxR * 2.5 + 1.5) / cell));
+    const x0 = Math.max(0, fMinGX - padC);
+    const x1 = Math.min(gw - 1, fMaxGX + padC);
+    const z0 = Math.max(0, fMinGZ - padC);
+    const z1 = Math.min(gh - 1, fMaxGZ + padC);
+    const lw = x1 - x0 + 1;
+    const lh = z1 - z0 + 1;
+
+    const isBaseHard = (v) => (
+      v === SITE_CLASS.PLAZA || v === SITE_CLASS.SIDEWALK || v === SITE_CLASS.PLAZA_BRICK ||
+      v === SITE_CLASS.ASPHALT || v === SITE_CLASS.PARKING || v === SITE_CLASS.BUILDING_PAD
+    );
+    // 局部 baseGrid 有符号欧氏距离场 dBase（<0 硬地，>0 草坪；零等值线严格对齐半格中线 + 2 轮轻柔去锯齿）
+    const dOutFull = computeDistanceFieldM(baseGrid, gw, gh, cell, isBaseHard);
+    const dInFull = computeDistanceFieldM(baseGrid, gw, gh, cell, (v) => !isBaseHard(v));
+    let dBase = new Float32Array(lw * lh);
+    for (let lz = 0; lz < lh; lz++) {
+      const gRow = (z0 + lz) * gw + x0;
+      const lRow = lz * lw;
+      for (let lx = 0; lx < lw; lx++) {
+        const gi = gRow + lx;
+        dBase[lRow + lx] = isBaseHard(baseGrid[gi])
+          ? -(Math.max(0, dInFull[gi] - 0.5 * cell))
+          : Math.max(0, dOutFull[gi] - 0.5 * cell);
+      }
+    }
+    // 对基座距离场做 2 轮温和 3×3 滤波，消除 0.30m 栅格阶梯而不影响解析小路宽度
+    for (let pass = 0; pass < 2; pass++) {
+      const nxt = new Float32Array(dBase);
+      for (let lz = 1; lz < lh - 1; lz++) {
+        const row = lz * lw;
+        for (let lx = 1; lx < lw - 1; lx++) {
+          const i = row + lx;
+          nxt[i] = dBase[i] * 0.5 + (dBase[i - 1] + dBase[i + 1] + dBase[i - lw] + dBase[i + lw]) * 0.125;
+        }
+      }
+      dBase = nxt;
+    }
+
+    const sdf = new Float32Array(dBase);
+    const pathInfluence = new Uint8Array(lw * lh);
+
+    // 解析连续距离函数：每条曲径先各自算解析精确 SDF，再用 sminCircular 与已并集场做精确滚球圆角布尔并集！
+    const sminCircular = (a, bVal, r) => {
+      const ux = Math.max(r - a, 0);
+      const uy = Math.max(r - bVal, 0);
+      return Math.max(r, Math.min(a, bVal)) - Math.hypot(ux, uy);
+    };
+
+    for (const fp of filletPaths) {
+      const pts = fp.pts;
+      const nP = pts.length;
+      if (nP < 2) continue;
+      let pMinX = 1e9, pMaxX = -1e9, pMinZ = 1e9, pMaxZ = -1e9;
+      for (let i = 0; i < nP; i++) {
+        if (pts[i][0] < pMinX) pMinX = pts[i][0];
+        if (pts[i][0] > pMaxX) pMaxX = pts[i][0];
+        if (pts[i][1] < pMinZ) pMinZ = pts[i][1];
+        if (pts[i][1] > pMaxZ) pMaxZ = pts[i][1];
+      }
+      const padM = fp.hw + fp.rFillet + cell * 2.2;
+      const bx0 = Math.max(0, Math.floor((pMinX - padM - b.minX) / cell) - x0);
+      const bx1 = Math.min(lw - 1, Math.ceil((pMaxX + padM - b.minX) / cell) - x0);
+      const bz0 = Math.max(0, Math.floor((pMinZ - padM - b.minZ) / cell) - z0);
+      const bz1 = Math.min(lh - 1, Math.ceil((pMaxZ + padM - b.minZ) / cell) - z0);
+
+      // 起止端平切方向（仅 capRound=false 时裁剪出头圆帽）
+      const s0x = pts[1][0] - pts[0][0], s0z = pts[1][1] - pts[0][1], l0 = Math.hypot(s0x, s0z) || 1;
+      const u0x = s0x / l0, u0z = s0z / l0;
+      const s1x = pts[nP - 1][0] - pts[nP - 2][0], s1z = pts[nP - 1][1] - pts[nP - 2][1], l1 = Math.hypot(s1x, s1z) || 1;
+      const u1x = s1x / l1, u1z = s1z / l1;
+
+      // 预计算线段缓存
+      const segs = [];
+      for (let i = 0; i < nP - 1; i++) {
+        const ax = pts[i][0], az = pts[i][1], dx = pts[i + 1][0] - ax, dz = pts[i + 1][1] - az;
+        const l2 = dx * dx + dz * dz;
+        if (l2 > 1e-8) segs.push([ax, az, dx, dz, l2]);
+      }
+
+      const rF = fp.rFillet;
+      const infLim = rF + cell * 1.6;
+      for (let lz = bz0; lz <= bz1; lz++) {
+        const wz = b.minZ + (z0 + lz + 0.5) * cell;
+        const lRow = lz * lw;
+        for (let lx = bx0; lx <= bx1; lx++) {
+          const wx = b.minX + (x0 + lx + 0.5) * cell;
+          let minD2 = 1e18;
+          for (let k = 0; k < segs.length; k++) {
+            const sg = segs[k];
+            let t = ((wx - sg[0]) * sg[2] + (wz - sg[1]) * sg[3]) / sg[4];
+            if (t < 0) t = 0; else if (t > 1) t = 1;
+            const ex = wx - (sg[0] + t * sg[2]);
+            const ez = wz - (sg[1] + t * sg[3]);
+            const d2 = ex * ex + ez * ez;
+            if (d2 < minD2) minD2 = d2;
+          }
+          let dPath = Math.sqrt(minD2) - fp.hw;
+          if (!fp.capRound) {
+            const cStart = (pts[0][0] - wx) * u0x + (pts[0][1] - wz) * u0z;
+            const cEnd = (wx - pts[nP - 1][0]) * u1x + (wz - pts[nP - 1][1]) * u1z;
+            if (cStart > dPath) dPath = cStart;
+            if (cEnd > dPath) dPath = cEnd;
+          }
+          const idx = lRow + lx;
+          if (dPath < infLim) {
+            pathInfluence[idx] = 1;
+            sdf[idx] = sminCircular(sdf[idx], dPath, rF);
+          }
+        }
+      }
+    }
+
+    // 同步 grid 与连续 SDF 零等值线（仅在小路影响区内以连续 SDF 符号为准，保持广场/草岛/沥青/建筑原样）
+    for (let lz = 0; lz < lh; lz++) {
+      const lRow = lz * lw;
+      const gRow = (z0 + lz) * gw + x0;
+      for (let lx = 0; lx < lw; lx++) {
+        const idx = lRow + lx;
+        if (!pathInfluence[idx]) continue;
+        const gi = gRow + lx;
+        const curCls = grid[gi];
+        if (curCls === SITE_CLASS.LAWN && sdf[idx] <= 0) {
+          grid[gi] = filletTargetCls;
+        } else if (curCls === filletTargetCls && !isBaseHard(baseGrid[gi]) && sdf[idx] > 0) {
+          grid[gi] = SITE_CLASS.LAWN;
+        }
+      }
+    }
+
+    junctionSdf = { x0, z0, lw, lh, sdf, pathInfluence };
   }
 
   // 构建各类掩膜与自动路缘石轮廓（仅沿真实 沥青/泊车场 ∩ 非沥青 共享边界提取！）
@@ -753,6 +920,14 @@ export function rasterizeSitePlan(plan, { cutoutWater = false, skipRgba = false 
     }
   }
 
+  const sampleBaseAt = (x, z) => {
+    const gx = Math.floor((x - b.minX) / cell);
+    const gz = Math.floor((z - b.minZ) / cell);
+    if (gx < 0 || gx >= gw || gz < 0 || gz >= gh) return { cls: SITE_CLASS.VOID };
+    const i = gz * gw + gx;
+    return { cls: baseGrid ? baseGrid[i] : grid[i] };
+  };
+
   return {
     bounds: b,
     cell,
@@ -764,6 +939,8 @@ export function rasterizeSitePlan(plan, { cutoutWater = false, skipRgba = false 
     propResults,
     propViolations: propResults.filter((r) => !r.ok),
     sampleAt,
+    sampleBaseAt,
+    junctionSdf,
   };
 }
 
@@ -934,6 +1111,7 @@ export function extractClosedMaskContours(mask, gw, gh, minX, minZ, cell, {
   smoothPasses = 2,
   minArea = 0.08,
   pinGrid = null,
+  sdfField = null,
 } = {}) {
   const maxX = minX + gw * cell;
   const maxZ = minZ + gh * cell;
@@ -984,10 +1162,52 @@ export function extractClosedMaskContours(mask, gw, gh, minX, minZ, cell, {
   }
 
   const used = new Uint8Array(segs.length);
-  const clampW = ([gx, gz]) => [
-    Math.max(minX, Math.min(maxX, minX + (gx + 0.5) * cell)),
-    Math.max(minZ, Math.min(maxZ, minZ + (gz + 0.5) * cell)),
-  ];
+  const sampleSdfAtGrid = (gx, gz) => {
+    if (!sdfField) return null;
+    const lx = gx - sdfField.x0, lz = gz - sdfField.z0;
+    if (lx < 0 || lx >= sdfField.lw || lz < 0 || lz >= sdfField.lh) return null;
+    const idx = lz * sdfField.lw + lx;
+    if (!sdfField.pathInfluence[idx]) return null;
+    return sdfField.sdf[idx];
+  };
+  const clampW = ([gx, gz]) => {
+    // 亚像素连续 SDF 精确线性求根 t = d0 / (d0 - d1)（误差 < 3mm，彻底消灭 ±30cm 像素宽窄波动！）
+    if (sdfField) {
+      const isHoriz = Math.abs(gx - Math.floor(gx) - 0.5) < 0.1;
+      const isVert = Math.abs(gz - Math.floor(gz) - 0.5) < 0.1;
+      if (isHoriz && !isVert) {
+        const ix = Math.floor(gx), iz = Math.round(gz);
+        const d0 = sampleSdfAtGrid(ix, iz);
+        const d1 = sampleSdfAtGrid(ix + 1, iz);
+        if (d0 !== null && d1 !== null && (d0 <= 0) !== (d1 <= 0) && Math.abs(d0 - d1) > 1e-6) {
+          const t = Math.max(0.02, Math.min(0.98, d0 / (d0 - d1)));
+          const p = [
+            Math.max(minX, Math.min(maxX, minX + (ix + 0.5 + t) * cell)),
+            Math.max(minZ, Math.min(maxZ, minZ + (iz + 0.5) * cell)),
+          ];
+          p._sdfExact = true;
+          return p;
+        }
+      } else if (isVert && !isHoriz) {
+        const ix = Math.round(gx), iz = Math.floor(gz);
+        const d0 = sampleSdfAtGrid(ix, iz);
+        const d1 = sampleSdfAtGrid(ix, iz + 1);
+        if (d0 !== null && d1 !== null && (d0 <= 0) !== (d1 <= 0) && Math.abs(d0 - d1) > 1e-6) {
+          const t = Math.max(0.02, Math.min(0.98, d0 / (d0 - d1)));
+          const p = [
+            Math.max(minX, Math.min(maxX, minX + (ix + 0.5) * cell)),
+            Math.max(minZ, Math.min(maxZ, minZ + (iz + 0.5 + t) * cell)),
+          ];
+          p._sdfExact = true;
+          return p;
+        }
+      }
+    }
+    return [
+      Math.max(minX, Math.min(maxX, minX + (gx + 0.5) * cell)),
+      Math.max(minZ, Math.min(maxZ, minZ + (gz + 0.5) * cell)),
+    ];
+  };
   const isBorderPt = (p) => (
     Math.abs(p[0] - minX) <= cell * 0.55 || Math.abs(p[0] - maxX) <= cell * 0.55
     || Math.abs(p[1] - minZ) <= cell * 0.55 || Math.abs(p[1] - maxZ) <= cell * 0.55
@@ -1013,13 +1233,14 @@ export function extractClosedMaskContours(mask, gw, gh, minX, minZ, cell, {
     const kWin = Math.max(3, Math.round(1.0 / cell));
     const pinned = new Uint8Array(n);
     for (let i = 0; i < n; i++) {
-      if (isBorderPt(pts[i]) || isTripleJunctionPt(pts[i])) { pinned[i] = 1; continue; }
+      // 亚像素解析 SDF 顶点已精确到 ±2mm，锁死禁止被纯正向 Laplacian 收缩压窄弯道！
+      if (pts[i]._sdfExact || isBorderPt(pts[i]) || isTripleJunctionPt(pts[i])) { pinned[i] = 1; continue; }
       const a = pts[(i - kWin + n * 8) % n], b = pts[i], c = pts[(i + kWin) % n];
       const v1x = b[0] - a[0], v1z = b[1] - a[1], l1 = Math.hypot(v1x, v1z);
       const v2x = c[0] - b[0], v2z = c[1] - b[1], l2 = Math.hypot(v2x, v2z);
       if (l1 > 0.25 && l2 > 0.25) {
         const dot = Math.max(-1, Math.min(1, (v1x * v2x + v1z * v2z) / (l1 * l2)));
-        if (Math.acos(dot) > 1.01) pinned[i] = 1; // >58° 锐角锁死！
+        if (Math.acos(dot) > 1.15) pinned[i] = 1; // >66° 真实建筑直角锁死，R>=0.85m 滚球圆角与曲径自由顺滑！
       }
     }
     let cur = pts.map((p) => [p[0], p[1]]);
@@ -1571,23 +1792,55 @@ export function compileSitePlanToThree(parent, plan, {
       }
     }
 
-    // 2B) 清晰矢量道路标线（白斑马线 / 黄中虚线互斥合并为单多材质网格，1 DrawCall 且零 AABB 误报！）
+    // 2B) 清晰矢量道路标线（rect 层用锐利 InstancedMesh；其余折线/多边形层合并为单一多材质网格，1 DrawCall 且零 coplanarH AABB 误报！）
     {
-      if (!_SHARED_SITE_MATS.markWhite) {
-        _SHARED_SITE_MATS.markWhite = new THREE.MeshStandardMaterial({ color: 0xd0d4da, roughness: 0.88, metalness: 0.0, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 });
+      const markBoxGeo = new THREE.BoxGeometry(1, 0.008, 1);
+      const dummy = new THREE.Object3D();
+      const otherByCls = { [SITE_CLASS.MARKING_WHITE]: [], [SITE_CLASS.MARKING_YELLOW]: [] };
+      for (const [clsId, matRef, tag] of [
+        [SITE_CLASS.MARKING_WHITE, XYL_ROAD_MARKING_WHITE_MAT, 'RoadMarking_White'],
+        [SITE_CLASS.MARKING_YELLOW, XYL_ROAD_MARKING_YELLOW_MAT, 'RoadMarking_Yellow'],
+      ]) {
+        const matched = (plan.layers || []).filter((l) => {
+          const c = typeof l.classId === 'number' ? l.classId : (CLASS_NAME_MAP[String(l.surface || '').toLowerCase()] ?? 0);
+          return c === clsId;
+        });
+        if (!matched.length) continue;
+        const rectLayers = [];
+        for (const l of matched) {
+          if (l.kind === 'rect') rectLayers.push(l);
+          else otherByCls[clsId].push(l);
+        }
+        if (rectLayers.length) {
+          const inst = new THREE.InstancedMesh(markBoxGeo, matRef, rectLayers.length);
+          inst.name = `${grp.name}_${tag}_Rects`;
+          inst.castShadow = false;
+          inst.receiveShadow = false;
+          inst.userData.noBuildingFade = true;
+          for (let i = 0; i < rectLayers.length; i++) {
+            const l = rectLayers[i];
+            dummy.position.set(l.cx, yMarking, l.cz);
+            dummy.rotation.set(0, Number(l.yaw ?? l.rotY ?? 0), 0);
+            dummy.scale.set(Math.max(0.02, l.w || 0.2), 1, Math.max(0.02, l.d || 0.2));
+            dummy.updateMatrix();
+            inst.setMatrixAt(i, dummy.matrix);
+          }
+          inst.instanceMatrix.needsUpdate = true;
+          inst.computeBoundingBox();
+          inst.computeBoundingSphere();
+          inst.frustumCulled = false;
+          grp.add(inst);
+        }
       }
-      if (!_SHARED_SITE_MATS.markYellow) {
-        _SHARED_SITE_MATS.markYellow = new THREE.MeshStandardMaterial({ color: 0xd2a840, roughness: 0.88, metalness: 0.0, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 });
-      }
-      const wShapes = _extractSubgridLayerShapes(plan, SITE_CLASS.MARKING_WHITE, 0.08);
-      const yShapes = _extractSubgridLayerShapes(plan, SITE_CLASS.MARKING_YELLOW, 0.08);
-      const wGeo = _buildExtrudedShapesGeo(wShapes, yMarking, 0.010);
-      const yGeo = _buildExtrudedShapesGeo(yShapes, yMarking, 0.010);
+      const wOther = otherByCls[SITE_CLASS.MARKING_WHITE];
+      const yOther = otherByCls[SITE_CLASS.MARKING_YELLOW];
+      const wGeo = wOther.length ? _buildExtrudedShapesGeo(_extractSubgridLayerShapes({ layers: wOther }, SITE_CLASS.MARKING_WHITE, 0.08), yMarking, 0.010) : null;
+      const yGeo = yOther.length ? _buildExtrudedShapesGeo(_extractSubgridLayerShapes({ layers: yOther }, SITE_CLASS.MARKING_YELLOW, 0.08), yMarking, 0.010) : null;
       const mergedMark = _mergeTwoDisjointGeosMultiMat(wGeo, yGeo);
       if (mergedMark) {
         const mats = mergedMark.matIdx.length === 2
-          ? [_SHARED_SITE_MATS.markWhite, _SHARED_SITE_MATS.markYellow]
-          : (mergedMark.matIdx[0] === 0 ? _SHARED_SITE_MATS.markWhite : _SHARED_SITE_MATS.markYellow);
+          ? [XYL_ROAD_MARKING_WHITE_MAT, XYL_ROAD_MARKING_YELLOW_MAT]
+          : (mergedMark.matIdx[0] === 0 ? XYL_ROAD_MARKING_WHITE_MAT : XYL_ROAD_MARKING_YELLOW_MAT);
         const mm = new THREE.Mesh(mergedMark.geo, mats);
         mm.name = `${grp.name}_RoadMarkings`;
         mm.receiveShadow = true;
@@ -1598,8 +1851,8 @@ export function compileSitePlanToThree(parent, plan, {
 
     // 3) 人行道与硬质广场（互斥无重叠多材质单网格：人字灰砖人行道 + 暖米花岗岩广场 0.000mm 齐平对焊，+32mm 真实路沿台阶！）
     {
-      const swLoops = extractClosedMaskContours(sidewalkMask, gw, gh, b.minX, b.minZ, cell, { smoothPasses: 2, minArea: 0.12, pinGrid: grid });
-      const plLoops = extractClosedMaskContours(plazaMask, gw, gh, b.minX, b.minZ, cell, { smoothPasses: 2, minArea: 0.12, pinGrid: grid });
+      const swLoops = extractClosedMaskContours(sidewalkMask, gw, gh, b.minX, b.minZ, cell, { smoothPasses: 2, minArea: 0.12, pinGrid: grid, sdfField: compiled.junctionSdf });
+      const plLoops = extractClosedMaskContours(plazaMask, gw, gh, b.minX, b.minZ, cell, { smoothPasses: 2, minArea: 0.12, pinGrid: grid, sdfField: compiled.junctionSdf });
       const swGeo = _buildExtrudedShapesGeo(_loopsToThreeShapes(swLoops), yWalk, 0.032);
       const plGeo = _buildExtrudedShapesGeo(_loopsToThreeShapes(plLoops), yWalk, 0.032);
       const swMat = sidewalkMat || getSharedSiteSidewalkMat();
@@ -1648,7 +1901,7 @@ export function compileSitePlanToThree(parent, plan, {
   const cMat = curbMat || CAMPUS_CURB_GRAY_MAT;
   for (let ci = 0; ci < autoCurbs.length; ci++) {
     const ch = autoCurbs[ci];
-    const cGeo = buildRibbonMeshGeo(ch.pts, -curbWidth * 0.5, curbWidth * 0.5, curbHeight, yCurbTop, ch.closed);
+    const cGeo = buildRibbonMeshGeo(ch.pts, curbWidth * 0.5, -curbWidth * 0.5, curbHeight, yCurbTop, ch.closed);
     if (!cGeo) continue;
     const cm = new THREE.Mesh(cGeo, cMat);
     cm.name = `${grp.name}_AutoCurb_${ci}`;

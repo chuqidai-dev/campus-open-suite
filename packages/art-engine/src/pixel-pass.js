@@ -77,10 +77,15 @@ export class CampusPixelPass extends Pass {
     this.fxaaEnabled = true;
     this.fxaaSubpix = 0.55;
     this.powerSaveMode = false;
+    this._lowGpu = false;
+    this._reliefLevel = 0;
+    this._autoLiteGrade = false;
+    this._supportsHalfFloat = !this._isTouch;
     this.aerialStableMode = false;
     // 当前校区有效描边边界（minX, maxX, minZ, maxZ）：仅对校外城市灰模背景板关闭非 MSAA 描边，
     // 默认学院路边界，切校区或开源新校园时由 main.js 动态同步，彻底解决杭州/沙河/白马湖大半区域误判背景板丢描边！
     this.campusOutlineRect = new Vector4(-165.2, 508.7, -671.7, 107.7);
+    this.campusOutlineRect2 = new Vector4(1e9, -1e9, 1e9, -1e9);
 
     const initRtType = this._isTouch ? UnsignedByteType : HalfFloatType;
     this._rt = new WebGLRenderTarget(1, 1);
@@ -140,15 +145,15 @@ export class CampusPixelPass extends Pass {
     };
     this.hd2d = {
       enabled: false,
-      bloomStrength: 0.40,
+      bloomStrength: 0.38,
       bloomThreshold: 0.66,
-      dofStrength: 1.0,
-      aoStrength: 0.68,
-      vignette: 0.16,
-      sunGlow: 0.16,
-      outlineScale: 0.90,
-      warmSplit: new Color(1.055, 1.018, 0.945),
-      coolSplit: new Color(0.910, 0.958, 1.075),
+      dofStrength: 0.22,
+      aoStrength: 0.90,
+      vignette: 0.13,
+      sunGlow: 0.20,
+      outlineScale: 0.16,
+      warmSplit: new Color(1.045, 1.015, 0.955),
+      coolSplit: new Color(0.905, 0.962, 1.080),
     };
     this.sunDir = new Vector3(110, 148, 82).normalize();
     this.fogColor = new Color(0xd4eeff);
@@ -410,6 +415,7 @@ export class CampusPixelPass extends Pass {
 
   configureRenderer(renderer) {
     if (!renderer || !renderer.capabilities) return;
+    this._renderer = renderer;
     let safeMax = 0;
     this._directFallback = false;
     this._liteGradeMode = false;
@@ -439,6 +445,7 @@ export class CampusPixelPass extends Pass {
       this._capsKey = cacheKey;
       const cached = CampusPixelPass._capsCache?.get(cacheKey);
       if (cached) {
+        this._supportsHalfFloat = !!cached.canHalfFloat;
         if (cached.directFallback) this._directFallback = true;
         else if (!cached.canHalfFloat) this._downgradeRtToUint8();
         if (cached.liteGrade) this._liteGradeMode = true;
@@ -447,6 +454,7 @@ export class CampusPixelPass extends Pass {
         safeMax = cached.safeMax;
       } else {
         const canHalfFloat = !this._isTouch && isWebGL2 && hasColorBufFloat && this._probeFbo(gl, true);
+        this._supportsHalfFloat = canHalfFloat;
         if (!canHalfFloat) {
           if (isWebGL2 && this._probeFbo(gl, false)) {
             this._downgradeRtToUint8();
@@ -480,9 +488,32 @@ export class CampusPixelPass extends Pass {
       safeMax = 0;
     }
     this._maxSamples = safeMax;
+    this._syncRtType(true);
     this._syncMsaaSamples();
     if (this._directFallback) {
       this._notifyFallbackChange('probe_direct_fallback');
+    }
+  }
+
+  _syncRtType(skipResize = false) {
+    if (!this._rt || !this._rt.texture) return;
+    const needHalf = this._supportsHalfFloat
+      && !this._isTouch
+      && !this.powerSaveMode
+      && this.qualityTier !== 'normal'
+      && (this.qualityTier === 'ultra' || (!this._lowGpu && this._reliefLevel < 2));
+    const wantType = needHalf ? HalfFloatType : UnsignedByteType;
+    if (this._rt.texture.type !== wantType) {
+      if (this._renderer) {
+        try {
+          this._unbindPassTextures(this._renderer);
+          this._renderer.setRenderTarget(null);
+        } catch {}
+      }
+      this._rt.dispose();
+      this._rt.texture.type = wantType;
+      this._rtVerified = false;
+      if (!skipResize) this._resize();
     }
   }
 
@@ -492,14 +523,49 @@ export class CampusPixelPass extends Pass {
       isTouch: this._isTouch,
       qualityTier: this.qualityTier,
       powerSaveMode: this.powerSaveMode,
+      lowGpu: this._lowGpu,
+      reliefLevel: this._reliefLevel,
     });
     if (this._rt.samples !== desired) {
+      if (this._renderer) {
+        try {
+          this._unbindPassTextures(this._renderer);
+          this._renderer.setRenderTarget(null);
+        } catch {}
+      }
+      // 必须先按当前已分配 samples 销毁旧 GPU FBO/Renderbuffer，再切新 samples，杜绝 WebGL2 GL_INVALID_OPERATION (1282)
+      this._rt.dispose();
       this._rt.samples = desired;
       this._msaaVerified = (desired === 0);
       this._rtVerified = false;
-      this._rt.dispose();
       if (!skipResize) this._resize();
     }
+  }
+
+  setPerformanceProfile({ lowGpu = null, reliefLevel = null } = {}, skipResize = false) {
+    let changed = false;
+    if (lowGpu !== null && this._lowGpu !== !!lowGpu) {
+      this._lowGpu = !!lowGpu;
+      changed = true;
+    }
+    if (reliefLevel !== null) {
+      const nextLvl = Math.max(0, Math.min(3, Math.floor(Number(reliefLevel) || 0)));
+      if (this._reliefLevel !== nextLvl) {
+        this._reliefLevel = nextLvl;
+        changed = true;
+      }
+    }
+    const nextAutoLite = (this._reliefLevel >= 3) && (this.qualityTier !== 'ultra');
+    if (this._autoLiteGrade !== nextAutoLite) {
+      this._autoLiteGrade = nextAutoLite;
+      changed = true;
+    }
+    if (!changed) return;
+    this._syncRtType(true);
+    this._syncMsaaSamples(true);
+    if (!skipResize) this._resize();
+    this._screenVerified = false;
+    this._screenCheckAfter = 0;
   }
 
   setQualityTier(tier = 'high', skipResize = false) {
@@ -508,6 +574,7 @@ export class CampusPixelPass extends Pass {
     const isUltra = t === 'ultra';
     this.grade.edges = (t !== 'normal');
     this.hd2d.enabled = isUltra;
+    this._autoLiteGrade = (this._reliefLevel >= 3) && !isUltra;
     const fxaaBlocked = !!(this._capsKey && CampusPixelPass._capsCache?.get(this._capsKey)?.fxaaDisabled);
     this.fxaaEnabled = (t !== 'normal') && !fxaaBlocked && !this._liteGradeMode;
 
@@ -518,6 +585,7 @@ export class CampusPixelPass extends Pass {
       this._rt.texture.magFilter = targetFilter;
       this._rt.texture.needsUpdate = true;
     }
+    this._syncRtType(true);
     this._syncMsaaSamples(skipResize);
     if (!skipResize) this._resize();
     this._screenVerified = false;
@@ -528,6 +596,7 @@ export class CampusPixelPass extends Pass {
     const next = !!on;
     if (this.powerSaveMode === next) return;
     this.powerSaveMode = next;
+    this._syncRtType(true);
     this._syncMsaaSamples(skipResize);
     if (!skipResize) this._resize();
     this._screenVerified = false;
@@ -584,28 +653,28 @@ export class CampusPixelPass extends Pass {
   setTimeMood(timePreset = 'day') {
     if (timePreset === 'sunset') {
       this.timeMood.set(0.0, 1.0, 0.0);
-      this.hd2d.bloomStrength = 0.42;
-      this.hd2d.bloomThreshold = 0.60;
-      this.hd2d.sunGlow = 0.20;
+      this.hd2d.bloomStrength = 0.58;
+      this.hd2d.bloomThreshold = 0.50;
+      this.hd2d.sunGlow = 0.26;
       this.hd2d.vignette = 0.16;
-      this.hd2d.warmSplit.setRGB(1.08, 0.97, 0.88);
-      this.hd2d.coolSplit.setRGB(0.96, 0.91, 1.08);
+      this.hd2d.warmSplit.setRGB(1.080, 0.988, 0.892);
+      this.hd2d.coolSplit.setRGB(0.905, 0.935, 1.105);
     } else if (timePreset === 'night') {
       this.timeMood.set(0.0, 0.0, 1.0);
-      this.hd2d.bloomStrength = 0.56;
-      this.hd2d.bloomThreshold = 0.48;
+      this.hd2d.bloomStrength = 0.74;
+      this.hd2d.bloomThreshold = 0.38;
       this.hd2d.sunGlow = 0.06;
       this.hd2d.vignette = 0.18;
-      this.hd2d.warmSplit.setRGB(1.06, 1.00, 0.92);
-      this.hd2d.coolSplit.setRGB(0.88, 0.94, 1.10);
+      this.hd2d.warmSplit.setRGB(1.08, 1.01, 0.91);
+      this.hd2d.coolSplit.setRGB(0.86, 0.93, 1.12);
     } else {
       this.timeMood.set(1.0, 0.0, 0.0);
-      this.hd2d.bloomStrength = 0.40;
-      this.hd2d.bloomThreshold = 0.66;
-      this.hd2d.sunGlow = 0.16;
-      this.hd2d.vignette = 0.16;
-      this.hd2d.warmSplit.setRGB(1.055, 1.018, 0.945);
-      this.hd2d.coolSplit.setRGB(0.910, 0.958, 1.075);
+      this.hd2d.bloomStrength = 0.44;
+      this.hd2d.bloomThreshold = 0.62;
+      this.hd2d.sunGlow = 0.22;
+      this.hd2d.vignette = 0.14;
+      this.hd2d.warmSplit.setRGB(1.050, 1.016, 0.950);
+      this.hd2d.coolSplit.setRGB(0.900, 0.960, 1.085);
     }
   }
 
@@ -630,7 +699,7 @@ export class CampusPixelPass extends Pass {
     this._fxaaQuad.dispose();
   }
 
-  setCampusOutlineBounds(bounds) {
+  setCampusOutlineBounds(bounds, bounds2 = null) {
     if (!bounds || typeof bounds !== 'object') return;
     const minX = Number(bounds.minX);
     const maxX = Number(bounds.maxX);
@@ -638,6 +707,13 @@ export class CampusPixelPass extends Pass {
     const maxZ = Number(bounds.maxZ);
     if (Number.isFinite(minX) && Number.isFinite(maxX) && Number.isFinite(minZ) && Number.isFinite(maxZ)) {
       this.campusOutlineRect.set(minX, maxX, minZ, maxZ);
+    }
+    if (bounds2 && typeof bounds2 === 'object' &&
+      Number.isFinite(Number(bounds2.minX)) && Number.isFinite(Number(bounds2.maxX)) &&
+      Number.isFinite(Number(bounds2.minZ)) && Number.isFinite(Number(bounds2.maxZ))) {
+      this.campusOutlineRect2.set(Number(bounds2.minX), Number(bounds2.maxX), Number(bounds2.minZ), Number(bounds2.maxZ));
+    } else {
+      this.campusOutlineRect2.set(1e9, -1e9, 1e9, -1e9);
     }
   }
 
@@ -655,8 +731,8 @@ export class CampusPixelPass extends Pass {
     const bw = Math.max(1, this._buf.x);
     const bh = Math.max(1, this._buf.y);
     this._rt.setSize(bw, bh);
-    // 仅在真正启用 FXAA / ultra 辉光时按全/四分之一分辨率分配离屏 RT，默认 high 档立省 2 张辉光显存、normal/省电/移动端立省 FXAA RT
-    const wantFxaa = !!this.fxaaEnabled && !this.powerSaveMode && this.qualityTier !== 'normal' && !this._isTouch;
+    // 仅在真正启用 FXAA / ultra 辉光时按全/四分之一分辨率分配离屏 RT，默认 high 档立省 2 张辉光显存、normal/省电/移动端/3级护航立省 FXAA RT
+    const wantFxaa = !!this.fxaaEnabled && !this.powerSaveMode && !this._autoLiteGrade && this._reliefLevel < 3 && this.qualityTier !== 'normal' && !this._isTouch;
     const fxW = wantFxaa ? bw : 1;
     const fxH = wantFxaa ? bh : 1;
     if (this._fxaaRT.width !== fxW || this._fxaaRT.height !== fxH) {
@@ -678,11 +754,13 @@ export class CampusPixelPass extends Pass {
       worldPerCell: this.lastWorldPerCell,
       quality: this.qualityTier,
       samples: this._rt.samples,
-      fxaa: !!this.fxaaEnabled && !this.powerSaveMode && this.qualityTier !== 'normal' && !this._isTouch,
+      fxaa: !!this.fxaaEnabled && !this.powerSaveMode && !this._autoLiteGrade && this._reliefLevel < 3 && this.qualityTier !== 'normal' && !this._isTouch,
       powerSave: !!this.powerSaveMode,
+      lowGpu: !!this._lowGpu,
+      reliefLevel: this._reliefLevel,
       rtType: this._rt.texture.type,
       directFallback: !!this._directFallback,
-      liteGrade: !!this._liteGradeMode,
+      liteGrade: !!(this._liteGradeMode || this._autoLiteGrade),
       emergencyNoShadow: !!this._emergencyNoShadow,
       screenVerified: !!this._screenVerified,
       healLog: this._healLog.slice(),
@@ -712,6 +790,7 @@ export class CampusPixelPass extends Pass {
   }
 
   render(renderer, activeCamera = null, writeBuffer = null) {
+    if (renderer) this._renderer = renderer;
     const ctx = renderer?.getContext?.();
     if (ctx && ctx.isContextLost && ctx.isContextLost()) return;
     if (this._maxSamples < 0) {
@@ -785,9 +864,11 @@ export class CampusPixelPass extends Pass {
       let err = gl.getError();
       if (err !== gl.NO_ERROR && this._rt.samples > 0) {
         this._maxSamples = 0;
+        this._unbindPassTextures(renderer);
+        renderer.setRenderTarget(null);
+        this._rt.dispose();
         this._rt.samples = 0;
         this._msaaVerified = true;
-        this._rt.dispose();
         this._resize();
         while (gl.getError() !== gl.NO_ERROR) {}
         renderer.setRenderTarget(this._rt);
@@ -820,7 +901,7 @@ export class CampusPixelPass extends Pass {
 
     if (gl) { while (gl.getError() !== gl.NO_ERROR) {} }
 
-    if (this._liteGradeMode) {
+    if (this._liteGradeMode || this._autoLiteGrade) {
       this._renderLiteGrade(renderer, isScreenTarget ? null : writeBuffer);
     } else {
       const isUltra = this.hd2d.enabled;
@@ -872,11 +953,12 @@ export class CampusPixelPass extends Pass {
       gu.uHd2dExtra.value.set(h.vignette, h.sunGlow, h.outlineScale, this._dpr);
       gu.uWarmSplit.value.copy(h.warmSplit);
       gu.uCoolSplit.value.copy(h.coolSplit);
-      const useFxaa = !!this.fxaaEnabled && !this.powerSaveMode && this.qualityTier !== 'normal' && !this._isTouch;
+      const useFxaa = !!this.fxaaEnabled && !this.powerSaveMode && !this._autoLiteGrade && this._reliefLevel < 3 && this.qualityTier !== 'normal' && !this._isTouch;
       gu.uOutputLuma.value = useFxaa ? 1.0 : 0.0;
       gu.uAerialStable.value = this.aerialStableMode ? 1.0 : 0.0;
       gu.uInteriorMode.value = this.interiorMode ? 1.0 : 0.0;
       gu.uCampusRect.value.copy(this.campusOutlineRect);
+      gu.uCampusRect2.value.copy(this.campusOutlineRect2);
 
       if (useFxaa) {
         if (this._fxaaRT.width !== this._buf.x || this._fxaaRT.height !== this._buf.y) {
@@ -911,8 +993,8 @@ export class CampusPixelPass extends Pass {
     // 实屏终极像素看门狗（仅第 3 / 15 帧运行，稳态 0ms 零开销）：
     // 捕获着色器编译/链接静默失败、FXAA FBO 失败、DepthTexture 采样黑屏、Maleoon/Mali/Adreno 驱动静默全黑并当帧阶梯自愈！
     if (shouldVerifyScreen && gl) {
-      const usedFxaa = !this._liteGradeMode && !!this.fxaaEnabled && !this.powerSaveMode && this.qualityTier !== 'normal' && !this._isTouch;
-      const activeGradeMat = this._liteGradeMode ? this._liteGradeMat : this._gradeMat;
+      const usedFxaa = !(this._liteGradeMode || this._autoLiteGrade) && !!this.fxaaEnabled && !this.powerSaveMode && this._reliefLevel < 3 && this.qualityTier !== 'normal' && !this._isTouch;
+      const activeGradeMat = (this._liteGradeMode || this._autoLiteGrade) ? this._liteGradeMat : this._gradeMat;
       let postErr = gl.getError();
       let progOk = this._isMaterialProgramValid(renderer, activeGradeMat)
         && (!usedFxaa || this._isMaterialProgramValid(renderer, this._fxaaMat));
@@ -1256,6 +1338,7 @@ export class CampusPixelPass extends Pass {
         uAerialStable: { value: 0.0 },
         uInteriorMode: { value: 0.0 },
         uCampusRect: { value: new Vector4(-165.2, 508.7, -671.7, 107.7) },
+        uCampusRect2: { value: new Vector4(1e9, -1e9, 1e9, -1e9) },
       },
       vertexShader: /* glsl */ `
         void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }
@@ -1284,6 +1367,7 @@ export class CampusPixelPass extends Pass {
         uniform float uAerialStable;
         uniform float uInteriorMode;
         uniform vec4 uCampusRect;
+        uniform vec4 uCampusRect2;
 
         float rawD(ivec2 c, ivec2 gSize) {
           c = clamp(c, ivec2(0), gSize - 1);
@@ -1512,10 +1596,13 @@ export class CampusPixelPass extends Pass {
 
           if (!sky) {
             float localWpc = (uProjInfo.x > 0.5) ? uWpc : max(0.008, d0 * uProjInfo.y);
-            // MSAA-安全描边类别解码：载具置于 0.25（植物 0.60 下方），杜绝树冠(0.60)与建筑/天空(1.00)硬件 MSAA 混色误触发载具或绿篱描边！
+            // MSAA-安全描边类别解码：
+            // 0.25 = 载具；0.60 = 植物/草坪；0.72 = 绿篱；0.86 = 免描边细构件/动森叶缘（与 1.00 混合永不撞入载具/植物段！）；1.00 = 结构物
+            bool isNoOutline = src.a > 0.80 && src.a < 0.93;
+            bool isFine   = isNoOutline || src.a <= 0.12;
             bool isBike   = src.a > 0.12 && src.a < 0.42;
-            bool isStruct = src.a >= 0.94;
-            bool foliage  = src.a >= 0.42 && src.a < 0.94;
+            bool isStruct = src.a >= 0.93;
+            bool foliage  = src.a >= 0.42 && src.a <= 0.80;
             bool isHedge  = false;
 
             // ② 艺术分层光影描边（普通关 / 优质与极致全开）：
@@ -1695,19 +1782,19 @@ export class CampusPixelPass extends Pass {
                 if (length(silOutDir) < 1e-4) silOutDir = shOutDir;
               }
 
-              // 自行车/电瓶车简洁 1px 外侧单像素描边：画在紧贴车身外的背景像素（不遮挡细管车架与鲜艳车漆，严防前景树/墙误描）
+              // 自行车/电瓶车简洁 1px 外侧单像素描边：画在紧贴车身外的背景像素（远景 localWpc > 0.085 自动关闭防亚像素频闪）
               bool hitBikeOuter = false;
               vec2 bikeOutDir = vec2(0.0);
-              if (!isBike) {
+              if (!isBike && !isNoOutline && localWpc <= 0.085) {
                 if (bR && dR <= d0 + 0.025) { hitBikeOuter = true; bikeOutDir += vec2(-1.0,  0.0); }
                 if (bL && dL <= d0 + 0.025) { hitBikeOuter = true; bikeOutDir += vec2( 1.0,  0.0); }
                 if (bU && dU <= d0 + 0.025) { hitBikeOuter = true; bikeOutDir += vec2( 0.0, -1.0); }
                 if (bD && dD <= d0 + 0.025) { hitBikeOuter = true; bikeOutDir += vec2( 0.0,  1.0); }
               }
-              // 成排停放单车/电瓶车前后叠压时的 1px 清晰分隔线（仅在车叠车或临天空时生效，不与外侧轮廓叠成 2px 粗边）
+              // 成排停放单车/电瓶车前后叠压时的 1px 清晰分隔线（仅在近中景且车叠车或临天空时生效）
               float bikeSepThr = max(0.09, 1.8 * localWpc);
               float bikeOverlap = 0.0;
-              if (isBike) {
+              if (isBike && localWpc <= 0.085) {
                 if (bR && dR - d0 > bikeSepThr) bikeOverlap = max(bikeOverlap, dR - d0);
                 if (bL && dL - d0 > bikeSepThr) bikeOverlap = max(bikeOverlap, dL - d0);
                 if (bU && dU - d0 > bikeSepThr) bikeOverlap = max(bikeOverlap, dU - d0);
@@ -1715,22 +1802,22 @@ export class CampusPixelPass extends Pass {
               }
               bool hitBikeSep = isBike && (bikeOverlap > bikeSepThr || adjSky);
 
-              bool hitSil = !isBike && (farN > thr || adjSky);
+              bool hitSil = !isBike && !isFine && (farN > thr || adjSky);
               bool hitMajor = (majorCore > 0.02 || majorShoulder > 0.02);
 
               float ridgeThr = (isInterior ? 0.50 : 0.65) * localWpc;
               float creaseThr = (isInterior ? 0.54 : 0.78) * localWpc;
               float ridgeLim = isHedge ? ridgeThr * 1.55 : ridgeThr * 1.15;
               float creaseLim = creaseThr * 1.12;
-              bool mayRidge = !aerialStable && !hitSil && !isBike && (!foliage || (isHedge && localWpc < 0.10));
-              bool mayCrease = !aerialStable && !hitSil && !isBike && !foliage && (nearN < thr * 0.85);
+              bool mayRidge = !aerialStable && !hitSil && !isBike && !isFine && (!foliage || (isHedge && localWpc < 0.10));
+              bool mayCrease = !aerialStable && !hitSil && !isBike && !isFine && !foliage && (nearN < thr * 0.85);
               float lapPos = 0.0;
               float lapNeg = 0.0;
               if (mayRidge || mayCrease) {
                 float lapD1 = (dUR + dDL - 2.0 * d0) * 0.7071;
                 float lapD2 = (dUL + dDR - 2.0 * d0) * 0.7071;
-                // 过滤路面/地坪微高差重叠缝（<3.8cm 的平行平面层叠错台）：仅当 lap 确实落在阈值区间 (lim, stepTol) 内才读取 2px 斜率，99.5% 像素零额外采样且 100% 等价！
-                float stepTol = 0.038;
+                // 过滤路面/地坪微高差重叠缝（<6.5cm 的平行平面层叠错台）：仅当 lap 确实落在阈值区间 (lim, stepTol) 内才读取 2px 斜率
+                float stepTol = 0.065;
                 float slopeTol = 0.30 * localWpc;
                 if ((mayRidge && lapX > ridgeLim && lapX < stepTol) || (mayCrease && lapX < -creaseLim && lapX > -stepTol)) {
                   float sP = linFromRaw(hasRing2 ? rR2 : rawD(c + ivec2( 2, 0), gSize)) - dR;
@@ -1760,9 +1847,9 @@ export class CampusPixelPass extends Pass {
               float thinH = smoothstep(thr * 0.72, thr * 1.45, min(max(0.0, dR - d0), max(0.0, dL - d0)));
               float thinV = smoothstep(thr * 0.72, thr * 1.45, min(max(0.0, dU - d0), max(0.0, dD - d0)));
               float stableDet = 1.0 - max(thinH, thinV) * 0.92;
-              // 远景航拍（localWpc > 0.125 m/px）进一步淡出屋顶花架/窗槽等亚像素细部描边防旋转闪动，常规校园近中景（<=0.10）100% 无变化
-              float farAerialFade = 1.0 - smoothstep(0.125, 0.240, localWpc) * 0.82;
-              float fineZoomFade = (1.0 - smoothstep(0.055, 0.135, localWpc) * 0.68) * farAerialFade;
+              // 远景航拍（localWpc > 0.095 m/px）进一步淡出屋顶花架/窗槽/球场线等亚像素细部描边防旋转闪动，常规校园近中景（<=0.060）保持锐利
+              float farAerialFade = 1.0 - smoothstep(0.095, 0.200, localWpc) * 0.88;
+              float fineZoomFade = (1.0 - smoothstep(0.060, 0.135, localWpc) * 0.72) * farAerialFade;
 
               bool hitRidge = mayRidge && (lapPos > ridgeLim);
               bool hitCrease = mayCrease && !hitRidge && (lapNeg < -creaseLim);
@@ -1779,7 +1866,9 @@ export class CampusPixelPass extends Pass {
                 // 仅在真正命中描边的稀疏像素上重建世界坐标与最小梯度内部法线（极低开销，0 跨越轮廓伪影！）
                 vec3 wPos = worldPosAt(c, raw, gSize);
                 // 校园外围灰模背景板（严格避开 X > 1100 独立室内，按当前校区动态边界判定，全面兼容学院路/沙河/杭州/白马湖及任意开源高校！）
-                bool isCityBackdrop = (wPos.x < 960.0) && (wPos.x < uCampusRect.x || wPos.x > uCampusRect.y || wPos.z < uCampusRect.z || wPos.z > uCampusRect.w);
+                bool inCampusRect1 = (wPos.x >= uCampusRect.x && wPos.x <= uCampusRect.y && wPos.z >= uCampusRect.z && wPos.z <= uCampusRect.w);
+                bool inCampusRect2 = (wPos.x >= uCampusRect2.x && wPos.x <= uCampusRect2.y && wPos.z >= uCampusRect2.z && wPos.z <= uCampusRect2.w);
+                bool isCityBackdrop = (wPos.x < 960.0) && !inCampusRect1 && !inCampusRect2;
                 vec3 edged = hdr;
 
                 if (isCityBackdrop) {
@@ -1807,7 +1896,7 @@ export class CampusPixelPass extends Pass {
                   // 细节外轮廓：树木保留清晰稳固的「水彩主外轮廓描边」（仅对天空或 >1.15m 景深大跃迁生效，屏蔽树冠内部多面体浅缝闪烁，再经 FXAA 3.11 平滑斜线！）
                   bool isTreeOnly = foliage && !isHedge;
                   float treeSilThr = max(1.15, 6.5 * localWpc);
-                  float folZoomAtten = foliage ? (1.0 - smoothstep(0.065, 0.165, localWpc) * (isHedge ? 0.45 : 0.28)) : mix(1.0, fineZoomFade, 0.72);
+                  float folZoomAtten = foliage ? (1.0 - smoothstep(0.065, 0.155, localWpc) * (isHedge ? 0.62 : 0.48)) : mix(1.0, fineZoomFade, 0.72);
                   float rawDetStr = isTreeOnly
                     ? (adjSky ? 1.0 : smoothstep(treeSilThr, treeSilThr * 1.75, farN))
                     : smoothstep(thr, thr * (isHedge ? 2.05 : 1.58), farN);
@@ -1885,21 +1974,21 @@ export class CampusPixelPass extends Pass {
               }
             }
 
-            // ③ 极致 HD-2D 屏幕空间深度接触阴影 AO（楼体墙脚/檐下/窗洞/树下立体厚重质感！）
+            // ③ 极致双尺度屏幕空间接触阴影 AO（近距压实窗框/栏杆/路缘接缝 + 远距压实楼体墙脚/连廊/檐下大暗腔！）
             if (isUltra && uHd2d.w > 0.01) {
-              int r1 = max(2, int(floor(2.2 * uHd2dExtra.w + 0.5)));
-              int r2Half = max(2, int(floor(2.3 * uHd2dExtra.w + 0.5)));
-              float range1 = max(0.45, localWpc * 9.5);
-              float range2 = max(0.95, localWpc * 20.0);
+              int r1 = max(2, int(floor(2.4 * uHd2dExtra.w + 0.5)));
+              int r2Half = max(3, int(floor(3.4 * uHd2dExtra.w + 0.5)));
+              float range1 = max(0.55, localWpc * 11.5);
+              float range2 = max(1.45, localWpc * 28.0);
               float aoAcc =
                 sampleAoDir(c, ivec2( 1,  0), d0, r1, r2Half, range1, range2, gSize) +
                 sampleAoDir(c, ivec2(-1,  0), d0, r1, r2Half, range1, range2, gSize) +
                 sampleAoDir(c, ivec2( 0,  1), d0, r1, r2Half, range1, range2, gSize) +
                 sampleAoDir(c, ivec2( 0, -1), d0, r1, r2Half, range1, range2, gSize);
-              float ao = clamp(aoAcc * 0.24 * uHd2d.w, 0.0, 0.46);
-              // 冷蓝天光遮蔽色（避免墙角死黑发脏）
-              vec3 aoTint = mix(vec3(1.0), vec3(0.76, 0.84, 0.98), ao);
-              hdr *= (1.0 - ao * 0.52) * aoTint;
+              float ao = clamp(aoAcc * 0.27 * uHd2d.w, 0.0, 0.56);
+              // 冷蓝天光遮蔽色（深沉扎实且清澈通透不发脏）
+              vec3 aoTint = mix(vec3(1.0), vec3(0.72, 0.80, 0.98), ao);
+              hdr *= (1.0 - ao * 0.62) * aoTint;
             }
 
             float fogZoomMul = 1.0 + smoothstep(45.0, 220.0, uFocus) * 1.8;
@@ -1913,26 +2002,35 @@ export class CampusPixelPass extends Pass {
             vec3 bloom = texture2D(tBloom, uv).rgb;
             hdr += bloom * uHd2d.y;
 
-            // 沿太阳方向的轻柔大气透射光晕（拉远俯瞰时自动衰减防发白）
-            vec2 sun2 = normalize(uSunView.xy + vec2(0.001, 0.001));
-            float sunSide = clamp(dot(uv - vec2(0.5), sun2) + 0.45, 0.0, 1.0);
-            float hazeZoomAtten = 1.0 - smoothstep(60.0, 180.0, uFocus) * 0.65;
-            float hazeGlow = (sunSide > 1e-4 ? pow(sunSide, 2.2) : 0.0) * uHd2dExtra.y * hazeZoomAtten;
-            hdr += uFogColor * hazeGlow * vec3(1.12, 1.04, 0.90) * 0.48;
+            // 沿太阳方向的电影级 Mie 前向大气逆光散射光幕（按景深分离：近景前景树冠清澈不发灰，中远景与天空泛出柔金空气感！）
+            vec3 sunVN = normalize(uSunView + vec3(0.0, 0.0, -0.0001));
+            vec2 sun2 = normalize(sunVN.xy + vec2(0.001, 0.001));
+            float facingSun = mix(0.22, 1.0, smoothstep(0.18, -0.72, sunVN.z));
+            float sunSide = clamp(dot(uv - vec2(0.5), sun2) + 0.46, 0.0, 1.0);
+            float hazeZoomAtten = 1.0 - smoothstep(60.0, 180.0, uFocus) * 0.62;
+            float airDepthMask = sky ? 1.0 : mix(0.16, 1.0, smoothstep(14.0, 62.0, d0));
+            float hazeGlow = (sunSide > 1e-4 ? pow(sunSide, 2.1) : 0.0) * uHd2dExtra.y * facingSun * hazeZoomAtten * airDepthMask;
+            vec3 sunAirTint = mix(vec3(1.10, 1.04, 0.92), vec3(1.36, 0.94, 0.58), uTimeMood.y);
+            vec3 airBase = mix(uFogColor, vec3(1.00, 0.72, 0.42), uTimeMood.y * 0.52);
+            hdr += airBase * hazeGlow * sunAirTint * 0.52;
           }
 
           vec3 col = aces(hdr, uExposure);
 
           if (isUltra) {
-            // 暖亮部 / 冷暗部电影级分离色调 + 细腻微对比提升
+            // 暖亮部 / 冷暗部电影级分离色调 + 柔顺胶片 S 曲线微对比（沉实暗角、通透高光）
             float lum = dot(col, vec3(0.299, 0.587, 0.114));
-            vec3 splitTint = mix(uCoolSplit, uWarmSplit, smoothstep(0.18, 0.76, lum));
+            vec3 splitTint = mix(uCoolSplit, uWarmSplit, smoothstep(0.16, 0.74, lum));
             col *= splitTint;
+            // 克制电影胶片 S 曲线：压实极暗部 10% 立体层次，中亮部自然通透
+            vec3 sCurve = col * col * (3.0 - 2.0 * col);
+            col = mix(col, sCurve, 0.16);
             // 轻微自然鲜明度（保护高饱和不过曝）
+            float lum2 = dot(col, vec3(0.299, 0.587, 0.114));
             float maxC = max(max(col.r, col.g), col.b);
             float minC = min(min(col.r, col.g), col.b);
-            float satBoost = (1.0 - (maxC - minC)) * 0.10;
-            col = mix(vec3(lum), col, 1.0 + satBoost);
+            float satBoost = (1.0 - (maxC - minC)) * 0.12;
+            col = mix(vec3(lum2), col, 1.0 + satBoost);
             // 柔和微缩景观暗角
             vec2 vc = (uv - 0.5) * vec2(1.15, 1.0);
             float vig = 1.0 - smoothstep(0.38, 0.96, dot(vc, vc) * 1.45) * uHd2dExtra.x;

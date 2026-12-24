@@ -3,13 +3,48 @@ import { CAMPUS_3TO2_UNIFORMS } from '../../art-engine/src/campus-uniforms.js';
 import {
   attach3DFaceAndEmote,
   updateAllCampus3DEmotes,
+  mapEmojiPoseToExpr,
 } from './nekketsu-3d-expressions.js';
+export { updateAllCampus3DEmotes };
 import {
+  PIXEL_FEELING_ACTIONS,
+  applyAliveIdlePose,
+  enhanceStridePose,
+  applyFeelingActionPose,
+  applyParametricEmotionPosture,
+  applyExprImpulseOverlay,
+  smoothRigPoseTransition,
+  updateRigSecondaryMotion,
+  resetSecondaryRigPose,
+  createDefaultBodyDNA,
+  BODY_DNA_PRESETS,
+  normalizeBodyDNA,
+  applyBodyDNA,
+} from './pixel-rig-motion.js';
+export {
+  PIXEL_FEELING_ACTIONS,
+  applyAliveIdlePose,
+  enhanceStridePose,
+  applyFeelingActionPose,
+  applyParametricEmotionPosture,
+  applyExprImpulseOverlay,
+  smoothRigPoseTransition,
+  updateRigSecondaryMotion,
+  resetSecondaryRigPose,
+  createDefaultBodyDNA,
+  BODY_DNA_PRESETS,
+  normalizeBodyDNA,
+  applyBodyDNA,
+};
+import {
+  SKIN_ATLAS_SIZE,
+  SKIN_TILES,
   makeSkinBoxGeo,
   createOrGetPixelSkinTexture,
   createMutablePixelSkinTexture,
   updateMutablePixelSkinTexture,
 } from './pixel-human-skin.js';
+import { applyDiyAvatarToHuman } from './pixel-diy-creator.js';
 import {
   resolveCharacterCfgFromWardrobe,
   wardrobeFromLegacyOutfit,
@@ -32,18 +67,18 @@ import {
 } from '../../art-engine/src/campus-keybinds.js';
 
 /**
- * 北航操场 v6.1 高精度分节低模 3D 角色与全场地真实运动互动系统
+ * Campus Open Suite v6.1 高精度分节低模 3D 角色与全场地真实运动互动系统
  * - 1:1 真实人体身高（~1.75m）：圆润塑形头+脖子+耳朵+分层发型/帽饰、收腰条纹/拼接上衣+双肩书包背带、
  * 双节大臂/肘关节/小臂与手、短裤/长裤+膝关节/小腿/运动袜+白底双色球鞋；
  * - 全场地真实互动：
  * 1. 大足球场（6 球员 + 2 守门员 + 纹理足球）：真实盘带推进、逼抢、摆腿传球/射门弧线、门将移动扑救与开大脚；
  * 2. 两片五人制小足球场（各 4 球员 + 纹理足球）：东西向真实传切盘带与射门互动；
  * 3. 两片蓝灰篮球场（各 3 球员 + 条纹橙篮球）：手地同步拍球运球、胸前传球、起跳投篮抛物线进筐刷网与抢板回传；
- * 4. 两片蓝绿网球场（各 2 名持拍选手 + 荧光绿网球）：底线横向冲刺拦截、扭腰挥拍正反手击球、过网弹跳对拉；
+ * 4. 两片排球场（各 2v2 共 4 名选手 + 蓝黄白三色排球）：一传双手垫球、二传头上托球、网前起跳扣杀与双臂拦网，全程空中无落地对打；
  * 5. 航空蓝跑道 4 名慢跑者（真实屈肘屈膝奔跑）+ 西看台 6 名屈膝观战同学（随大场足球转头欢呼）。
 */
 
-// 30 色北航校园和谐色卡（3 行 × 10 列，大地图着装与热血大厅共用，无自由取色板）
+// 30 色校园水彩和谐色卡（3 行 × 10 列，大地图着装与热血大厅共用，无自由取色板）
 export const CAMPUS_COLOR_PALETTE = [
   // Row 1: 深色与中性色系
   '#1f1d20', '#3a3d46', '#6c727e', '#b8bec8', '#f2f4f6', '#e8e0d0', '#c4b496', '#8c6a4a', '#5a3822', '#382318',
@@ -54,7 +89,7 @@ export const CAMPUS_COLOR_PALETTE = [
 ];
 
 // ========================
-// 14 套北航校园穿搭总表（前 13 套校园原创 + 第 14 套热血原版国夫，与 campus_13chars_24poses_2x.png 第 0..13 行严格 1:1 对应）
+// 14 套校园像素穿搭总表（前 13 套校园原创 + 第 14 套热血原版国夫，与 第 0..13 行严格 1:1 对应）
 // ========================
 export const CAMPUS_13_OUTFITS = [
   {
@@ -394,6 +429,32 @@ function createBasketballTexture() {
   return tex;
 }
 
+function createVolleyballTexture() {
+  if (typeof document === 'undefined') return null;
+  const cv = document.createElement('canvas');
+  cv.width = 128; cv.height = 64;
+  const ctx = cv.getContext('2d');
+  // 经典 FIVB 蓝/黄/白三色拼接排球纹样
+  ctx.fillStyle = '#f5f7f9';
+  ctx.fillRect(0, 0, 128, 64);
+  for (let x = -64; x < 192; x += 24) {
+    ctx.fillStyle = '#225fb8';
+    ctx.beginPath();
+    ctx.moveTo(x, 0); ctx.lineTo(x + 9, 0); ctx.lineTo(x + 33, 64); ctx.lineTo(x + 24, 64);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#f2c230';
+    ctx.beginPath();
+    ctx.moveTo(x + 12, 0); ctx.lineTo(x + 20, 0); ctx.lineTo(x + 44, 64); ctx.lineTo(x + 36, 64);
+    ctx.closePath(); ctx.fill();
+  }
+  ctx.strokeStyle = 'rgba(24, 36, 56, 0.55)';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath(); ctx.moveTo(0, 32); ctx.lineTo(128, 32); ctx.stroke();
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 function createTennisRacket() {
   const g = new THREE.Group();
   const matGrip = new THREE.MeshStandardMaterial({ color: 0x22262e, roughness: 0.8 });
@@ -449,18 +510,18 @@ function getHumanGeos() {
     headBox: makeSkinBoxGeo(6.2 * U, 6.3 * U, 5.8 * U, {
       px: 'head_right', nx: 'head_left', py: 'head_top', ny: 'head_bottom', pz: 'head_front', nz: 'head_back',
     }),
-    // 13 套北航校园纯正体素 3D 发型/帽饰（全 6 面精细发丝/编织/车线 UV，全 360° 严丝合缝）
-    hairTop: makeSkinBoxGeo(7.0 * U, 1.8 * U, 6.5 * U, {
+    // 13 套北航校园纯正体素 3D 发型/帽饰（齐边方头方案：零 T 字外扩屋檐 + 饱满方圆头高比 + 完整露出手绘侧耳）
+    hairTop: makeSkinBoxGeo(6.26 * U, 0.68 * U, 5.86 * U, {
       px: 'hair_strand', nx: 'hair_strand', py: 'head_top', ny: 'hair_shade', pz: 'hair_strand', nz: 'hair_shade',
     }),
-    hairSide:   uni(1.2 * U, 2.8 * U, 6.4 * U, 'hair_shade'),
-    hairBack:   uni(7.0 * U, 5.8 * U, 1.8 * U, 'hair_shade'),
+    hairSide:   uni(0.9 * U, 2.2 * U, 3.0 * U, 'hair_shade'),
+    hairBack:   uni(6.26 * U, 6.25 * U, 1.55 * U, 'hair_shade'),
     // 寸头体素短顶
-    crewTop: makeSkinBoxGeo(6.6 * U, 1.25 * U, 6.2 * U, {
+    crewTop: makeSkinBoxGeo(6.24 * U, 0.44 * U, 5.84 * U, {
       px: 'hair_strand', nx: 'hair_strand', py: 'head_top', ny: 'hair_shade', pz: 'hair_strand', nz: 'hair_shade',
     }),
-    crewSide:   uni(1.0 * U, 2.0 * U, 5.8 * U, 'hair_shade'),
-    crewBack:   uni(6.6 * U, 4.8 * U, 1.6 * U, 'hair_shade'),
+    crewSide:   uni(0.9 * U, 1.8 * U, 2.8 * U, 'hair_shade'),
+    crewBack:   uni(6.24 * U, 5.15 * U, 1.45 * U, 'hair_shade'),
     // 双马尾体素发束
     pigtailTie: uni(1.0 * U, 1.0 * U, 1.2 * U, 'headband_solid'),
     pigtailDrop:uni(1.8 * U, 5.4 * U, 2.0 * U, 'hair_strand'),
@@ -469,9 +530,9 @@ function getHumanGeos() {
     ponyTail:   uni(2.2 * U, 6.8 * U, 2.0 * U, 'hair_strand'),
     // 高丸子头体素发髻
     bunBall:    uni(3.2 * U, 2.7 * U, 3.0 * U, 'hair_strand'),
-    // 齐肩短发（配发带 / 发卡）
-    bobBack:    uni(7.0 * U, 6.9 * U, 1.8 * U, 'hair_shade'),
-    bobSide:    uni(1.2 * U, 5.6 * U, 4.8 * U, 'hair_shade'),
+    // 齐肩短发（齐平发顶 + 耳后垂发，露出可爱手绘像素耳）
+    bobBack:    uni(6.26 * U, 7.35 * U, 1.6 * U, 'hair_shade'),
+    bobSide:    uni(0.9 * U, 5.8 * U, 2.8 * U, 'hair_shade'),
     hairClip:   uni(1.7 * U, 0.55 * U, 0.45 * U, 'headband_solid'),
     bandSport:  uni(7.12 * U, 0.90 * U, 6.62 * U, 'accent_band'),
     bandWhite:  uni(7.20 * U, 0.30 * U, 6.70 * U, 'white_clean'),
@@ -487,12 +548,12 @@ function getHumanGeos() {
     spikeMain:  uni(1.7 * U, 1.8 * U, 1.9 * U, 'hair_strand'),
     spikeSide:  uni(1.5 * U, 1.5 * U, 1.7 * U, 'hair_strand'),
     // 热血原版飞机头体素前顶
-    pompTop: makeSkinBoxGeo(6.8 * U, 1.85 * U, 6.8 * U, {
+    pompTop: makeSkinBoxGeo(6.26 * U, 1.45 * U, 6.0 * U, {
       px: 'hair_strand', nx: 'hair_strand', py: 'head_top', ny: 'hair_shade', pz: 'hair_strand', nz: 'hair_shade',
     }),
     // 长发体素垂发
-    longBack:   uni(7.0 * U, 9.8 * U, 1.9 * U, 'hair_shade'),
-    longSide:   uni(1.2 * U, 7.0 * U, 5.0 * U, 'hair_shade'),
+    longBack:   uni(6.26 * U, 10.25 * U, 1.7 * U, 'hair_shade'),
+    longSide:   uni(0.9 * U, 7.2 * U, 2.9 * U, 'hair_shade'),
     // 鸭舌帽体素帽冠+白前贴+帽檐+帽下完整无缝后发与鬓角
     capCrown: makeSkinBoxGeo(6.8 * U, 2.1 * U, 6.4 * U, {
       px: 'cap_side', nx: 'cap_side', py: 'cap_brim', ny: 'cap_side', pz: 'cap_front', nz: 'cap_side',
@@ -520,13 +581,25 @@ function getHumanGeos() {
     scarfTail:  uni(1.8 * U, 4.1 * U, 0.75 * U, 'scarf_tex'),
     plaidH:     uni(6.55 * U, 0.55 * U, 0.22 * U, 'white_clean'),
     plaidV:     uni(0.55 * U, 7.6 * U, 0.22 * U, 'white_clean'),
-    coatSide:   uni(2.85 * U, 4.6 * U, 4.1 * U, 'coat_tail'),
-    coatBack:   uni(6.5 * U, 4.6 * U, 0.9 * U, 'coat_tail'),
+    coatSide:   uni(2.72 * U, 4.6 * U, 3.85 * U, 'coat_tail'),
+    coatBack:   uni(6.5 * U, 4.6 * U, 0.80 * U, 'coat_tail'),
     skirtBody: makeSkinBoxGeo(6.9 * U, 4.15 * U, 4.4 * U, {
       px: 'skirt_side', nx: 'skirt_side', py: 'hem_front', ny: 'hem_front', pz: 'skirt_side', nz: 'skirt_side',
     }),
+    skirtWaist: makeSkinBoxGeo(6.82 * U, 1.05 * U, 4.32 * U, {
+      px: 'hem_side', nx: 'hem_side', py: 'hem_front', ny: 'hem_front', pz: 'hem_front', nz: 'hem_back',
+    }),
+    skirtPelvis: makeSkinBoxGeo(5.60 * U, 1.45 * U, 2.90 * U, {
+      px: 'hem_side', nx: 'hem_side', py: 'hem_front', ny: 'hem_front', pz: 'hem_front', nz: 'hem_back',
+    }),
+    skirtPanelFB: makeSkinBoxGeo(6.96 * U, 4.55 * U, 0.40 * U, {
+      px: 'skirt_side', nx: 'skirt_side', py: 'hem_front', ny: 'skirt_side', pz: 'skirt_side', nz: 'skirt_side',
+    }),
+    skirtPanelSide: makeSkinBoxGeo(0.38 * U, 4.55 * U, 4.42 * U, {
+      px: 'skirt_side', nx: 'skirt_side', py: 'hem_side', ny: 'skirt_side', pz: 'skirt_side', nz: 'skirt_side',
+    }),
     skirtHem:   uni(7.05 * U, 0.55 * U, 4.55 * U, 'skirt_side'),
-    // 轻薄背部双肩包（拉链 + 校徽布章 + 侧水壶网袋）
+    // 轻薄背部双肩包（拉链 + 极简缝线 + 侧水壶网袋）
     packBody: makeSkinBoxGeo(5.0 * U, 6.2 * U, 2.0 * U, {
       px: 'pack_side', nx: 'pack_side', py: 'pack_top', ny: 'pack_top', pz: 'pack_front', nz: 'pack_front',
     }),
@@ -811,6 +884,9 @@ function getSharedSkinAtlasMat(skinTex) {
 // 黄昏自动过渡冷紫靛且影长自然拉长，跳跃时影子随高度真实离脚滑动，且保留目标 alpha 零干扰 pixel-pass 描边
 // ========================
 const ALL_PLANAR_HUMANS = new Set();
+export function unregisterPlanarHuman(h) {
+  if (h) ALL_PLANAR_HUMANS.delete(h);
+}
 const PLANAR_MAX_INST = 220;
 const PLANAR_LAYER_COUNT = 12;
 let _planarShadowSys = null;
@@ -1011,14 +1087,16 @@ function updatePlanarWatercolorShadows(camera) {
 
   for (const h of ALL_PLANAR_HUMANS) {
     if (!h.visible || !h.parent) continue;
-    // 检查祖先链是否可见（过滤离场或隐藏的联机角色与远距整组隐藏的操场 NPC / 行人）
+    // 检查祖先链是否可见且仍挂载于当前 scene（过滤离场、已卸载校区或隐藏的 NPC/行人，杜绝幽灵水彩影）
     let p = h.parent;
     let vis = true;
+    let inScene = false;
     while (p) {
       if (!p.visible) { vis = false; break; }
+      if (p === _planarShadowSys.scene) inScene = true;
       p = p.parent;
     }
-    if (!vis) continue;
+    if (!vis || !inScene) continue;
 
     const isPlayer = !!h.userData.isPlayer;
     // 支持包裹在独立 root Group 内的行人 NPC / 联机玩家
@@ -1222,7 +1300,7 @@ function mergeHumanMeshesByBone(human, pick, tag) {
     const b = limbs[k];
     if (b && !b.isMesh) bones.add(b);
   }
-  const swingSet = new Set([limbs.bandTailL, limbs.bandTailR]);
+  const swingSet = new Set([limbs.bandTailL, limbs.bandTailR, limbs.skirtClothMesh]);
   const buckets = new Map();
 
   human.traverse((o) => {
@@ -1295,6 +1373,8 @@ export function createPixelHuman3D(opts = {}) {
   const isAmb = !!cfg.ambientNpc;
   const isPreview = !!cfg.previewMode;
   const isSilOnly = !!cfg.silhouetteOnly;
+  const hasExprOverlay = !isAmb && !isSilOnly && !(isPreview && !opts.enableExpressions);
+  cfg._hasExprOverlay = hasExprOverlay;
   const needMutableSkin = !isSilOnly && (!!cfg.isPlayer || isPreview || !!cfg.mutableOutfit);
 
   // 2× 高密精细像素皮肤单图集材质（128×128 NearestFilter，全角色仅需 1 个材质，画质暴涨且性能更优）
@@ -1440,14 +1520,18 @@ export function createPixelHuman3D(opts = {}) {
   }
 
   const neckSlots = {};
+  let scarfTailPivot = null;
   if (needScarf) {
-    // 3) 暖米针织围巾 / 校庆围巾
+    // 3) 暖米针织围巾 / 校庆围巾（围巾垂尾挂在颈部真实枢轴上，随风/跑动弹簧轻飘）
     scarfGroup = new THREE.Group();
     const sWrap = new THREE.Mesh(G.scarfWrap, mScarf);
     sWrap.position.set(0, 9.8 * U, 0.12 * U);
+    scarfTailPivot = new THREE.Group();
+    scarfTailPivot.position.set(1.35 * U, 9.25 * U, 2.15 * U);
     const sTail = new THREE.Mesh(G.scarfTail, mScarf);
-    sTail.position.set(1.35 * U, 7.2 * U, 2.15 * U);
-    scarfGroup.add(sWrap, sTail);
+    sTail.position.set(0, -2.05 * U, 0);
+    scarfTailPivot.add(sTail);
+    scarfGroup.add(sWrap, scarfTailPivot);
     scarfGroup.visible = modSlots.neck === 'scarf' || modSlots.neck === 'anniversary_scarf';
     upperBody.add(scarfGroup);
     neckSlots.scarf = scarfGroup;
@@ -1472,24 +1556,196 @@ export function createPixelHuman3D(opts = {}) {
     neckSlots.campus_lanyard = lanG;
   }
 
+  let coatBackPivot = null;
+  let coatSideLPivot = null;
+  let coatSideRPivot = null;
   if (needCoat) {
-    // 4) 科研白大褂垂摆 (#6 眼镜白大褂科研男)
+    // 4) 科研白大衣 / 长外套三片分衩铰链下摆（左摆随左腿、右摆随右腿、后摆由后腿真顶起，奔跑/坐下/骑车 0 穿模！）
     labCoatGroup = new THREE.Group();
-    const cL = new THREE.Mesh(G.coatSide, mShirt); cL.position.set(-1.75 * U, -2.0 * U, -0.05 * U);
-    const cR = new THREE.Mesh(G.coatSide, mShirt); cR.position.set(1.75 * U, -2.0 * U, -0.05 * U);
-    const cB = new THREE.Mesh(G.coatBack, mShirt); cB.position.set(0, -2.0 * U, -1.65 * U);
-    labCoatGroup.add(cL, cR, cB);
+    if (isAmb) {
+      const cL = new THREE.Mesh(G.coatSide, mShirt); cL.position.set(-1.75 * U, -2.0 * U, -0.05 * U);
+      const cR = new THREE.Mesh(G.coatSide, mShirt); cR.position.set(1.75 * U, -2.0 * U, -0.05 * U);
+      const cB = new THREE.Mesh(G.coatBack, mShirt); cB.position.set(0, -2.0 * U, -1.65 * U);
+      labCoatGroup.add(cL, cR, cB);
+    } else {
+      coatSideLPivot = new THREE.Group();
+      coatSideLPivot.position.set(-1.80 * U, 0.50 * U, 0);
+      const cL = new THREE.Mesh(G.coatSide, mShirt); cL.position.set(0, -2.25 * U, -0.02 * U);
+      coatSideLPivot.add(cL);
+
+      coatSideRPivot = new THREE.Group();
+      coatSideRPivot.position.set(1.80 * U, 0.50 * U, 0);
+      const cR = new THREE.Mesh(G.coatSide, mShirt); cR.position.set(0, -2.25 * U, -0.02 * U);
+      coatSideRPivot.add(cR);
+
+      coatBackPivot = new THREE.Group();
+      coatBackPivot.position.set(0, 0.70 * U, -1.80 * U);
+      const cB = new THREE.Mesh(G.coatBack, mShirt); cB.position.set(0, -2.25 * U, 0);
+      coatBackPivot.add(cB);
+
+      labCoatGroup.add(coatSideLPivot, coatSideRPivot, coatBackPivot);
+    }
     labCoatGroup.visible = !!cfg.longCoat;
     upperBody.add(labCoatGroup);
   }
 
+  let skirtPivot = null;
+  let skirtClothMesh = null;
+  let skirtFrontPivot = null;
+  let skirtBackPivot = null;
+  let skirtSideLPivot = null;
+  let skirtSideRPivot = null;
   if (needSkirt) {
-    // 5) 学院百褶短裙 (#1, #4, #5, #12)：贴图模式一体百褶裙摆，完整展露细密竖褶与水手白双边
+    // 5) 学院百褶短裙（非路人升级为「360° 无缝连续柔性形变百褶裙网格」× 双腿解析防穿模！奔跑时自然撑成一整片流畅 A 字裙摆，彻底告别 4 片硬纸板开裂！）
     skirtGroup = new THREE.Group();
-    const skBody = new THREE.Mesh(G.skirtBody, mPants); skBody.position.set(0, -1.80 * U, 0);
-    const skHem = new THREE.Mesh(G.skirtHem, mPantsDark); skHem.position.set(0, -3.35 * U, 0);
-    skHem.visible = !useAtlas;
-    skirtGroup.add(skBody, skHem);
+    skirtPivot = new THREE.Group();
+    skirtPivot.position.set(0, 0.0, 0);
+    if (isAmb) {
+      const skBody = new THREE.Mesh(G.skirtBody, mPants); skBody.position.set(0, -1.80 * U, 0);
+      const skHem = new THREE.Mesh(G.skirtHem, mPantsDark); skHem.position.set(0, -3.35 * U, 0);
+      skHem.visible = !useAtlas;
+      skirtPivot.add(skBody, skHem);
+    } else {
+      const skWaist = new THREE.Mesh(G.skirtWaist, mPants);
+      skWaist.position.set(0, 0.42 * U, 0);
+      const skPelvis = new THREE.Mesh(G.skirtPelvis, mPants);
+      skPelvis.position.set(0, -0.58 * U, 0);
+
+      // 构造 360° 封闭薄壳连续百褶裙网格（外层 + 内衬 + 底边厚度封口，0 裂口、0 透背、支持每帧实时柔和形变！）
+      const [stX, stY, stW, stH] = SKIN_TILES.skirt_side;
+      const eps = 0.08 / SKIN_ATLAS_SIZE;
+      const u0 = stX / SKIN_ATLAS_SIZE + eps;
+      const u1 = (stX + stW) / SKIN_ATLAS_SIZE - eps;
+      const vTop = 1 - stY / SKIN_ATLAS_SIZE - eps;
+      const vBot = 1 - (stY + stH) / SKIN_ATLAS_SIZE + eps;
+
+      const N_ROWS = 6; // 7 圈 (row = 0..6, y = +0.95U -> -3.60U)
+      const Y_TOP = 0.95 * U;
+      const H_SKIRT = 4.55 * U;
+      const W_TOP = 3.46 * U, W_BOT = 3.68 * U;
+      const D_TOP = 2.24 * U, D_BOT = 2.46 * U;
+      const THICK = 0.20 * U;
+
+      // 4 个面按顺时针(仰视)/逆时针(俯视)首尾相接，转角点坐标 100% 共享，仅切分 UV 避免拉花！
+      const faceSpecs = [
+        { segs: 10, evalPt: (t) => ({ xN: -1 + 2 * t, zN:  1, nx: 0, nz:  1, u: u0 + (u1 - u0) * t }) }, // Front (+Z)
+        { segs:  6, evalPt: (t) => ({ xN:  1, zN:  1 - 2 * t, nx:  1, nz: 0, u: u0 + (u1 - u0) * t }) }, // Right (+X)
+        { segs: 10, evalPt: (t) => ({ xN:  1 - 2 * t, zN: -1, nx: 0, nz: -1, u: u0 + (u1 - u0) * t }) }, // Back (-Z)
+        { segs:  6, evalPt: (t) => ({ xN: -1, zN: -1 + 2 * t, nx: -1, nz: 0, u: u0 + (u1 - u0) * t }) }, // Left (-X)
+      ];
+      const ringCols = [];
+      const faceStarts = [];
+      for (const f of faceSpecs) {
+        faceStarts.push({ start: ringCols.length, segs: f.segs });
+        for (let s = 0; s <= f.segs; s++) {
+          ringCols.push(f.evalPt(s / f.segs));
+        }
+      }
+      const C_LEN = ringCols.length; // 36
+      const R_LEN = N_ROWS + 1;      // 7
+      const outerCount = C_LEN * R_LEN;
+      const innerCount = outerCount;
+      const hemCount = C_LEN * 2;
+      const totalVerts = outerCount + innerCount + hemCount;
+
+      const positions = new Float32Array(totalVerts * 3);
+      const uvs = new Float32Array(totalVerts * 2);
+      const restMeta = new Float32Array(outerCount * 6); // [bxW, bzW, bx, by, bz, vFrac]
+      const restNormXZ = new Float32Array(C_LEN * 2);
+      for (let c = 0; c < C_LEN; c++) {
+        // 转角处取对角单位法线以保证内衬无缝收口
+        const rc = ringCols[c];
+        const rx = rc.xN, rz = rc.zN;
+        const m = Math.hypot(rx, rz) || 1;
+        restNormXZ[c * 2] = rx / m;
+        restNormXZ[c * 2 + 1] = rz / m;
+      }
+
+      const writeVert = (vi, x, y, z, u, v) => {
+        positions[vi * 3] = x; positions[vi * 3 + 1] = y; positions[vi * 3 + 2] = z;
+        uvs[vi * 2] = u; uvs[vi * 2 + 1] = v;
+      };
+
+      for (let r = 0; r < R_LEN; r++) {
+        const vf = r / N_ROWS;
+        const y = Y_TOP - vf * H_SKIRT;
+        const w = W_TOP + (W_BOT - W_TOP) * vf;
+        const d = D_TOP + (D_BOT - D_TOP) * vf;
+        const uvV = vTop + (vBot - vTop) * vf;
+        for (let c = 0; c < C_LEN; c++) {
+          const rc = ringCols[c];
+          const bxW = rc.xN * W_TOP;
+          const bzW = rc.zN * D_TOP;
+          const bx = rc.xN * w;
+          const bz = rc.zN * d;
+          const oi = r * C_LEN + c;
+          writeVert(oi, bx, y, bz, rc.u, uvV);
+          const m6 = oi * 6;
+          restMeta[m6] = bxW; restMeta[m6 + 1] = bzW;
+          restMeta[m6 + 2] = bx; restMeta[m6 + 3] = y; restMeta[m6 + 4] = bz;
+          restMeta[m6 + 5] = vf;
+
+          const ii = outerCount + oi;
+          const inX = bx - restNormXZ[c * 2] * THICK;
+          const inZ = bz - restNormXZ[c * 2 + 1] * THICK;
+          writeVert(ii, inX, y, inZ, rc.u, uvV);
+        }
+      }
+      // 底边封口带（连接外层底缘 row=N_ROWS 与内衬底缘 row=N_ROWS）
+      const hemStart = outerCount + innerCount;
+      for (let c = 0; c < C_LEN; c++) {
+        const rc = ringCols[c];
+        const oIdx = N_ROWS * C_LEN + c;
+        const iIdx = outerCount + oIdx;
+        const ho = hemStart + c;
+        const hi = hemStart + C_LEN + c;
+        writeVert(ho, positions[oIdx * 3], positions[oIdx * 3 + 1], positions[oIdx * 3 + 2], rc.u, vBot);
+        writeVert(hi, positions[iIdx * 3], positions[iIdx * 3 + 1], positions[iIdx * 3 + 2], rc.u, vBot);
+      }
+
+      const indices = [];
+      for (const { start, segs } of faceStarts) {
+        for (let r = 0; r < N_ROWS; r++) {
+          for (let s = 0; s < segs; s++) {
+            const c0 = start + s, c1 = c0 + 1;
+            const a = r * C_LEN + c0, b = r * C_LEN + c1;
+            const d0 = (r + 1) * C_LEN + c0, d1 = (r + 1) * C_LEN + c1;
+            // 外层 (朝外)
+            indices.push(a, d0, d1, a, d1, b);
+            // 内衬 (朝内)
+            const ia = outerCount + a, ib = outerCount + b;
+            const id0 = outerCount + d0, id1 = outerCount + d1;
+            indices.push(ia, id1, id0, ia, ib, id1);
+          }
+        }
+        // 底缘封口 (朝下 -Y)
+        for (let s = 0; s < segs; s++) {
+          const c0 = start + s, c1 = c0 + 1;
+          const o0 = hemStart + c0, o1 = hemStart + c1;
+          const n0 = hemStart + C_LEN + c0, n1 = hemStart + C_LEN + c1;
+          indices.push(o0, n0, n1, o0, n1, o1);
+        }
+      }
+
+      const skGeo = new THREE.BufferGeometry();
+      skGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      skGeo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+      skGeo.setIndex(indices);
+      skGeo.computeVertexNormals();
+      skGeo.userData.skirtCloth = {
+        U, C_LEN, R_LEN, N_ROWS, outerCount, hemStart,
+        Y_TOP, H_SKIRT, W_TOP, W_BOT, D_TOP, D_BOT, THICK,
+        restMeta, restNormXZ,
+        ringXN: Float32Array.from(ringCols, (rc) => rc.xN),
+        ringZN: Float32Array.from(ringCols, (rc) => rc.zN),
+      };
+
+      skirtClothMesh = new THREE.Mesh(skGeo, mPants);
+      skirtClothMesh.name = 'ContinuousDeformableSkirt';
+      skirtClothMesh.frustumCulled = false;
+      skirtPivot.add(skWaist, skPelvis, skirtClothMesh);
+    }
+    skirtGroup.add(skirtPivot);
     skirtGroup.visible = !!cfg.skirt;
     upperBody.add(skirtGroup);
   }
@@ -1503,20 +1759,27 @@ export function createPixelHuman3D(opts = {}) {
   headBox.position.y = 3.15 * U;
   headGroup.add(headBox);
 
-  // 高精 16×16 像素五官已直接绘制于 headBox 正面图集；仅无贴图兜底时保留旧眼块/面片
-  if (useAtlas) {
-    g.userData.exprCtrl = { humanGroup: g, headGroup, triggerEmote() {}, setExpr() {} };
-  } else if (isPreview) {
-    const mEye = mkMat('#1f2226', 0.9);
-    const eyeGeo = new THREE.BoxGeometry(0.068, 0.074, 0.008);
-    for (const sx of [-1, 1]) {
-      const eye = new THREE.Mesh(eyeGeo, mEye);
-      eye.position.set(sx * 0.074, 0.180, 0.160);
-      headGroup.add(eye);
+  // 16×16 像素五官图集 + 动态表情面片联动（neutral 态透出原图集，16 套动态表情/视线跟随/说话口型无缝切换；预览开启 enableExpressions 亦可完整演示）
+  if ((isPreview && !opts.enableExpressions) || isSilOnly) {
+    if (isPreview && !useAtlas && !isSilOnly) {
+      const mEye = mkMat('#1f2226', 0.9);
+      const eyeGeo = new THREE.BoxGeometry(0.068, 0.074, 0.008);
+      for (const sx of [-1, 1]) {
+        const eye = new THREE.Mesh(eyeGeo, mEye);
+        eye.position.set(sx * 0.074, 0.180, 0.160);
+        headGroup.add(eye);
+      }
+      g.userData._previewOwnedGeos = [eyeGeo];
     }
-    g.userData._previewOwnedGeos = [eyeGeo];
+    g.userData.exprCtrl = { humanGroup: g, headGroup, triggerEmote() {}, setExpr() {}, setActionExpr() {}, setSkinColor() {}, setBio() {}, setGaze() {}, setTalking() {}, setFaceDNA() {}, getFaceDNA: () => ({}), resetFaceDNA() {}, getImpulse: () => ({ pitch: 0, roll: 0, bounce: 0, weight: 0 }), getState: () => ({ expr: 'neutral', baseExpr: 'neutral', blinking: false, gaze: 0, talking: false }) };
   } else {
-    attach3DFaceAndEmote(g, headGroup, cfg);
+    attach3DFaceAndEmote(g, headGroup, cfg, {
+      useAtlas,
+      isPreview,
+      patchMat: isPreview ? null : patchWatercolorHumanMat,
+      isAmbient: isAmb,
+      transparentOverlay: hasExprOverlay,
+    });
   }
 
   // 分部位 3D 眼饰槽（黑框方镜 / 金丝圆镜 / 酷炫墨镜 / 星穹闪光镜）
@@ -1594,12 +1857,8 @@ export function createPixelHuman3D(opts = {}) {
 
   if (needHair('short')) {
     const hShort = new THREE.Group();
-    const top = new THREE.Mesh(G.hairTop, mHair); top.position.set(0, 7.0 * U, -0.1 * U);
-    const back = new THREE.Mesh(G.hairBack, mHairShade); back.position.set(0, 3.70 * U, -2.45 * U);
-    for (const sx of [-1, 1]) {
-      const side = new THREE.Mesh(G.hairSide, mHairShade); side.position.set(sx * 2.90 * U, 5.10 * U, -0.15 * U);
-      hShort.add(side);
-    }
+    const top = new THREE.Mesh(G.hairTop, mHair); top.position.set(0, 6.62 * U, 0);
+    const back = new THREE.Mesh(G.hairBack, mHairShade); back.position.set(0, 3.63 * U, -2.42 * U);
     hShort.add(top, back);
     hShort.userData.crownParts = [top];
     hairSlots.short = hShort;
@@ -1607,56 +1866,53 @@ export function createPixelHuman3D(opts = {}) {
 
   if (needHair('crew')) {
     const hCrew = new THREE.Group();
-    const top = new THREE.Mesh(G.crewTop, mHair); top.position.set(0, 6.72 * U, -0.1 * U);
-    const back = new THREE.Mesh(G.crewBack, mHairShade); back.position.set(0, 4.10 * U, -2.40 * U);
-    for (const sx of [-1, 1]) {
-      const side = new THREE.Mesh(G.crewSide, mHairShade); side.position.set(sx * 2.80 * U, 5.50 * U, -0.30 * U);
-      hCrew.add(side);
-    }
+    const top = new THREE.Mesh(G.crewTop, mHair); top.position.set(0, 6.49 * U, 0);
+    const back = new THREE.Mesh(G.crewBack, mHairShade); back.position.set(0, 4.08 * U, -2.38 * U);
     hCrew.add(top, back);
     hCrew.userData.crownParts = [top];
     hairSlots.crew = hCrew;
   }
 
+  let pigtailPivotL = null;
+  let pigtailPivotR = null;
   if (needHair('pigtails')) {
     const hPig = new THREE.Group();
-    const top = new THREE.Mesh(G.hairTop, mHair); top.position.set(0, 7.0 * U, -0.1 * U);
-    const back = new THREE.Mesh(G.hairBack, mHairShade); back.position.set(0, 3.70 * U, -2.45 * U);
+    const top = new THREE.Mesh(G.hairTop, mHair); top.position.set(0, 6.62 * U, 0);
+    const back = new THREE.Mesh(G.hairBack, mHairShade); back.position.set(0, 3.63 * U, -2.42 * U);
     for (const sx of [-1, 1]) {
-      const side = new THREE.Mesh(G.hairSide, mHairShade); side.position.set(sx * 2.90 * U, 5.10 * U, -0.15 * U);
-      const tie = new THREE.Mesh(G.pigtailTie, mHeadband); tie.position.set(sx * 3.55 * U, 5.0 * U, -0.55 * U);
-      const drop = new THREE.Mesh(G.pigtailDrop, mHair); drop.position.set(sx * 4.25 * U, 2.35 * U, -0.65 * U);
-      hPig.add(side, tie, drop);
+      const tie = new THREE.Mesh(G.pigtailTie, mHeadband); tie.position.set(sx * 3.15 * U, 5.10 * U, -1.25 * U);
+      const piv = new THREE.Group();
+      piv.position.set(sx * 3.48 * U, 5.10 * U, -1.30 * U);
+      const drop = new THREE.Mesh(G.pigtailDrop, mHair); drop.position.set(sx * 0.32 * U, -2.55 * U, -0.05 * U);
+      piv.add(drop);
+      if (sx < 0) pigtailPivotL = piv; else pigtailPivotR = piv;
+      hPig.add(tie, piv);
     }
     hPig.add(top, back);
     hPig.userData.crownParts = [top];
     hairSlots.pigtails = hPig;
   }
 
+  let ponytailPivot = null;
   if (needHair('ponytail')) {
     const hPony = new THREE.Group();
-    const top = new THREE.Mesh(G.hairTop, mHair); top.position.set(0, 7.0 * U, -0.1 * U);
-    const back = new THREE.Mesh(G.hairBack, mHairShade); back.position.set(0, 3.70 * U, -2.45 * U);
-    for (const sx of [-1, 1]) {
-      const side = new THREE.Mesh(G.hairSide, mHairShade); side.position.set(sx * 2.90 * U, 5.10 * U, -0.15 * U);
-      hPony.add(side);
-    }
-    const knot = new THREE.Mesh(G.ponyKnot, mHeadband); knot.position.set(-2.2 * U, 6.2 * U, -2.9 * U);
-    const tail = new THREE.Mesh(G.ponyTail, mHair); tail.position.set(-3.4 * U, 3.4 * U, -3.5 * U); tail.rotation.set(0.18, 0, -0.26);
-    hPony.add(top, back, knot, tail);
+    const top = new THREE.Mesh(G.hairTop, mHair); top.position.set(0, 6.62 * U, 0);
+    const back = new THREE.Mesh(G.hairBack, mHairShade); back.position.set(0, 3.63 * U, -2.42 * U);
+    const knot = new THREE.Mesh(G.ponyKnot, mHeadband); knot.position.set(-1.95 * U, 5.75 * U, -2.92 * U);
+    ponytailPivot = new THREE.Group();
+    ponytailPivot.position.set(-1.95 * U, 5.75 * U, -2.92 * U);
+    const tail = new THREE.Mesh(G.ponyTail, mHair); tail.position.set(-1.05 * U, -2.75 * U, -0.58 * U); tail.rotation.set(0.18, 0, -0.26);
+    ponytailPivot.add(tail);
+    hPony.add(top, back, knot, ponytailPivot);
     hPony.userData.crownParts = [top];
     hairSlots.ponytail = hPony;
   }
 
   if (needHair('bun')) {
     const hBun = new THREE.Group();
-    const top = new THREE.Mesh(G.hairTop, mHair); top.position.set(0, 7.0 * U, -0.1 * U);
-    const back = new THREE.Mesh(G.hairBack, mHairShade); back.position.set(0, 3.70 * U, -2.45 * U);
-    for (const sx of [-1, 1]) {
-      const side = new THREE.Mesh(G.hairSide, mHairShade); side.position.set(sx * 2.90 * U, 5.10 * U, -0.15 * U);
-      hBun.add(side);
-    }
-    const bun = new THREE.Mesh(G.bunBall, mHair); bun.position.set(0, 8.45 * U, -1.65 * U);
+    const top = new THREE.Mesh(G.hairTop, mHair); top.position.set(0, 6.62 * U, 0);
+    const back = new THREE.Mesh(G.hairBack, mHairShade); back.position.set(0, 3.63 * U, -2.42 * U);
+    const bun = new THREE.Mesh(G.bunBall, mHair); bun.position.set(0, 7.52 * U, -1.55 * U);
     hBun.add(top, back, bun);
     hBun.userData.crownParts = [top, bun];
     hairSlots.bun = hBun;
@@ -1664,10 +1920,10 @@ export function createPixelHuman3D(opts = {}) {
 
   if (needHair('bob')) {
     const hBob = new THREE.Group();
-    const top = new THREE.Mesh(G.hairTop, mHair); top.position.set(0, 7.0 * U, -0.1 * U);
-    const back = new THREE.Mesh(G.bobBack, mHairShade); back.position.set(0, 3.15 * U, -2.45 * U);
+    const top = new THREE.Mesh(G.hairTop, mHair); top.position.set(0, 6.62 * U, 0);
+    const back = new THREE.Mesh(G.bobBack, mHairShade); back.position.set(0, 3.08 * U, -2.42 * U);
     for (const sx of [-1, 1]) {
-      const side = new THREE.Mesh(G.bobSide, mHairShade); side.position.set(sx * 2.90 * U, 3.70 * U, -0.95 * U);
+      const side = new THREE.Mesh(G.bobSide, mHairShade); side.position.set(sx * 2.68 * U, 3.68 * U, -1.56 * U);
       hBob.add(side);
     }
     hBob.add(top, back);
@@ -1677,16 +1933,12 @@ export function createPixelHuman3D(opts = {}) {
 
   if (needHair('spiky')) {
     const hSpiky = new THREE.Group();
-    const top = new THREE.Mesh(G.hairTop, mHair); top.position.set(0, 7.0 * U, -0.1 * U);
-    const back = new THREE.Mesh(G.hairBack, mHairShade); back.position.set(0, 3.70 * U, -2.45 * U);
-    const spMid = new THREE.Mesh(G.spikeMain, mHair); spMid.position.set(0, 8.3 * U, 0.9 * U); spMid.rotation.x = 0.25;
-    const spL = new THREE.Mesh(G.spikeSide, mHair); spL.position.set(-1.9 * U, 8.0 * U, 0.6 * U); spL.rotation.set(0.2, 0, 0.25);
-    const spR = new THREE.Mesh(G.spikeSide, mHair); spR.position.set(1.9 * U, 8.0 * U, 0.6 * U); spR.rotation.set(0.2, 0, -0.25);
-    const spBack = new THREE.Mesh(G.spikeMain, mHairShade); spBack.position.set(0, 8.1 * U, -1.1 * U); spBack.rotation.x = -0.22;
-    for (const sx of [-1, 1]) {
-      const side = new THREE.Mesh(G.hairSide, mHairShade); side.position.set(sx * 2.90 * U, 5.10 * U, -0.15 * U);
-      hSpiky.add(side);
-    }
+    const top = new THREE.Mesh(G.hairTop, mHair); top.position.set(0, 6.62 * U, 0);
+    const back = new THREE.Mesh(G.hairBack, mHairShade); back.position.set(0, 3.63 * U, -2.42 * U);
+    const spMid = new THREE.Mesh(G.spikeMain, mHair); spMid.position.set(0, 7.36 * U, 0.85 * U); spMid.rotation.x = 0.25;
+    const spL = new THREE.Mesh(G.spikeSide, mHair); spL.position.set(-1.8 * U, 7.12 * U, 0.55 * U); spL.rotation.set(0.2, 0, 0.25);
+    const spR = new THREE.Mesh(G.spikeSide, mHair); spR.position.set(1.8 * U, 7.12 * U, 0.55 * U); spR.rotation.set(0.2, 0, -0.25);
+    const spBack = new THREE.Mesh(G.spikeMain, mHairShade); spBack.position.set(0, 7.22 * U, -1.05 * U); spBack.rotation.x = -0.22;
     hSpiky.add(top, back, spMid, spL, spR, spBack);
     hSpiky.userData.crownParts = [top, spMid, spL, spR, spBack];
     hairSlots.spiky = hSpiky;
@@ -1694,27 +1946,27 @@ export function createPixelHuman3D(opts = {}) {
 
   if (needHair('pompadour')) {
     const hPomp = new THREE.Group();
-    const top = new THREE.Mesh(G.hairTop, mHair); top.position.set(0, 6.95 * U, -0.1 * U);
-    const back = new THREE.Mesh(G.hairBack, mHairShade); back.position.set(0, 3.70 * U, -2.45 * U);
-    const crest = new THREE.Mesh(G.pompTop, mHair); crest.position.set(0, 7.75 * U, 0.72 * U); crest.rotation.x = -0.06;
-    for (const sx of [-1, 1]) {
-      const side = new THREE.Mesh(G.hairSide, mHairShade); side.position.set(sx * 2.90 * U, 5.10 * U, -0.15 * U);
-      hPomp.add(side);
-    }
+    const top = new THREE.Mesh(G.hairTop, mHair); top.position.set(0, 6.62 * U, 0);
+    const back = new THREE.Mesh(G.hairBack, mHairShade); back.position.set(0, 3.63 * U, -2.42 * U);
+    const crest = new THREE.Mesh(G.pompTop, mHair); crest.position.set(0, 7.20 * U, 0.48 * U); crest.rotation.x = -0.06;
     hPomp.add(top, back, crest);
     hPomp.userData.crownParts = [top, crest];
     hairSlots.pompadour = hPomp;
   }
 
+  let longBackPivot = null;
   if (needHair('long')) {
     const hLong = new THREE.Group();
-    const top = new THREE.Mesh(G.hairTop, mHair); top.position.set(0, 7.0 * U, -0.1 * U);
-    const lBack = new THREE.Mesh(G.longBack, mHairShade); lBack.position.set(0, 1.70 * U, -2.40 * U);
+    const top = new THREE.Mesh(G.hairTop, mHair); top.position.set(0, 6.62 * U, 0);
+    longBackPivot = new THREE.Group();
+    longBackPivot.position.set(0, 6.75 * U, -2.36 * U);
+    const lBack = new THREE.Mesh(G.longBack, mHairShade); lBack.position.set(0, -5.12 * U, 0);
+    longBackPivot.add(lBack);
     for (const sx of [-1, 1]) {
-      const strand = new THREE.Mesh(G.longSide, mHairShade); strand.position.set(sx * 2.90 * U, 3.00 * U, -0.85 * U);
+      const strand = new THREE.Mesh(G.longSide, mHairShade); strand.position.set(sx * 2.68 * U, 2.95 * U, -1.56 * U);
       hLong.add(strand);
     }
-    hLong.add(top, lBack);
+    hLong.add(top, longBackPivot);
     hLong.userData.crownParts = [top];
     hairSlots.long = hLong;
   }
@@ -2072,12 +2324,16 @@ export function createPixelHuman3D(opts = {}) {
 
   g.userData.limbs = {
     bodyRoot, upperBody, headGroup,
+    _baseUpperBodyY: 11.6 * U,
     legL: leftLeg.leg, legR: rightLeg.leg,
     shinL: leftLeg.shin, shinR: rightLeg.shin,
     armL: leftArm.arm, armR: rightArm.arm,
     forearmL: leftArm.forearm, forearmR: rightArm.forearm,
     handSlotR: rightArm.handSlot,
     bandTailL, bandTailR,
+    pigtailPivotL, pigtailPivotR, ponytailPivot, longBackPivot,
+    skirtPivot, skirtClothMesh, skirtFrontPivot, skirtBackPivot, skirtSideLPivot, skirtSideRPivot,
+    scarfTailPivot, coatBackPivot, coatSideLPivot, coatSideRPivot,
   };
   g.userData.parts = {
     useAtlas, skinTex, mSkinAtlas, isPreview,
@@ -2093,10 +2349,35 @@ export function createPixelHuman3D(opts = {}) {
     armUpperMeshes, armElbowMeshes, armLowerMeshes, legThighMeshes, legLowerMeshes, legSockMeshes,
   };
   g.userData.isPlayer = !!cfg.isPlayer;
-  if (!isPreview) ALL_PLANAR_HUMANS.add(g);
+  g.userData.patchWatercolorMat = (mat) => (isPreview ? mat : patchWatercolorHumanMat(mat));
+  g.userData.rebuildMergedMeshes = () => {
+    if (!isAmb && !isPreview && !isSilOnly && useAtlas) mergeHumanDrawCalls(g);
+  };
+  g.userData.setSleeveGeometry = ({ shortSleeve = false, sleeveless = false } = {}) => {
+    if (!useAtlas) return;
+    if (armUpperMeshes) {
+      const uGeo = sleeveless ? G.upperArmBare : G.upperArm;
+      for (const m of armUpperMeshes) m.geometry = uGeo;
+    }
+    const bareLower = Boolean(sleeveless || shortSleeve);
+    if (armElbowMeshes) {
+      const eGeo = bareLower ? G.elbowJointBare : G.elbowJoint;
+      for (const m of armElbowMeshes) m.geometry = eGeo;
+    }
+    if (armLowerMeshes) {
+      const lGeo = bareLower ? G.lowerArmBare : G.lowerArm;
+      for (const m of armLowerMeshes) m.geometry = lGeo;
+    }
+  };
+  if (cfg.bodyDNA) applyBodyDNA(g, cfg.bodyDNA);
+  if (!isPreview && !cfg.skipPlanarRegistry) ALL_PLANAR_HUMANS.add(g);
   if (isAmb && useAtlas && mSkinAtlas) g.userData.drawMergedStatic = true;
   else if (!isAmb && !isPreview && !isSilOnly && useAtlas) mergeHumanDrawCalls(g);
   return g;
+}
+
+export function applyPixelHumanBodyDNA(human, bodyDna) {
+  return applyBodyDNA(human, bodyDna);
 }
 
 /**
@@ -2127,6 +2408,9 @@ export function applyPixelHumanOutfit(human, partial) {
       : partial;
 
   const merged = { ...(p.skinCfg || OUTFIT_DEFAULTS), ...full };
+  if (p.skinCfg && p.skinCfg._hasExprOverlay !== undefined) {
+    merged._hasExprOverlay = Boolean(p.skinCfg._hasExprOverlay);
+  }
   p.skinCfg = merged;
   const mod = resolveModularVisualSlots(merged);
 
@@ -2243,11 +2527,12 @@ export function applyPixelHumanOutfit(human, partial) {
   }
 
   if (p.hairSlots) {
+    const hairDiyActive = Boolean(human.userData?._hairDiyActive);
     const targetHair = p.hairSlots[mod.hair] ? mod.hair : 'short';
     for (const [k, slot] of Object.entries(p.hairSlots)) {
-      slot.visible = k === targetHair;
+      slot.visible = !hairDiyActive && (k === targetHair);
       if (slot.userData?.crownGroup) {
-        slot.userData.crownGroup.visible = !mod.hasCrownHat;
+        slot.userData.crownGroup.visible = !hairDiyActive && !mod.hasCrownHat;
       }
     }
   }
@@ -2277,6 +2562,27 @@ export function applyPixelHumanOutfit(human, partial) {
     }
   } else if (p.backpackMesh) {
     p.backpackMesh.visible = mod.back !== 'none';
+  }
+  if (human.userData?.exprCtrl?.setBio) {
+    human.userData.exprCtrl.setBio(merged);
+  } else if (human.userData?.exprCtrl?.setSkinColor && merged.skinColor) {
+    human.userData.exprCtrl.setSkinColor(merged.skinColor);
+  }
+  // 同步 DIY 造型工坊捏脸/眼镜/手绘发型/服饰/帽饰/体型，确保室内公寓与室外校园 100% 一致
+  if (partial && 'diyAvatar' in partial) {
+    if (partial.diyAvatar) {
+      applyDiyAvatarToHuman(human, partial.diyAvatar);
+    } else if (human.userData?._diyCtrl) {
+      try { human.userData._diyCtrl.dispose?.(); } catch {}
+      human.userData._diyCtrl = null;
+      if (p.hairSlots) {
+        const targetHair = p.hairSlots[mod.hair] ? mod.hair : 'short';
+        for (const [k, slot] of Object.entries(p.hairSlots)) {
+          slot.visible = k === targetHair;
+          if (slot.userData?.crownGroup) slot.userData.crownGroup.visible = !mod.hasCrownHat;
+        }
+      }
+    }
   }
   if (human.userData.limbs && !p.isPreview) mergeHumanDrawCalls(human);
 }
@@ -2325,9 +2631,26 @@ const EXTRA_CHARACTER_ACTIONS = [
   { id: 'snowshovel', icon: '', label: '铲雪人', en: 'Shovel Snow', fr: 'Pelleter', loop: false, duration: 1.45, headYOffset: -0.14, key: '' },
   { id: 'brushsnow', icon: '', label: '拍雪', en: 'Brush Snow', fr: 'Épousseter', loop: false, duration: 0.78, headYOffset: -0.10, key: '' },
   { id: 'skate', icon: '', label: '滑冰', en: 'Ice Skate', fr: 'Patiner', loop: true, duration: 0, headYOffset: 0.04, key: '' },
+  // 校园日常 · AI 分身自主生活微动作（均支持循环自然演绎与 3D 像素道具联动）
+  { id: 'read_book', icon: '', label: '捧书看书', en: 'Read Book', fr: 'Lire', loop: true, duration: 0, headYOffset: -0.02, key: '' },
+  { id: 'sip_drink', icon: '', label: '喝杯热饮', en: 'Sip Drink', fr: 'Boire un café', loop: true, duration: 0, headYOffset: 0.02, key: '' },
+  { id: 'eat_snack', icon: '', label: '校园干饭', en: 'Eat Meal', fr: 'Manger', loop: true, duration: 0, headYOffset: -0.02, key: '' },
+  { id: 'snap_photo', icon: '', label: '拍校园风景', en: 'Take Photo', fr: 'Photographier', loop: true, duration: 0, headYOffset: 0.03, key: '' },
+  { id: 'stretch', icon: '', label: '伸懒腰', en: 'Stretch', fr: 'S’étirer', loop: true, duration: 0, headYOffset: 0.08, key: '' },
+  { id: 'vibe_music', icon: '', label: '听歌晃动', en: 'Vibe to Music', fr: 'Écouter musique', loop: true, duration: 0, headYOffset: 0.04, key: '' },
+  { id: 'ponder', icon: '', label: '托腮思考', en: 'Ponder', fr: 'Réfléchir', loop: true, duration: 0, headYOffset: 0.01, key: '' },
+  { id: 'warmup_jog', icon: '', label: '热身慢跑', en: 'Warmup Jog', fr: 'Échauffement', loop: true, duration: 0, headYOffset: 0.06, key: '' },
+  { id: 'play_basketball', icon: '', label: '打篮球', en: 'Basketball', fr: 'Basket', loop: true, duration: 0, headYOffset: 0.05, key: '' },
+  { id: 'play_football', icon: '', label: '踢足球', en: 'Football', fr: 'Football', loop: true, duration: 0, headYOffset: 0.04, key: '' },
+  { id: 'chat_talk', icon: '', label: '手舞足蹈热聊', en: 'Chatting', fr: 'Discuter', loop: true, duration: 0, headYOffset: 0.03, key: '' },
+  { id: 'dorm_shower', icon: '', label: '淋浴洗澡', en: 'Shower', fr: 'Douche', loop: true, duration: 0, headYOffset: 0.02, key: '' },
+  { id: 'dorm_laundry', icon: '', label: '洗衣服', en: 'Laundry', fr: 'Lessive', loop: true, duration: 0, headYOffset: -0.04, key: '' },
+  { id: 'dorm_wash', icon: '', label: '洗漱刷牙', en: 'Wash Up', fr: 'Toilette', loop: true, duration: 0, headYOffset: 0.01, key: '' },
+  { id: 'corridor_recite', icon: '', label: '走廊背书', en: 'Recite', fr: 'Réviser', loop: true, duration: 0, headYOffset: 0.02, key: '' },
+  { id: 'dorm_balcony', icon: '', label: '阳台晾衣吹风', en: 'Balcony', fr: 'Balcon', loop: true, duration: 0, headYOffset: 0.03, key: '' },
 ];
 
-const CHARACTER_ACTION_MAP = new Map([...CHARACTER_ACTIONS, ...EXTRA_CHARACTER_ACTIONS].map((a) => [a.id, a]));
+const CHARACTER_ACTION_MAP = new Map([...CHARACTER_ACTIONS, ...EXTRA_CHARACTER_ACTIONS, ...PIXEL_FEELING_ACTIONS].map((a) => [a.id, a]));
 
 export function getCharacterActionMeta(id) {
   return CHARACTER_ACTION_MAP.get(String(id || '').trim().toLowerCase()) || null;
@@ -2341,10 +2664,10 @@ export function getActionHeadOffset(id, seatMode = '') {
     return (meta.roofY || 1.44) + 0.44 - 2.02;
   }
   if (m.id === 'sit') {
-    if (seatMode === 'barstool') return 0.20;
+    if (seatMode === 'barstool' || seatMode === 'barstool_eat') return 0.20;
     if (seatMode === 'piano') return -0.02;
     if (seatMode === 'sofa') return -0.08;
-    if (seatMode === 'study_desk' || seatMode === 'chair') return -0.09;
+    if (seatMode === 'study_desk' || seatMode === 'chair' || seatMode === 'dining_eat' || seatMode === 'dorm_phone' || seatMode === 'dorm_music' || seatMode === 'dorm_game' || seatMode === 'dorm_toilet') return -0.09;
     if (seatMode === 'bench') return -0.12;
     if (seatMode === 'beanbag') return -0.18;
   }
@@ -2851,11 +3174,12 @@ function getActionPropAssets() {
 
   // 复古拍立得相机体素道具几何与材质（全局共享缓存，0 重复创建）
   const mkPolMat = (hex, opts = {}) => {
-    const m = opts.basic
-      ? new THREE.MeshBasicMaterial({ color: hex, ...opts })
-      : new THREE.MeshStandardMaterial({ color: hex, roughness: opts.roughness ?? 0.62, metalness: opts.metalness ?? 0.08 });
+    const { basic, noPixelShade, roughness, metalness, ...matRest } = opts;
+    const m = basic
+      ? new THREE.MeshBasicMaterial({ color: hex, ...matRest })
+      : new THREE.MeshStandardMaterial({ color: hex, roughness: roughness ?? 0.62, metalness: metalness ?? 0.08, ...matRest });
     m.userData.noSnow = true;
-    if (opts.noPixelShade) m.userData.noPixelShade = true;
+    if (noPixelShade) m.userData.noPixelShade = true;
     return m;
   };
   _ACTION_PROP_ASSETS.polBodyGeo = new THREE.BoxGeometry(0.21, 0.16, 0.12);
@@ -2922,14 +3246,6 @@ function getRedCardAssets() {
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 8;
     ctx.strokeRect(8, 8, 112, 144);
-    ctx.fillStyle = '#ffe55c';
-    ctx.font = '900 54px "Microsoft YaHei", "SimHei", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('罚', 64, 72);
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '900 22px "Microsoft YaHei", sans-serif';
-    ctx.fillText('红牌', 64, 124);
     tex = new THREE.CanvasTexture(cv);
     tex.colorSpace = THREE.SRGBColorSpace;
   }
@@ -2962,28 +3278,22 @@ function getNoSmokeSignAssets() {
     ctx.strokeStyle = '#d92128';
     ctx.lineWidth = 10;
     ctx.strokeRect(7, 7, 242, 114);
-    // 左侧醒目禁烟红色圆环图标
+    // 居中纯图形禁烟红色圆环图标（无文字）
     ctx.beginPath();
-    ctx.arc(46, 64, 24, 0, Math.PI * 2);
+    ctx.arc(128, 64, 34, 0, Math.PI * 2);
     ctx.strokeStyle = '#e02028';
-    ctx.lineWidth = 6;
+    ctx.lineWidth = 7;
     ctx.stroke();
     ctx.fillStyle = '#334155';
-    ctx.fillRect(31, 60, 26, 8);
+    ctx.fillRect(106, 59, 40, 10);
     ctx.fillStyle = '#d69448';
-    ctx.fillRect(31, 60, 8, 8);
+    ctx.fillRect(106, 59, 12, 10);
     ctx.beginPath();
-    ctx.moveTo(29, 47);
-    ctx.lineTo(63, 81);
+    ctx.moveTo(104, 40);
+    ctx.lineTo(152, 88);
     ctx.strokeStyle = '#e02028';
-    ctx.lineWidth = 6;
+    ctx.lineWidth = 7;
     ctx.stroke();
-    // 右侧加粗大字「无烟校园」
-    ctx.fillStyle = '#c81822';
-    ctx.font = '900 38px "Microsoft YaHei", "SimHei", sans-serif';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('无烟校园', 82, 66);
     tex = new THREE.CanvasTexture(cv);
     tex.colorSpace = THREE.SRGBColorSpace;
   }
@@ -3133,6 +3443,399 @@ export function applyCallReactOverlay(limbs, remSec = 0, totalSec = 0.95, opts =
   } else if (!skipL && limbs.armL && limbs.forearmL) {
     limbs.armL.rotation.set((-2.25 - (charged ? 0.18 : 0)) * env + limbs.armL.rotation.x * (1 - env), 0, (-0.34 - wave * 0.45) * env);
     limbs.forearmL.rotation.set(-0.34 * env, 0, (0.18 + wave * 0.75) * env);
+  }
+}
+
+/**
+ * 40 款快捷表情专属 4 肢微动作叠加器（约 1.0–1.35s，严格 <2s；不占用 activeAction 槽位，不打断正式「动作」栏）
+ * 平滑 ease-in / ease-out，移动时仅叠加双臂与头部，站立时同步联动躯干/腿部/轻跳
+ */
+export function applyEmojiPoseOverlay(limbs, kind = '', remSec = 0, totalSec = 1.15, opts = null) {
+  const hideEmojiPropsOnly = () => {
+    if (limbs && limbs._actionProps && limbs._actionProps._emojiPropsActive) {
+      const ap = limbs._actionProps;
+      if (ap.handEmojiBook) ap.handEmojiBook.visible = false;
+      if (ap.handEmojiCoffee) ap.handEmojiCoffee.visible = false;
+      if (ap.handEmojiNoodleBowl) ap.handEmojiNoodleBowl.visible = false;
+      if (ap.handEmojiChopsticks) ap.handEmojiChopsticks.visible = false;
+      if (ap.handEmojiHeart) ap.handEmojiHeart.visible = false;
+      if (ap.handPolaroid && ap._emojiOwnsPolaroid) {
+        ap.handPolaroid.visible = false;
+        if (ap.polaroidFlash) ap.polaroidFlash.visible = false;
+        ap._emojiOwnsPolaroid = false;
+      }
+      ap._emojiPropsActive = false;
+    }
+  };
+  if (!limbs || !kind || !(remSec > 0)) {
+    hideEmojiPropsOnly();
+    return;
+  }
+  const dur = Math.max(0.5, Math.min(1.9, Number(totalSec) || 1.15));
+  const age = Math.max(0, dur - remSec);
+  const p = Math.min(1, age / dur);
+  const sm = (v) => {
+    const c = Math.max(0, Math.min(1, v));
+    return c * c * (3 - 2 * c);
+  };
+  const env = sm(p / 0.16) * (1 - sm((p - 0.78) / 0.22));
+  if (env <= 0.002) {
+    hideEmojiPropsOnly();
+    return;
+  }
+
+  const skipR = !!opts?.skipRightArm;
+  const skipL = !!opts?.skipLeftArm;
+  const canLegs = !opts?.isMoving && !opts?.isAirborne && !opts?.isRiding;
+
+  const blend = (obj, x, y, z, w = env) => {
+    if (!obj) return;
+    obj.rotation.x = obj.rotation.x * (1 - w) + x * w;
+    obj.rotation.y = obj.rotation.y * (1 - w) + y * w;
+    obj.rotation.z = obj.rotation.z * (1 - w) + z * w;
+  };
+  const setArmL = (ax, ay, az, fx, fy, fz, w = env) => {
+    if (skipL) return;
+    blend(limbs.armL, ax, ay, az, w);
+    blend(limbs.forearmL, fx, fy, fz, w);
+  };
+  const setArmR = (ax, ay, az, fx, fy, fz, w = env) => {
+    if (skipR) return;
+    blend(limbs.armR, ax, ay, az, w);
+    blend(limbs.forearmR, fx, fy, fz, w);
+  };
+  const setBody = (ux, uy, uz, hx, hy, hz, hopY = 0) => {
+    if (canLegs) {
+      blend(limbs.upperBody, ux, uy, uz);
+      if (limbs.bodyRoot && hopY) limbs.bodyRoot.position.y += hopY * env;
+    }
+    blend(limbs.headGroup, hx, hy, hz);
+  };
+  const setLegs = (lx, rx, ls, rs) => {
+    if (!canLegs) return;
+    blend(limbs.legL, lx, 0, 0);
+    blend(limbs.legR, rx, 0, 0);
+    blend(limbs.shinL, ls, 0, 0);
+    blend(limbs.shinR, rs, 0, 0);
+  };
+
+  const w1 = Math.sin(age * 9.5);
+  const w2 = Math.sin(age * 14.0);
+  const wFast = Math.sin(age * 20.0);
+  const hop1 = Math.abs(Math.sin(p * Math.PI));
+  const hop2 = Math.abs(Math.sin(p * Math.PI * 2));
+
+  hideEmojiPropsOnly();
+  switch (kind) {
+    case 'wave_r':
+      setArmR(-2.45, 0, 0.34 + w2 * 0.24, -0.32, 0, -0.25 - w2 * 0.42);
+      setArmL(-0.12, 0, -0.24, -0.18, 0, 0);
+      setBody(0, -0.08, w1 * 0.06, -0.06, 0.14, 0.08 + w1 * 0.08, hop1 * 0.04);
+      break;
+    case 'wave_both':
+      setArmL(-2.68, 0, -0.36 - w2 * 0.18, -0.18, 0, 0.12 + w2 * 0.22);
+      setArmR(-2.68, 0, 0.36 + w2 * 0.18, -0.18, 0, -0.12 - w2 * 0.22);
+      setBody(-0.08, 0, w1 * 0.06, -0.14, 0, w1 * 0.07, hop2 * 0.15);
+      setLegs(-0.18 * hop2, -0.18 * hop2, 0.32 * hop2, 0.32 * hop2);
+      break;
+    case 'smile_bob':
+      setArmR(-1.35, 0, 0.22 + w1 * 0.14, -0.58, 0, -0.16);
+      setArmL(-0.10, 0, -0.12, -0.14, 0, 0);
+      setBody(0.04, 0, 0, 0.08 * hop2, 0.08, 0.09, hop1 * 0.03);
+      break;
+    case 'giggle_hold':
+      setArmL(-0.85, 0.28, 0.18, -0.95, 0, 0.22);
+      setArmR(-0.85, -0.28, -0.18, -0.95, 0, -0.22);
+      setBody(0.24 + wFast * 0.07, 0, w2 * 0.06, 0.12 + wFast * 0.10, 0, w2 * 0.08, hop2 * 0.04);
+      setLegs(-0.16 * (1 - hop2 * 0.3), -0.16 * (1 - hop2 * 0.3), 0.32, 0.32);
+      break;
+    case 'rofl_kick':
+      setArmL(-1.15 + w2 * 0.35, 0, -0.35, -0.65, 0, 0);
+      setArmR(-1.15 - w2 * 0.35, 0, 0.35, -0.65, 0, 0);
+      setBody(-0.16 + w2 * 0.18, w1 * 0.16, w2 * 0.10, -0.18 + wFast * 0.12, 0, w2 * 0.12, hop2 * 0.09);
+      setLegs(Math.min(0, -w2 * 0.55), Math.min(0, w2 * 0.55), Math.max(0, w2 * 0.5), Math.max(0, -w2 * 0.5));
+      break;
+    case 'cheer_pump':
+      setArmL(-2.35 + w2 * 0.48, 0, -0.28, -0.35, 0, 0);
+      setArmR(-2.35 - w2 * 0.48, 0, 0.28, -0.35, 0, 0);
+      setBody(-0.06, w1 * 0.20, 0, -0.10, -w1 * 0.12, 0, hop2 * 0.16);
+      setLegs(-0.22 * (1 - hop2), -0.22 * (1 - hop2), 0.38 * (1 - hop2), 0.38 * (1 - hop2));
+      break;
+    case 'heart_arms': {
+      // 双肘外展避开头/帽（elbow x=±5.48U），双手于额前上方弧形聚拢比心（hand z=+4.56U，零穿模），叠加轻盈心跳律动与 3D 跳动爱心
+      const beat = Math.pow(Math.max(0, Math.sin(age * 8.4)), 4);
+      setArmL(-2.28 - beat * 0.08, 0, -0.32 - beat * 0.05, -0.25, 0, 1.25 + beat * 0.08);
+      setArmR(-2.28 - beat * 0.08, 0, 0.32 + beat * 0.05, -0.25, 0, -1.25 - beat * 0.08);
+      setBody(-0.04 - beat * 0.03, 0, w1 * 0.09, -0.09 + beat * 0.05, 0, w1 * 0.14, hop1 * 0.09 + beat * 0.03);
+      if (canLegs) {
+        const dip = 1 - hop1 * 0.5;
+        setLegs(-0.14 * dip, -0.14 * dip, 0.24 * dip, 0.24 * dip);
+      }
+      if (!opts?.isSilhouette) {
+        const ap = ensureActionProps(limbs);
+        if (ap && ap.handEmojiHeart) {
+          ap.handEmojiHeart.visible = true;
+          ap.handEmojiHeart.position.set(0, 0.77 + hop1 * 0.02 + beat * 0.025, 0.27);
+          ap.handEmojiHeart.rotation.set(0, Math.sin(age * 3.8) * 0.22, w1 * 0.08);
+          ap.handEmojiHeart.scale.setScalar((0.75 + 0.25 * env) * (1 + beat * 0.26));
+          ap._emojiPropsActive = true;
+        }
+      }
+      break;
+    }
+    case 'heart_bloom': {
+      const open = sm((p - 0.25) / 0.45);
+      setArmL(-1.12 - open * 0.25, 0.22 * (1 - open), 0.20 - open * 0.58, -1.15 * (1 - open * 0.72), 0, 0);
+      setArmR(-1.12 - open * 0.25, -0.22 * (1 - open), -0.20 + open * 0.58, -1.15 * (1 - open * 0.72), 0, 0);
+      setBody(0.05 - open * 0.08, 0, 0, -0.06, 0, 0.08 * w1, open * 0.05);
+      break;
+    }
+    case 'cuddle_hug':
+      setArmL(-0.98, 0.46, 0.28, -1.28, 0, 0.34);
+      setArmR(-0.98, -0.46, -0.28, -1.28, 0, -0.34);
+      setBody(0.06, w1 * 0.10, w1 * 0.10, 0.04, 0, -w1 * 0.12, 0);
+      break;
+    case 'clap_fast': {
+      const clap = Math.abs(Math.sin(age * 16.0));
+      setArmL(-1.35, 0.34 + (1 - clap) * 0.22, -0.10, -0.62, 0.22, 0);
+      setArmR(-1.35, -0.34 - (1 - clap) * 0.22, 0.10, -0.62, -0.22, 0);
+      setBody(0.05, 0, 0, 0.08 * clap, 0, 0, hop2 * 0.04);
+      break;
+    }
+    case 'bow_polite':
+      setArmL(-1.05, 0.42, 0.26, -1.05, 0, 0.20);
+      setArmR(-1.05, -0.42, -0.26, -1.05, 0, -0.20);
+      setBody(0.42, 0, 0, 0.16, 0, 0, 0);
+      setLegs(0.08, 0.08, 0.12, 0.12);
+      break;
+    case 'star_eyes':
+      setArmL(-1.42, 0, -0.92, -0.18, 0, 0);
+      setArmR(-1.42, 0, 0.92, -0.18, 0, 0);
+      setBody(-0.14, 0, 0, -0.18, w2 * 0.14, w1 * 0.08, hop1 * 0.14);
+      setLegs(-0.14, 0.10, 0.24, 0.12);
+      break;
+    case 'cool_cross':
+      setArmL(-1.02, 0.56, 0.12, -1.24, 0, 0.42);
+      setArmR(-1.06, -0.56, -0.12, -1.24, 0, -0.42);
+      setBody(-0.10, -0.22, 0.04, -0.12, 0.24, -0.06, 0);
+      setLegs(0.08, -0.12, 0.06, 0.14);
+      break;
+    case 'party_spin':
+      setArmL(-2.15 + w2 * 0.55, 0, -0.52, -0.25, 0, 0);
+      setArmR(-2.15 - w2 * 0.55, 0, 0.52, -0.25, 0, 0);
+      setBody(-0.06, w1 * 0.36, w1 * 0.08, -0.12, -w1 * 0.20, 0, hop2 * 0.15);
+      setLegs(-0.20 * hop2, 0.14 * hop2, 0.34 * hop2, 0.14 * hop2);
+      break;
+    case 'offer_gift':
+      setArmL(-1.10, 0.16, -0.08, -0.42, 0, 0);
+      setArmR(-1.10, -0.16, 0.08, -0.42, 0, 0);
+      setBody(0.18, 0, 0, 0.06, 0, 0.07, 0);
+      setLegs(-0.10, 0.08, 0.18, 0.06);
+      break;
+    case 'thumbs_pop':
+      setArmR(-1.52, 0, 0.14, -0.82, 0, -0.08);
+      setArmL(-0.12, 0, -0.18, -0.18, 0, 0);
+      setBody(-0.04, 0.10, 0, 0.16 * hop1, -0.08, 0, hop1 * 0.06);
+      break;
+    case 'think_chin':
+      setArmR(-1.68, -0.34, -0.18, -1.24, 0, -0.24);
+      setArmL(-0.88, 0.42, 0.16, -1.08, 0, 0.18);
+      setBody(0.05, 0.08, 0.06, 0.12, -0.14, 0.18, 0);
+      break;
+    case 'cheeky_pose':
+      setArmL(-0.42, 0, -0.58, -0.78, 0, 0.38);
+      setArmR(-2.22, -0.18, 0.28, -0.96, 0, -0.28);
+      setBody(0.04, -0.18, -0.07, -0.04, 0.20, -0.18, hop1 * 0.06);
+      setLegs(0.06, -0.24, 0.10, 0.46);
+      break;
+    case 'shy_fidget':
+      setArmL(-0.62, 0.26, 0.16, -0.88, 0, 0.16);
+      setArmR(-0.62, -0.26, -0.16, -0.88, 0, -0.16);
+      setBody(0.14, w1 * 0.12, w1 * 0.06, 0.20, -w1 * 0.16, 0.12, 0);
+      setLegs(-0.10 * hop2, 0, 0.22 * hop2, 0.08);
+      break;
+    case 'shrug_arms':
+      setArmL(-0.46, -0.28, -0.68, -1.10, 0, -0.36);
+      setArmR(-0.46, 0.28, 0.68, -1.10, 0, 0.36);
+      setBody(-0.04, 0, 0.06, 0.04, 0.10, 0.20, 0);
+      break;
+    case 'cry_wipe':
+      setArmL(-1.82, 0.28, 0.18, -0.92, 0, 0.18 + wFast * 0.22);
+      setArmR(-1.82, -0.28, -0.18, -0.92, 0, -0.18 - wFast * 0.22);
+      setBody(0.18, 0, w2 * 0.05, 0.22, wFast * 0.08, 0, 0);
+      break;
+    case 'sleep_yawn': {
+      const stretch = 1 - sm((p - 0.42) / 0.32);
+      setArmL(-2.65 * stretch - 0.20, 0, -0.32 * stretch, -0.25, 0, 0);
+      setArmR(-2.65 * stretch - 0.20, 0, 0.32 * stretch, -0.25, 0, 0);
+      setBody(-0.14 * stretch + 0.12 * (1 - stretch), 0, 0.08 * (1 - stretch), -0.18 * stretch + 0.22 * (1 - stretch), 0, 0.22 * (1 - stretch), 0);
+      break;
+    }
+    case 'wish_pray':
+      setArmL(-1.18, 0.42, 0.24, -1.04, 0, 0.18);
+      setArmR(-1.18, -0.42, -0.24, -1.04, 0, -0.18);
+      setBody(-0.08, 0, 0, -0.26, 0, 0.06 * w1, hop1 * 0.04);
+      break;
+    case 'bashful_cover':
+      setArmL(-1.68, 0.26, 0.22 + w1 * 0.08, -1.02, 0, 0.26);
+      setArmR(-1.68, -0.26, -0.22 - w1 * 0.08, -1.02, 0, -0.26);
+      setBody(0.10, w1 * 0.14, -w1 * 0.07, 0.12, -w1 * 0.14, -0.12, 0);
+      break;
+    case 'sweat_wipe': {
+      const sweep = Math.sin(p * Math.PI);
+      setArmR(-1.98, -0.22 + sweep * 0.48, 0.24, -0.96, 0, -0.28);
+      setArmL(-0.12, 0, -0.18, -0.14, 0, 0);
+      setBody(0.06, -0.06, 0.04, 0.10, 0.08, -0.08, 0);
+      break;
+    }
+    case 'gasp_cover':
+      setArmL(-1.62, 0.34, 0.16, -1.16, 0, 0.24);
+      setArmR(-1.62, -0.34, -0.16, -1.16, 0, -0.24);
+      setBody(-0.20, 0, 0, -0.16, 0, 0, hop1 * 0.11);
+      setLegs(-0.14, 0.14, 0.24, 0.16);
+      break;
+    case 'puff_fist':
+      setArmL(-0.92 + w2 * 0.25, 0, -0.34, -1.18, 0, 0);
+      setArmR(-0.92 + w2 * 0.25, 0, 0.34, -1.18, 0, 0);
+      setBody(0.14, 0, 0, 0.06, 0, wFast * 0.04, hop2 * 0.05);
+      setLegs(-0.14, 0.10, 0.22, 0.12);
+      break;
+    case 'hug_open':
+      setArmL(-1.26, -0.18, -0.78, -0.24, 0, 0);
+      setArmR(-1.26, 0.18, 0.78, -0.24, 0, 0);
+      setBody(0.12, 0, 0, -0.06, 0, 0.06 * w1, hop1 * 0.06);
+      break;
+    case 'muscle_flex':
+      setArmR(-1.38, 0, 0.88, -1.52, 0, -0.22);
+      setArmL(-1.12, 0, -0.68, -1.36, 0, 0.18);
+      setBody(-0.08, -0.14, 0, 0.06 * hop2, 0.14, 0, hop1 * 0.05);
+      setLegs(-0.10, 0.06, 0.18, 0.08);
+      break;
+    case 'peace_v':
+      setArmR(-2.32, 0, 0.42, -0.44, 0, -0.18);
+      setArmL(-0.38, 0, -0.46, -0.62, 0, 0.28);
+      setBody(0.02, 0.14, 0.08, -0.06, -0.14, 0.14, hop1 * 0.10);
+      setLegs(0.04, -0.26, 0.08, 0.48);
+      break;
+    case 'handshake':
+      setArmR(-1.28 + w2 * 0.22, -0.10, 0.04, -0.34, 0, 0);
+      setArmL(-0.12, 0, -0.16, -0.12, 0, 0);
+      setBody(0.14, -0.10, 0, 0.08 + w2 * 0.08, 0.08, 0, 0);
+      setLegs(-0.12, 0.08, 0.16, 0.06);
+      break;
+    case 'fire_pump':
+      setArmL(-2.15 + wFast * 0.52, 0, -0.22, -0.58, 0, 0);
+      setArmR(-2.15 - wFast * 0.52, 0, 0.22, -0.58, 0, 0);
+      setBody(0.08, w2 * 0.24, 0, -0.08, 0, 0, hop2 * 0.18);
+      setLegs(-0.24 * hop2, 0.16 * hop2, 0.42 * hop2, 0.18 * hop2);
+      break;
+    case 'dance_groove':
+      setArmL(-1.35 + w2 * 0.65, 0, -0.45 - w1 * 0.18, -0.68, 0, 0);
+      setArmR(-1.35 - w2 * 0.65, 0, 0.45 - w1 * 0.18, -0.68, 0, 0);
+      setBody(0.04, w1 * 0.28, w1 * 0.10, 0.06 * hop2, -w1 * 0.14, w1 * 0.12, hop2 * 0.08);
+      setLegs(-0.22 * Math.max(0, w1), -0.22 * Math.max(0, -w1), 0.36 * Math.max(0, w1), 0.36 * Math.max(0, -w1));
+      break;
+    case 'study_read':
+      setArmL(-1.12, 0.28, 0.06, -0.82, 0, 0.10);
+      setArmR(-1.12, -0.28, -0.06, -0.82, 0, -0.10);
+      setBody(0.14, 0, 0, 0.26 + w1 * 0.06, w1 * 0.10, 0, 0);
+      if (!opts?.isSilhouette) {
+        const ap = ensureActionProps(limbs);
+        if (ap && ap.handEmojiBook) {
+          ap.handEmojiBook.visible = true;
+          ap.handEmojiBook.position.set(0, 0.485 + w1 * 0.012, 0.405);
+          ap.handEmojiBook.rotation.set(-0.56 + w1 * 0.05, 0, 0);
+          ap.handEmojiBook.scale.setScalar(0.85 + 0.15 * env);
+          ap._emojiPropsActive = true;
+        }
+      }
+      break;
+    case 'coffee_sip':
+      setArmR(-1.62, -0.18, -0.06, -1.16, 0, -0.16);
+      setArmL(-0.18, 0, -0.22, -0.24, 0, 0);
+      setBody(-0.04, 0.06, 0, -0.16 * hop1, -0.06, 0.04, 0);
+      if (!opts?.isSilhouette && !skipR) {
+        const ap = ensureActionProps(limbs);
+        if (ap && ap.handEmojiCoffee) {
+          ap.handEmojiCoffee.visible = true;
+          ap.handEmojiCoffee.scale.setScalar(0.85 + 0.15 * env);
+          const sp = ap.handEmojiCoffee.userData.steamPuffs;
+          if (Array.isArray(sp)) {
+            sp.forEach((pf, idx) => {
+              const t = (age * 1.45 + idx * 0.45) % 1;
+              pf.position.set(Math.sin(t * 6.2 + idx) * 0.02, 0.10 + t * 0.18, 0);
+              const sc = 0.55 + t * 0.85;
+              pf.scale.setScalar(sc);
+              if (pf.material) pf.material.opacity = (1 - t) * 0.55 * env;
+            });
+          }
+          ap._emojiPropsActive = true;
+        }
+      }
+      break;
+    case 'noodle_slurp':
+      setArmL(-1.08, 0.32, 0.10, -0.78, 0, 0.12);
+      setArmR(-1.58 + w2 * 0.26, -0.22, 0.08, -1.04 + w2 * 0.18, 0, -0.12);
+      setBody(0.14, 0, 0, 0.18 + w2 * 0.08, 0, 0, 0);
+      if (!opts?.isSilhouette) {
+        const ap = ensureActionProps(limbs);
+        if (ap && ap.handEmojiNoodleBowl) {
+          ap.handEmojiNoodleBowl.visible = true;
+          ap.handEmojiNoodleBowl.position.set(-0.08, 0.47 + w2 * 0.008, 0.40);
+          ap.handEmojiNoodleBowl.scale.setScalar(0.85 + 0.15 * env);
+          ap._emojiPropsActive = true;
+        }
+        if (ap && ap.handEmojiChopsticks && !skipR) {
+          ap.handEmojiChopsticks.visible = true;
+          ap.handEmojiChopsticks.scale.setScalar(0.85 + 0.15 * env);
+          ap._emojiPropsActive = true;
+        }
+      }
+      break;
+    case 'snap_cam':
+      setArmL(-1.72, 0.24, 0.08, -1.06, 0, 0.18);
+      setArmR(-1.72, -0.24, -0.08, -1.06, 0, -0.18);
+      setBody(0.12, 0, 0.05, 0.08, 0, 0.10, hop1 * 0.03);
+      if (!opts?.isSilhouette && !skipR) {
+        const ap = ensureActionProps(limbs);
+        if (ap && ap.handPolaroid) {
+          ap.handPolaroid.visible = true;
+          ap.handPolaroid.position.set(-0.04, -0.02, 0.08);
+          ap.handPolaroid.rotation.set(-0.28, 0, 0);
+          ap.handPolaroid.scale.setScalar(0.95);
+          if (ap.polaroidFlash) {
+            const flashOn = p >= 0.36 && p <= 0.50;
+            ap.polaroidFlash.visible = flashOn;
+            if (flashOn) {
+              const ft = Math.sin(((p - 0.36) / 0.14) * Math.PI);
+              ap.polaroidFlash.scale.setScalar(0.85 + ft * 1.15);
+            }
+          }
+          ap._emojiOwnsPolaroid = true;
+          ap._emojiPropsActive = true;
+        }
+      }
+      break;
+    case 'halo_tilt':
+      setArmL(-0.78, 0.36, 0.16, -0.86, 0, 0.12);
+      setArmR(-0.78, -0.36, -0.16, -0.86, 0, -0.12);
+      setBody(0.02, 0, w1 * 0.06, -0.06, 0, 0.18, hop1 * 0.05);
+      break;
+    case 'yummy_rub':
+      setArmR(-0.88, -0.36 + w2 * 0.18, -0.08, -1.10 + w1 * 0.16, 0, -0.18);
+      setArmL(-1.62, 0.28, 0.14, -1.08, 0, 0.22);
+      setBody(0.04, w1 * 0.14, w1 * 0.08, 0.06, -w1 * 0.10, 0.10, hop2 * 0.04);
+      break;
+    case 'shock_hands':
+      setArmL(-1.98, 0.18, -0.28, -0.96, 0, 0.24);
+      setArmR(-1.98, -0.18, 0.28, -0.96, 0, -0.24);
+      setBody(-0.22, wFast * 0.10, wFast * 0.08, -0.18, wFast * 0.14, 0, hop1 * 0.15);
+      setLegs(-0.18, 0.14, 0.32, 0.16);
+      break;
+    default:
+      setArmR(-2.35, 0, 0.32 + w2 * 0.2, -0.30, 0, -0.2);
+      setBody(0, 0, w1 * 0.05, -0.06, 0, 0.06, hop1 * 0.05);
+      break;
   }
 }
 
@@ -3694,15 +4397,332 @@ function ensureActionProps(limbs) {
     root.add(handStudyPen);
   }
 
-  root.add(guitar, notes, sleepFx, petHearts, smokeFx, flyFx, dizzyFx, poundFx, sparklerFx, bouquetPetalsFx, laughFx, wishLantern);
+  // 16) 📚☕🍜 校园日常表情实物道具（书本 / 冒热气咖啡杯 / 热汤面碗+筷子挑面；📸 复用现成 handPolaroid）
+  const handEmojiBook = new THREE.Group();
+  handEmojiBook.name = 'Emoji_Book_Prop';
+  handEmojiBook.visible = false;
+  handEmojiBook.userData.noSnow = true;
+  {
+    const bkCoverM = new THREE.MeshStandardMaterial({ color: 0x225a78, roughness: 0.78 });
+    const bkPageM = new THREE.MeshStandardMaterial({ color: 0xf4eee0, roughness: 0.88 });
+    const bkInkM = new THREE.MeshStandardMaterial({ color: 0x5c6873, roughness: 0.9 });
+    const bkRibM = new THREE.MeshStandardMaterial({ color: 0xe64d57, roughness: 0.75 });
+    const spine = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.030, 0.24), bkCoverM);
+    const covL = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.022, 0.24), bkCoverM);
+    covL.position.set(-0.085, 0.012, 0); covL.rotation.z = -0.18;
+    const covR = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.022, 0.24), bkCoverM);
+    covR.position.set(0.085, 0.012, 0); covR.rotation.z = 0.18;
+    const pgL = new THREE.Mesh(new THREE.BoxGeometry(0.155, 0.028, 0.215), bkPageM);
+    pgL.position.set(-0.082, 0.028, 0); pgL.rotation.z = -0.18;
+    const pgR = new THREE.Mesh(new THREE.BoxGeometry(0.155, 0.028, 0.215), bkPageM);
+    pgR.position.set(0.082, 0.028, 0); pgR.rotation.z = 0.18;
+    const inkL = new THREE.Mesh(new THREE.BoxGeometry(0.105, 0.004, 0.02), bkInkM);
+    inkL.position.set(-0.08, 0.044, -0.045); inkL.rotation.z = -0.18;
+    const inkR = new THREE.Mesh(new THREE.BoxGeometry(0.105, 0.004, 0.02), bkInkM);
+    inkR.position.set(0.08, 0.044, 0.02); inkR.rotation.z = 0.18;
+    const rib = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.008, 0.16), bkRibM);
+    rib.position.set(0.012, 0.036, 0.06);
+    handEmojiBook.add(spine, covL, covR, pgL, pgR, inkL, inkR, rib);
+    handEmojiBook.traverse((o) => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = false; o.userData.noSnow = true; } });
+  }
+
+  const handEmojiCoffee = new THREE.Group();
+  handEmojiCoffee.name = 'Emoji_Coffee_Prop';
+  handEmojiCoffee.visible = false;
+  handEmojiCoffee.userData.noSnow = true;
+  {
+    const mugM = new THREE.MeshStandardMaterial({ color: 0xf4f0e8, roughness: 0.55 });
+    const sleeveM = new THREE.MeshStandardMaterial({ color: 0xb98254, roughness: 0.86 });
+    const espM = new THREE.MeshStandardMaterial({ color: 0x3f2414, roughness: 0.42 });
+    const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.064, 0.052, 0.145, 8), mugM);
+    const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.063, 0.058, 0.058, 8), sleeveM);
+    sleeve.position.y = -0.006;
+    const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.057, 0.057, 0.012, 8), espM);
+    lid.position.y = 0.068;
+    const handle = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.072, 0.018), mugM);
+    handle.position.set(0.068, 0.004, 0);
+    const steamPuffs = [];
+    for (let i = 0; i < 2; i++) {
+      const smM = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.48, depthWrite: false });
+      smM.userData.noPixelShade = true;
+      const puff = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.036, 0.036), smM);
+      puff.position.set(0, 0.12 + i * 0.07, 0);
+      handEmojiCoffee.add(puff);
+      steamPuffs.push(puff);
+    }
+    handEmojiCoffee.userData.steamPuffs = steamPuffs;
+    handEmojiCoffee.add(cup, sleeve, lid, handle);
+    handEmojiCoffee.position.set(0, -0.02, 0.06);
+    handEmojiCoffee.rotation.set(0.85, 0, 0);
+    handEmojiCoffee.traverse((o) => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = false; o.userData.noSnow = true; } });
+    if (limbs.handSlotR) limbs.handSlotR.add(handEmojiCoffee);
+    else root.add(handEmojiCoffee);
+  }
+
+  const handEmojiNoodleBowl = new THREE.Group();
+  handEmojiNoodleBowl.name = 'Emoji_NoodleBowl_Prop';
+  handEmojiNoodleBowl.visible = false;
+  handEmojiNoodleBowl.userData.noSnow = true;
+  {
+    const bowlM = new THREE.MeshStandardMaterial({ color: 0xf4f2ec, roughness: 0.55 });
+    const stripeM = new THREE.MeshStandardMaterial({ color: 0xd8483c, roughness: 0.65 });
+    const soupM = new THREE.MeshStandardMaterial({ color: 0xd99638, roughness: 0.45 });
+    const noodleM = new THREE.MeshStandardMaterial({ color: 0xf2d27a, roughness: 0.78 });
+    const scallionM = new THREE.MeshStandardMaterial({ color: 0x5aa656, roughness: 0.8 });
+    const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.118, 0.070, 0.115, 8), bowlM);
+    const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.121, 0.116, 0.018, 8), stripeM);
+    rim.position.y = 0.044;
+    const soup = new THREE.Mesh(new THREE.CylinderGeometry(0.106, 0.106, 0.010, 8), soupM);
+    soup.position.y = 0.050;
+    const mound = new THREE.Mesh(new THREE.BoxGeometry(0.125, 0.028, 0.115), noodleM);
+    mound.position.y = 0.062;
+    const scallion1 = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.012, 0.028), scallionM);
+    scallion1.position.set(0.042, 0.078, -0.02);
+    const scallion2 = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.012, 0.022), scallionM);
+    scallion2.position.set(-0.048, 0.076, 0.032);
+    handEmojiNoodleBowl.add(bowl, rim, soup, mound, scallion1, scallion2);
+    handEmojiNoodleBowl.traverse((o) => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = false; o.userData.noSnow = true; } });
+  }
+
+  const handEmojiChopsticks = new THREE.Group();
+  handEmojiChopsticks.name = 'Emoji_Chopsticks_Prop';
+  handEmojiChopsticks.visible = false;
+  handEmojiChopsticks.userData.noSnow = true;
+  {
+    const woodM = new THREE.MeshStandardMaterial({ color: 0xb67e46, roughness: 0.78 });
+    const strandM = new THREE.MeshStandardMaterial({ color: 0xf2d27a, roughness: 0.75 });
+    const c1 = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.22, 0.014), woodM);
+    c1.position.set(-0.012, 0, 0.01); c1.rotation.z = -0.10;
+    const c2 = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.22, 0.014), woodM);
+    c2.position.set(0.014, 0, -0.006); c2.rotation.z = 0.08;
+    const s1 = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.16, 0.014), strandM);
+    s1.position.set(-0.016, -0.11, 0.024);
+    const s2 = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.18, 0.014), strandM);
+    s2.position.set(0.012, -0.12, 0.022);
+    handEmojiChopsticks.add(c1, c2, s1, s2);
+    handEmojiChopsticks.position.set(0, -0.03, 0.08);
+    handEmojiChopsticks.rotation.set(1.15, 0, 0.18);
+    handEmojiChopsticks.traverse((o) => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = false; o.userData.noSnow = true; } });
+    if (limbs.handSlotR) limbs.handSlotR.add(handEmojiChopsticks);
+    else root.add(handEmojiChopsticks);
+  }
+
+  const handEmojiHeart = new THREE.Group();
+  handEmojiHeart.name = 'Emoji_Heart_Prop';
+  handEmojiHeart.visible = false;
+  handEmojiHeart.userData.noSnow = true;
+  {
+    const hShape = new THREE.Shape();
+    hShape.moveTo(0, -0.095);
+    hShape.bezierCurveTo(0.025, -0.075, 0.11, -0.015, 0.11, 0.048);
+    hShape.bezierCurveTo(0.11, 0.095, 0.062, 0.118, 0.028, 0.096);
+    hShape.bezierCurveTo(0.012, 0.086, 0.004, 0.072, 0, 0.062);
+    hShape.bezierCurveTo(-0.004, 0.072, -0.012, 0.086, -0.028, 0.096);
+    hShape.bezierCurveTo(-0.062, 0.118, -0.11, 0.095, -0.11, 0.048);
+    hShape.bezierCurveTo(-0.11, -0.015, -0.025, -0.075, 0, -0.095);
+    const hGeo = new THREE.ExtrudeGeometry(hShape, { depth: 0.044, bevelEnabled: true, bevelThickness: 0.012, bevelSize: 0.010, bevelSegments: 2 });
+    hGeo.center();
+    const hMat = new THREE.MeshStandardMaterial({ color: 0xff3b5c, emissive: 0xff2248, emissiveIntensity: 0.42, roughness: 0.36 });
+    const hMesh = new THREE.Mesh(hGeo, hMat);
+    const hGlint = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.028, 0.016), new THREE.MeshBasicMaterial({ color: 0xffd1dc }));
+    hGlint.position.set(-0.046, 0.042, 0.030);
+    hGlint.material.userData.noPixelShade = true;
+    handEmojiHeart.add(hMesh, hGlint);
+    handEmojiHeart.traverse((o) => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = false; o.userData.noSnow = true; } });
+  }
+
+  const handPhone = new THREE.Group();
+  handPhone.name = 'Hand_Phone_Prop';
+  handPhone.visible = false;
+  handPhone.userData.noSnow = true;
+  {
+    const phCaseM = new THREE.MeshStandardMaterial({ color: 0x262d38, roughness: 0.45, metalness: 0.22 });
+    const phScreenM = new THREE.MeshStandardMaterial({ color: 0xc8ebff, emissive: 0x76c8ff, emissiveIntensity: 0.62, roughness: 0.22 });
+    phScreenM.userData.noPixelShade = true;
+    const phCamM = new THREE.MeshStandardMaterial({ color: 0x161b24, roughness: 0.35, metalness: 0.35 });
+    const phBody = new THREE.Mesh(new THREE.BoxGeometry(0.096, 0.168, 0.016), phCaseM);
+    const phScreen = new THREE.Mesh(new THREE.BoxGeometry(0.080, 0.142, 0.005), phScreenM);
+    phScreen.position.set(0, 0, -0.008);
+    const phCam = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.036, 0.006), phCamM);
+    phCam.position.set(-0.020, 0.048, 0.009);
+    handPhone.add(phBody, phScreen, phCam);
+    handPhone.traverse((o) => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = false; o.userData.noSnow = true; } });
+  }
+
+  const handBasketball = new THREE.Mesh(
+    new THREE.SphereGeometry(0.132, 12, 10),
+    new THREE.MeshStandardMaterial({ map: createBasketballTexture(), roughness: 0.62, metalness: 0.04 })
+  );
+  handBasketball.name = 'Hand_Basketball_Prop';
+  handBasketball.visible = false;
+  handBasketball.castShadow = false;
+  handBasketball.receiveShadow = false;
+  handBasketball.userData.noSnow = true;
+
+  const footSoccerBall = new THREE.Mesh(
+    new THREE.SphereGeometry(0.122, 12, 10),
+    new THREE.MeshStandardMaterial({ map: createSoccerBallTexture(), roughness: 0.50, metalness: 0.04 })
+  );
+  footSoccerBall.name = 'Foot_SoccerBall_Prop';
+  footSoccerBall.visible = false;
+  footSoccerBall.castShadow = false;
+  footSoccerBall.receiveShadow = false;
+  footSoccerBall.userData.noSnow = true;
+
+  // 16) 宿舍卫浴隐私像素马赛克打码模块（高辨识度经典像素方格阵，俯视箱庭镜头也一眼认出打码！）
+  const privacyMosaicFx = new THREE.Group();
+  privacyMosaicFx.name = 'Privacy_Mosaic_Fx';
+  privacyMosaicFx.visible = false;
+  privacyMosaicFx.userData.noSnow = true;
+  const mosaicBlocks = [];
+  {
+    const palette = [0xf2c6a6, 0x7e96ae, 0xffffff, 0xe0a988, 0xb8d4ea, 0x5c738a, 0xf7e3d0, 0x9ab4cc];
+    const mosaicMats = palette.map((hex) => {
+      const m = new THREE.MeshBasicMaterial({ color: hex, transparent: true, opacity: 0.98, depthWrite: true });
+      m.userData.noPixelShade = true;
+      return m;
+    });
+    const coreMat = new THREE.MeshBasicMaterial({ color: 0xd8c3b0, transparent: true, opacity: 0.96, depthWrite: true });
+    coreMat.userData.noPixelShade = true;
+    const coreBox = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.96, 0.56), coreMat);
+    coreBox.position.set(0, 0.68, 0.02);
+    coreBox.castShadow = false;
+    coreBox.receiveShadow = false;
+    privacyMosaicFx.add(coreBox);
+
+    const tileGeo = new THREE.BoxGeometry(0.215, 0.215, 0.16);
+    const cols = [-0.28, -0.09, 0.10, 0.29];
+    const rows = [0.28, 0.48, 0.68, 0.88, 1.07];
+    let idx = 0;
+    for (let r = 0; r < rows.length; r++) {
+      for (let c = 0; c < cols.length; c++) {
+        for (const fz of [0.26, -0.22]) {
+          const mb = new THREE.Mesh(tileGeo, mosaicMats[(idx + r * 3 + c * 2) % mosaicMats.length]);
+          mb.position.set(cols[c], rows[r], fz);
+          mb.castShadow = false;
+          mb.receiveShadow = false;
+          mb.userData.baseX = cols[c];
+          mb.userData.baseY = rows[r];
+          mb.userData.baseZ = fz;
+          mb.userData.phase = idx * 0.73;
+          mb.userData.matIdx = (idx + r * 3 + c * 2) % mosaicMats.length;
+          privacyMosaicFx.add(mb);
+          mosaicBlocks.push(mb);
+          idx++;
+        }
+      }
+      // 顶面与左右两侧也铺满像素打码方格，俯视 45° 箱庭视角一眼清晰可见！
+      for (const sx of [-0.36, 0.36]) {
+        const mb = new THREE.Mesh(tileGeo, mosaicMats[(idx + r * 2) % mosaicMats.length]);
+        mb.position.set(sx, rows[r], 0.02);
+        mb.castShadow = false;
+        mb.receiveShadow = false;
+        mb.userData.baseX = sx;
+        mb.userData.baseY = rows[r];
+        mb.userData.baseZ = 0.02;
+        mb.userData.phase = idx * 0.91;
+        mb.userData.matIdx = (idx + r * 2) % mosaicMats.length;
+        privacyMosaicFx.add(mb);
+        mosaicBlocks.push(mb);
+        idx++;
+      }
+    }
+    privacyMosaicFx.userData.mosaicMats = mosaicMats;
+  }
+
+  // 17) 淋浴房顶喷落水丝与暖白蒸汽团
+  const showerWaterFx = new THREE.Group();
+  showerWaterFx.name = 'Shower_Water_Fx';
+  showerWaterFx.visible = false;
+  showerWaterFx.userData.noSnow = true;
+  const showerDrops = [];
+  const showerSteams = [];
+  {
+    const dropGeo = new THREE.BoxGeometry(0.016, 0.14, 0.016);
+    const dropMat = new THREE.MeshBasicMaterial({ color: 0xb8e4ff, transparent: true, opacity: 0.72, depthWrite: false });
+    dropMat.userData.noPixelShade = true;
+    for (let i = 0; i < 16; i++) {
+      const ang = (i / 16) * Math.PI * 2 + (i % 3) * 0.35;
+      const rad = 0.10 + (i % 4) * 0.075;
+      const d = new THREE.Mesh(dropGeo, dropMat);
+      d.userData.ox = Math.cos(ang) * rad;
+      d.userData.oz = Math.sin(ang) * rad;
+      d.userData.ph = i / 16;
+      d.castShadow = false;
+      d.receiveShadow = false;
+      showerWaterFx.add(d);
+      showerDrops.push(d);
+    }
+    const steamGeo = new THREE.BoxGeometry(0.20, 0.16, 0.20);
+    for (let i = 0; i < 9; i++) {
+      const sm = new THREE.MeshBasicMaterial({ color: 0xf4f9ff, transparent: true, opacity: 0.42, depthWrite: false });
+      sm.userData.noPixelShade = true;
+      const s = new THREE.Mesh(steamGeo, sm);
+      const ang = (i / 9) * Math.PI * 2;
+      s.userData.ox = Math.cos(ang) * (0.28 + (i % 2) * 0.14);
+      s.userData.oz = Math.sin(ang) * (0.24 + (i % 3) * 0.09);
+      s.userData.ph = i / 9;
+      s.castShadow = false;
+      s.receiveShadow = false;
+      showerWaterFx.add(s);
+      showerSteams.push(s);
+    }
+  }
+
+  // 18) 洗衣/洗漱清透小肥皂泡泡 + 手持像素牙刷
+  const soapBubblesFx = new THREE.Group();
+  soapBubblesFx.name = 'Soap_Bubbles_Fx';
+  soapBubblesFx.visible = false;
+  soapBubblesFx.userData.noSnow = true;
+  const soapBubbles = [];
+  {
+    const bubGeo = new THREE.BoxGeometry(0.055, 0.055, 0.055);
+    const bubCols = [0xdaf4ff, 0xf2fbff, 0xe8e4ff, 0xd8fff4];
+    for (let i = 0; i < 8; i++) {
+      const bm = new THREE.MeshBasicMaterial({ color: bubCols[i % bubCols.length], transparent: true, opacity: 0.78, depthWrite: false });
+      bm.userData.noPixelShade = true;
+      const b = new THREE.Mesh(bubGeo, bm);
+      b.userData.ph = i / 8;
+      b.userData.ox = ((i % 4) - 1.5) * 0.14;
+      b.userData.oz = 0.28 + (i % 3) * 0.09;
+      b.castShadow = false;
+      b.receiveShadow = false;
+      soapBubblesFx.add(b);
+      soapBubbles.push(b);
+    }
+  }
+
+  const handToothbrush = new THREE.Group();
+  handToothbrush.name = 'Hand_Toothbrush_Prop';
+  handToothbrush.visible = false;
+  handToothbrush.userData.noSnow = true;
+  {
+    const handleM = new THREE.MeshStandardMaterial({ color: 0x5bb2f2, roughness: 0.42 });
+    const bristleM = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.75 });
+    const h = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.15, 0.016), handleM);
+    const br = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.036, 0.024), bristleM);
+    br.position.set(0, 0.064, 0.012);
+    handToothbrush.add(h, br);
+    handToothbrush.position.set(0, -0.02, 0.06);
+    handToothbrush.rotation.set(1.25, 0, -0.35);
+    handToothbrush.traverse((o) => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = false; o.userData.noSnow = true; } });
+    if (limbs.handSlotR) limbs.handSlotR.add(handToothbrush);
+    else root.add(handToothbrush);
+  }
+
+  root.add(guitar, notes, sleepFx, petHearts, smokeFx, flyFx, dizzyFx, poundFx, sparklerFx, bouquetPetalsFx, laughFx, wishLantern, handEmojiBook, handEmojiNoodleBowl, handEmojiHeart, handPhone);
   limbs.upperBody.add(root);
-  if (limbs.bodyRoot) limbs.bodyRoot.add(poundGroundFx);
+  if (limbs.bodyRoot) limbs.bodyRoot.add(poundGroundFx, handBasketball, footSoccerBall, privacyMosaicFx, showerWaterFx, soapBubblesFx);
   limbs._actionProps = {
     root, guitar, notes, noteMeshes, sleepFx, zzzMeshes, petHearts, heartMeshes,
     smokeFx, cig, smokePuffs, flyFx, flyRing, flyAura, flySparks, dizzyFx, dizzyStars,
     poundFx, poundGroundFx, poundPuddle, poundTearCols, poundDusts, poundTears, refRedCard, handSnowball, handShovel,
     handSparkler, spTip, sparklerFx, sparklerDots, handBouquet, bouquetPetalsFx, bouquetPetals, laughFx, laughSparks,
     handPolaroid, polaroidFlash, polaroidPrint, wishLantern, wlFlame, handStudyPen,
+    handEmojiBook, handEmojiCoffee, handEmojiNoodleBowl, handEmojiChopsticks, handEmojiHeart, handPhone,
+    handBasketball, footSoccerBall,
+    privacyMosaicFx, mosaicBlocks, showerWaterFx, showerDrops, showerSteams, soapBubblesFx, soapBubbles, handToothbrush,
+    _emojiPropsActive: false, _emojiOwnsPolaroid: false,
   };
   return limbs._actionProps;
 }
@@ -3733,6 +4753,20 @@ function hideActionProps(limbs) {
   if (ap.polaroidPrint) ap.polaroidPrint.visible = false;
   if (ap.wishLantern) ap.wishLantern.visible = false;
   if (ap.handStudyPen) ap.handStudyPen.visible = false;
+  if (ap.handEmojiBook) ap.handEmojiBook.visible = false;
+  if (ap.handEmojiCoffee) ap.handEmojiCoffee.visible = false;
+  if (ap.handEmojiNoodleBowl) ap.handEmojiNoodleBowl.visible = false;
+  if (ap.handEmojiChopsticks) ap.handEmojiChopsticks.visible = false;
+  if (ap.handEmojiHeart) ap.handEmojiHeart.visible = false;
+  if (ap.handPhone) ap.handPhone.visible = false;
+  if (ap.handBasketball) ap.handBasketball.visible = false;
+  if (ap.footSoccerBall) ap.footSoccerBall.visible = false;
+  if (ap.privacyMosaicFx) ap.privacyMosaicFx.visible = false;
+  if (ap.showerWaterFx) ap.showerWaterFx.visible = false;
+  if (ap.soapBubblesFx) ap.soapBubblesFx.visible = false;
+  if (ap.handToothbrush) ap.handToothbrush.visible = false;
+  ap._emojiPropsActive = false;
+  ap._emojiOwnsPolaroid = false;
 }
 
 let _skateBladeAssets = null;
@@ -3868,24 +4902,27 @@ export function applyIceSkatePose(limbs, phase = 0, speed = 0, lean = 0, isStopp
 }
 
 // 通用姿态辅助函数
-export function applyStridePose(limbs, phase, amp = 0.78, isRunning = false) {
+export function applyStridePose(limbs, phase, amp = 0.78, isRunning = false, opts = null) {
   hideActionProps(limbs);
-  const sw = Math.sin(phase) * (isRunning ? amp * 1.12 : amp * 1.0);
-  const kneeScale = Math.min(1.10, amp / 0.52);
+  // 干脆利落的像素小人步态：散步约 ±35° 轻快自然、奔跑约 ±54° 充满冲刺动感与利落折膝
+  const maxSwing = isRunning ? Math.min(0.96, amp * 1.06) : Math.min(0.64, amp * 0.88);
+  const sw = Math.sin(phase) * maxSwing;
+  const kneeScale = Math.min(1.08, amp / 0.54);
   const baseKnee = isRunning ? 0.14 : 0.04;
-  const kneeL = baseKnee + Math.max(0, -Math.cos(phase)) * (isRunning ? 1.16 : 0.72) * kneeScale;
-  const kneeR = baseKnee + Math.max(0,  Math.cos(phase)) * (isRunning ? 1.16 : 0.72) * kneeScale;
+  const kneeL = baseKnee + Math.max(0, -Math.cos(phase)) * (isRunning ? 1.12 : 0.68) * kneeScale;
+  const kneeR = baseKnee + Math.max(0,  Math.cos(phase)) * (isRunning ? 1.12 : 0.68) * kneeScale;
   limbs.legL.rotation.set(sw, 0, 0);
   limbs.legR.rotation.set(-sw, 0, 0);
   limbs.shinL.rotation.set(kneeL, 0, 0);
   limbs.shinR.rotation.set(kneeR, 0, 0);
 
-  const elbowBend = isRunning ? -1.38 : -0.62;
-  limbs.armL.rotation.set(-sw * 0.88, 0, -0.04);
-  limbs.armR.rotation.set(sw * 0.88, 0, 0.04);
+  const elbowBend = isRunning ? -1.36 : -0.58;
+  limbs.armL.rotation.set(-sw * 0.90, 0, -0.045);
+  limbs.armR.rotation.set(sw * 0.90, 0, 0.045);
   limbs.forearmL.rotation.set(elbowBend - Math.max(0, sw) * 0.24, 0, 0);
   limbs.forearmR.rotation.set(elbowBend - Math.max(0, -sw) * 0.24, 0, 0);
-  limbs.upperBody.rotation.set(isRunning ? 0.19 : (amp > 0.05 ? 0.055 : 0), Math.sin(phase) * (isRunning ? 0.08 : 0.04), 0);
+  limbs.upperBody.position.y = Number.isFinite(limbs._baseUpperBodyY) ? limbs._baseUpperBodyY : (11.6 * U);
+  limbs.upperBody.rotation.set(isRunning ? 0.19 : (amp > 0.05 ? 0.055 : 0), Math.sin(phase) * (isRunning ? 0.075 : 0.04), 0);
   limbs.headGroup.rotation.set(0, 0, 0);
   limbs.bodyRoot.rotation.set(0, 0, 0);
   limbs.bodyRoot.position.x = 0;
@@ -3899,9 +4936,12 @@ export function applyStridePose(limbs, phase, amp = 0.78, isRunning = false) {
     const reachL = 5.8 * U * (Math.cos(sw)  + Math.cos(aL)) + Math.max(-1.6 * U * Math.sin(aL), 2.5 * U * Math.sin(aL));
     const reachR = 5.8 * U * (Math.cos(-sw) + Math.cos(aR)) + Math.max(-1.6 * U * Math.sin(aR), 2.5 * U * Math.sin(aR));
     const maxReach = Math.max(reachL, reachR);
-    const groundYOff = (maxReach - 11.6 * U) * 0.94;
+    const legRY = limbs._bodyDNA?.legRatio || 1.0;
+    const rootSY = limbs.bodyRoot?.scale?.y || 0.94;
+    const groundYOff = (maxReach - 11.6 * U) * legRY * rootSY;
     const runFlight = isRunning ? Math.pow(Math.abs(Math.sin(phase)), 2.2) * 0.026 : 0;
     limbs.bodyRoot.position.y = groundYOff + runFlight;
+    enhanceStridePose(limbs, phase, amp, isRunning, opts);
   } else {
     limbs.bodyRoot.position.y = 0;
   }
@@ -3918,6 +4958,7 @@ export function resetNeutralPose(limbs) {
   // 极简干净直垂站姿（零倒三角、零外撇内扣、严丝合缝还原像素块小人干净轮廓）
   limbs.bodyRoot.position.set(0, 0, 0);
   limbs.bodyRoot.rotation.set(0, 0, 0);
+  limbs.upperBody.position.y = Number.isFinite(limbs._baseUpperBodyY) ? limbs._baseUpperBodyY : (11.6 * U);
   limbs.upperBody.rotation.set(0, 0, 0);
   limbs.headGroup.rotation.set(0, 0, 0);
   limbs.legL.rotation.set(0, 0, 0);
@@ -3941,6 +4982,8 @@ export function applyActionPose(limbs, actionId, t = 0, opts = null) {
   if (!act) return;
   const isSil = Boolean(opts?.isSilhouette);
   const seatMode = opts?.seatMode || '';
+
+  if (applyFeelingActionPose(limbs, act, t, opts)) return;
 
   switch (act) {
     case 'sit': {
@@ -4051,6 +5094,147 @@ export function applyActionPose(limbs, actionId, t = 0, opts = null) {
           const ap = ensureActionProps(limbs);
           if (ap && ap.handStudyPen) {
             ap.handStudyPen.visible = true;
+          }
+        }
+      } else if (seatMode === 'dorm_phone') {
+        // 📱 坐书桌椅刷手机：松弛坐姿微低头看亮屏手机 + 右手间歇划屏 + 小腿轻晃
+        const cyc = t % 4.6;
+        const scrollU = (cyc > 2.2 && cyc < 3.0) ? Math.sin(((cyc - 2.2) / 0.8) * Math.PI) : 0;
+        limbs.bodyRoot.position.set(0, -0.09, 0.03);
+        limbs.legL.rotation.set(-1.42, 0.06, -0.02);
+        limbs.legR.rotation.set(-1.39, -0.08, 0.03);
+        limbs.shinL.rotation.set(1.38 + sway * 0.32, 0, 0);
+        limbs.shinR.rotation.set(1.32 - sway * 0.28, 0, 0);
+        limbs.upperBody.rotation.set(0.06 + breath * 0.5, Math.sin(t * 0.55) * 0.03, Math.sin(t * 0.72) * 0.02);
+        limbs.headGroup.rotation.set(0.24 - breath * 0.3, Math.sin(t * 0.85) * 0.08, Math.sin(t * 0.65) * 0.03);
+        limbs.armL.rotation.set(-0.96, 0.24, 0.08);
+        limbs.forearmL.rotation.set(-0.82, 0, 0.20);
+        limbs.armR.rotation.set(-0.96 - scrollU * 0.06, -0.24, -0.08);
+        limbs.forearmR.rotation.set(-0.84 - scrollU * 0.08, 0, -0.20);
+        if (!isSil) {
+          const ap = ensureActionProps(limbs);
+          if (ap && ap.handPhone) {
+            ap.handPhone.visible = true;
+            ap.handPhone.position.set(0, 0.46 + breath * 0.3, 0.40);
+            ap.handPhone.rotation.set(0.78, 0, Math.sin(t * 0.8) * 0.04);
+            ap.handPhone.scale.setScalar(1.08);
+          }
+        }
+      } else if (seatMode === 'dorm_music') {
+        // 🎵 坐书桌椅听歌放松：靠背微仰、脑袋跟节拍轻晃 + 小腿打拍子 + 飘出 3D 音符
+        const beat = t * 4.4;
+        const s1 = Math.sin(beat);
+        const bounce = Math.abs(s1);
+        limbs.bodyRoot.position.set(0, -0.09, 0.02);
+        limbs.legL.rotation.set(-1.38, 0.07, -0.02);
+        limbs.legR.rotation.set(-1.36, -0.09, 0.03);
+        limbs.shinL.rotation.set(1.36, 0, 0);
+        limbs.shinR.rotation.set(1.30 + Math.max(0, s1) * 0.12, 0, 0);
+        limbs.upperBody.rotation.set(-0.05 + breath * 0.5, s1 * 0.08, s1 * 0.05);
+        limbs.headGroup.rotation.set(bounce * 0.07 - 0.02, -s1 * 0.10, s1 * 0.13);
+        limbs.armL.rotation.set(-0.34, 0.14, 0.12);
+        limbs.forearmL.rotation.set(-0.68 + Math.max(0, s1) * 0.09, 0, 0.22);
+        limbs.armR.rotation.set(-0.34, -0.14, -0.12);
+        limbs.forearmR.rotation.set(-0.68 + Math.max(0, -s1) * 0.09, 0, -0.22);
+        if (!isSil) {
+          const ap = ensureActionProps(limbs);
+          if (ap && ap.notes) {
+            ap.notes.visible = true;
+            ap.notes.children.forEach((nd, i) => {
+              const ph = (t * 0.88 + i * 0.34) % 1;
+              nd.position.set((i - 1) * 0.24 + Math.sin(t * 2.4 + i * 1.8) * 0.08, 0.90 + ph * 0.62, 0.18 + Math.cos(t * 2.0 + i) * 0.08);
+              const sc = Math.sin(ph * Math.PI) * 1.02;
+              nd.scale.setScalar(Math.max(0.01, sc));
+            });
+          }
+        }
+      } else if (seatMode === 'dorm_game') {
+        // 🎮 坐书桌椅打游戏/用电脑：身体微前倾盯屏幕，左手敲键盘、右手轻移鼠标
+        const tapL = Math.sin(t * 8.6) * 0.055 + Math.sin(t * 13.2) * 0.025;
+        const mouseZ = Math.sin(t * 3.8) * 0.085;
+        const mouseX = Math.cos(t * 5.2) * 0.04;
+        limbs.bodyRoot.position.set(0, -0.09, 0.05);
+        limbs.legL.rotation.set(-1.46, 0.05, 0);
+        limbs.legR.rotation.set(-1.46, -0.05, 0);
+        limbs.shinL.rotation.set(1.44, 0, 0);
+        limbs.shinR.rotation.set(1.44, 0, 0);
+        limbs.upperBody.rotation.set(0.16 + breath * 0.4, Math.sin(t * 1.2) * 0.03, Math.sin(t * 1.9) * 0.02);
+        limbs.headGroup.rotation.set(0.11 - breath * 0.2, Math.sin(t * 1.3) * 0.09, Math.sin(t * 1.8) * 0.03);
+        limbs.armL.rotation.set(-0.82 + tapL * 0.6, 0.16, -0.08);
+        limbs.forearmL.rotation.set(-0.62 - tapL * 1.1, 0, 0.22);
+        limbs.armR.rotation.set(-0.80 + mouseX, -0.18 + mouseZ * 0.65, 0.08);
+        limbs.forearmR.rotation.set(-0.64 - mouseX * 0.8, 0, -0.22 + mouseZ * 0.85);
+      } else if (seatMode === 'dorm_toilet') {
+        // 🚽 宿舍独立卫生间如厕（坐便器上低头刷会儿手机 + 下半身经典动态像素马赛克打码！）
+        const cyc = t % 4.8;
+        const scrollU = (cyc > 2.0 && cyc < 2.9) ? Math.sin(((cyc - 2.0) / 0.9) * Math.PI) : 0;
+        limbs.bodyRoot.position.set(0, -0.09, 0.04);
+        limbs.legL.rotation.set(-1.44, 0.08, -0.03);
+        limbs.legR.rotation.set(-1.44, -0.08, 0.03);
+        limbs.shinL.rotation.set(1.42, 0, 0);
+        limbs.shinR.rotation.set(1.42, 0, 0);
+        limbs.upperBody.rotation.set(0.14 + breath * 0.45, Math.sin(t * 0.5) * 0.025, 0);
+        limbs.headGroup.rotation.set(0.28 - breath * 0.25, Math.sin(t * 0.8) * 0.07, Math.sin(t * 0.6) * 0.025);
+        limbs.armL.rotation.set(-0.94, 0.24, 0.08);
+        limbs.forearmL.rotation.set(-0.84, 0, 0.20);
+        limbs.armR.rotation.set(-0.94 - scrollU * 0.05, -0.24, -0.08);
+        limbs.forearmR.rotation.set(-0.86 - scrollU * 0.07, 0, -0.20);
+        if (!isSil) {
+          const ap = ensureActionProps(limbs);
+          if (ap && ap.handPhone) {
+            ap.handPhone.visible = true;
+            ap.handPhone.position.set(0, 0.45 + breath * 0.25, 0.38);
+            ap.handPhone.rotation.set(0.82, 0, Math.sin(t * 0.7) * 0.03);
+            ap.handPhone.scale.setScalar(1.04);
+          }
+          if (ap && ap.privacyMosaicFx) {
+            ap.privacyMosaicFx.visible = true;
+            ap.privacyMosaicFx.position.set(0, 0.02, 0.14);
+            ap.privacyMosaicFx.scale.set(0.96, 0.62, 1.08);
+            const mats = ap.privacyMosaicFx.userData.mosaicMats || [];
+            const tickStep = Math.floor(t * 5.2);
+            for (let i = 0; i < ap.mosaicBlocks.length; i++) {
+              const mb = ap.mosaicBlocks[i];
+              const pulse = 0.92 + 0.14 * Math.sin(t * 6.5 + mb.userData.phase);
+              mb.scale.setScalar(pulse);
+              if (mats.length) mb.material = mats[(mb.userData.matIdx + tickStep + (i % 3)) % mats.length];
+            }
+          }
+        }
+      } else if (seatMode === 'dining_eat' || seatMode === 'barstool_eat') {
+        // 🍜 食堂/餐厅入座干饭：端坐餐椅/高脚吧凳、双腿自然收拢桌下零穿模 + 左手托热面碗 + 右手拿筷子夹菜开心咀嚼
+        const isHigh = seatMode === 'barstool_eat';
+        const chew = Math.sin(t * 5.2);
+        const scoop = Math.max(0, Math.sin(t * 2.3));
+        if (isHigh) {
+          limbs.bodyRoot.position.set(0, 0.20, 0.02);
+          limbs.legL.rotation.set(-1.32, 0.06, -0.02);
+          limbs.legR.rotation.set(-1.30, -0.08, 0.03);
+          limbs.shinL.rotation.set(1.42 + sway * 0.35, 0, 0);
+          limbs.shinR.rotation.set(1.36 - sway * 0.30, 0, 0);
+        } else {
+          limbs.bodyRoot.position.set(0, -0.09, 0.03);
+          limbs.legL.rotation.set(-1.44, 0.05, 0);
+          limbs.legR.rotation.set(-1.44, -0.05, 0);
+          limbs.shinL.rotation.set(1.42, 0, 0);
+          limbs.shinR.rotation.set(1.42, 0, 0);
+        }
+        limbs.upperBody.rotation.set(0.13 + breath * 0.4, 0, Math.sin(t * 1.5) * 0.025);
+        limbs.headGroup.rotation.set(0.16 + chew * 0.04, Math.sin(t * 1.2) * 0.08, Math.sin(t * 2.0) * 0.04);
+        limbs.armL.rotation.set(-1.05, 0.30, 0.10);
+        limbs.forearmL.rotation.set(-0.76, 0, 0.12);
+        limbs.armR.rotation.set(-1.30 - scoop * 0.34, -0.22, 0.08);
+        limbs.forearmR.rotation.set(-0.86 - scoop * 0.28, 0, -0.14);
+        if (!isSil) {
+          const ap = ensureActionProps(limbs);
+          if (ap && ap.handEmojiNoodleBowl) {
+            ap.handEmojiNoodleBowl.visible = true;
+            ap.handEmojiNoodleBowl.position.set(-0.08, 0.45 + scoop * 0.008, 0.40);
+            ap.handEmojiNoodleBowl.scale.setScalar(1.0);
+          }
+          if (ap && ap.handEmojiChopsticks) {
+            ap.handEmojiChopsticks.visible = true;
+            ap.handEmojiChopsticks.scale.setScalar(1.0);
           }
         }
       } else if (seatMode === 'bench' || seatMode === 'chair') {
@@ -4369,32 +5553,85 @@ export function applyActionPose(limbs, actionId, t = 0, opts = null) {
     }
 
     case 'sleep': {
-      // 😴 草坪/室内悠闲躺平（仰躺贴地零穿透 + 双手枕脑后 + 翘起一侧膝盖 + 呼吸与 Zzz 粒子）
+      // 🛏️ 床铺/草坪躺卧多姿态：
+      // - seatMode === 'bed_phone'：清醒躺床上刷手机（举起亮屏手机 + 翘腿轻晃，无 Zzz）
+      // - seatMode === 'bed_music'：清醒躺床上听歌放空（单手枕头 + 脚打拍子 + 音符向上飘，无 Zzz）
+      // - 默认：安心睡觉（双手枕脑后 + 呼吸 + Zzz 粒子）
       const breath = Math.sin(t * 1.8) * 0.015;
       limbs.bodyRoot.position.set(0, 0.185 + breath * 0.4, 0.44);
       limbs.bodyRoot.rotation.set(-Math.PI * 0.5, 0, 0);
-      limbs.upperBody.rotation.set(breath, 0, 0);
-      limbs.headGroup.rotation.set(0.14, Math.sin(t * 0.7) * 0.08, 0.12);
-      limbs.armL.rotation.set(-2.55, 0, -0.46);
-      limbs.armR.rotation.set(-2.55, 0,  0.46);
-      limbs.forearmL.rotation.set(-1.12, 0, 0.28);
-      limbs.forearmR.rotation.set(-1.12, 0, -0.28);
-      limbs.legL.rotation.set(0.04, 0.08, -0.08);
-      limbs.shinL.rotation.set(0.06, 0, 0);
-      limbs.legR.rotation.set(-0.82, -0.08, 0.06);
-      limbs.shinR.rotation.set(1.54, 0, 0);
-      if (!isSil) {
-        const ap = ensureActionProps(limbs);
-        if (ap) {
-          ap.sleepFx.visible = true;
-          ap.zzzMeshes.forEach((zm, idx) => {
-            const ph = (t * 0.45 + idx * 0.5) % 1;
-            // 在仰躺后的 upperBody 局部空间中，+Z 朝向天空！
-            zm.position.set(0.18 + ph * 0.22, 0.72 + Math.sin(t * 2 + idx) * 0.06, 0.24 + ph * 0.55);
-            const sc = Math.sin(ph * Math.PI) * (0.75 + idx * 0.35);
-            zm.scale.setScalar(Math.max(0.01, sc));
-            zm.rotation.set(0, 0, t * 0.8 + idx);
-          });
+      if (seatMode === 'bed_phone') {
+        const cyc = t % 4.8;
+        const scrollU = (cyc > 2.4 && cyc < 3.2) ? Math.sin(((cyc - 2.4) / 0.8) * Math.PI) : 0;
+        limbs.upperBody.rotation.set(breath * 0.8, 0, 0);
+        limbs.headGroup.rotation.set(0.26, Math.sin(t * 0.7) * 0.06, Math.sin(t * 0.5) * 0.03);
+        limbs.armL.rotation.set(-1.36, 0.22, 0.08);
+        limbs.forearmL.rotation.set(-0.62, 0, 0.22);
+        limbs.armR.rotation.set(-1.36 - scrollU * 0.05, -0.22, -0.08);
+        limbs.forearmR.rotation.set(-0.64 - scrollU * 0.06, 0, -0.22);
+        limbs.legL.rotation.set(0.05, 0.07, -0.06);
+        limbs.shinL.rotation.set(0.08, 0, 0);
+        limbs.legR.rotation.set(-0.46, -0.06, 0.05);
+        limbs.shinR.rotation.set(0.86 + Math.sin(t * 1.7) * 0.06, 0, 0);
+        if (!isSil) {
+          const ap = ensureActionProps(limbs);
+          if (ap && ap.handPhone) {
+            ap.handPhone.visible = true;
+            ap.handPhone.position.set(0, 0.60, 0.44 + breath * 0.25);
+            ap.handPhone.rotation.set(0.58, 0, Math.sin(t * 0.7) * 0.04);
+            ap.handPhone.scale.setScalar(1.12);
+          }
+        }
+      } else if (seatMode === 'bed_music') {
+        const beat = t * 4.2;
+        const s1 = Math.sin(beat);
+        limbs.upperBody.rotation.set(breath * 0.8, 0, s1 * 0.025);
+        limbs.headGroup.rotation.set(0.14 + Math.abs(s1) * 0.04, s1 * 0.10, 0.08 + s1 * 0.07);
+        limbs.armL.rotation.set(-2.50, 0, -0.44);
+        limbs.forearmL.rotation.set(-1.10, 0, 0.26);
+        limbs.armR.rotation.set(-0.65, -0.18, 0.12);
+        limbs.forearmR.rotation.set(-1.12 + s1 * 0.10, 0, -0.28);
+        limbs.legL.rotation.set(0.04, 0.08, -0.08);
+        limbs.shinL.rotation.set(0.06, 0, 0);
+        limbs.legR.rotation.set(-0.44, -0.06, 0.05);
+        limbs.shinR.rotation.set(0.84 + s1 * 0.08, 0, 0);
+        if (!isSil) {
+          const ap = ensureActionProps(limbs);
+          if (ap && ap.notes) {
+            ap.notes.visible = true;
+            ap.notes.children.forEach((nd, i) => {
+              const ph = (t * 0.78 + i * 0.34) % 1;
+              // 仰躺局部空间中 +Z 朝向天空，音符从枕边悠闲向上飘起
+              nd.position.set((i - 1) * 0.22 + Math.sin(t * 2.2 + i * 1.7) * 0.08, 0.72 + Math.cos(t * 1.8 + i) * 0.06, 0.28 + ph * 0.56);
+              const sc = Math.sin(ph * Math.PI) * 1.02;
+              nd.scale.setScalar(Math.max(0.01, sc));
+            });
+          }
+        }
+      } else {
+        limbs.upperBody.rotation.set(breath, 0, 0);
+        limbs.headGroup.rotation.set(0.14, Math.sin(t * 0.7) * 0.08, 0.12);
+        limbs.armL.rotation.set(-2.55, 0, -0.46);
+        limbs.armR.rotation.set(-2.55, 0,  0.46);
+        limbs.forearmL.rotation.set(-1.12, 0, 0.28);
+        limbs.forearmR.rotation.set(-1.12, 0, -0.28);
+        limbs.legL.rotation.set(0.04, 0.06, -0.05);
+        limbs.shinL.rotation.set(0.08, 0, 0);
+        limbs.legR.rotation.set(-0.18, -0.05, 0.04);
+        limbs.shinR.rotation.set(0.30, 0, 0);
+        if (!isSil) {
+          const ap = ensureActionProps(limbs);
+          if (ap) {
+            ap.sleepFx.visible = true;
+            ap.zzzMeshes.forEach((zm, idx) => {
+              const ph = (t * 0.45 + idx * 0.5) % 1;
+              // 在仰躺后的 upperBody 局部空间中，+Z 朝向天空！
+              zm.position.set(0.18 + ph * 0.22, 0.72 + Math.sin(t * 2 + idx) * 0.06, 0.24 + ph * 0.55);
+              const sc = Math.sin(ph * Math.PI) * (0.75 + idx * 0.35);
+              zm.scale.setScalar(Math.max(0.01, sc));
+              zm.rotation.set(0, 0, t * 0.8 + idx);
+            });
+          }
         }
       }
       break;
@@ -5430,6 +6667,540 @@ export function applyActionPose(limbs, actionId, t = 0, opts = null) {
       break;
     }
 
+    case 'read_book': {
+      // 📖 捧书阅读：双手捧着 3D 翻开小书，低头扫读 + 周期性右手翻页 + 若有所思轻点头
+      const cyc = t % 6.4;
+      const turning = cyc > 4.6 && cyc < 5.7;
+      const turnU = turning ? Math.sin(((cyc - 4.6) / 1.1) * Math.PI) : 0;
+      const scan = Math.sin(t * 1.45) * 0.14;
+      const nod = Math.sin(t * 2.2) * 0.045;
+      limbs.bodyRoot.position.set(0, Math.sin(t * 1.8) * 0.012, 0);
+      limbs.upperBody.rotation.set(0.11, scan * 0.16, Math.sin(t * 0.9) * 0.025);
+      limbs.headGroup.rotation.set(0.28 + nod, scan, Math.sin(t * 0.85) * 0.04);
+      limbs.armL.rotation.set(-1.10, 0.28, 0.06);
+      limbs.forearmL.rotation.set(-0.82, 0, 0.12);
+      limbs.armR.rotation.set(-1.10 - turnU * 0.26, -0.28 + turnU * 0.28, -0.06);
+      limbs.forearmR.rotation.set(-0.82 - turnU * 0.18, 0, -0.12 + turnU * 0.22);
+      if (!isSil) {
+        const ap = ensureActionProps(limbs);
+        if (ap && ap.handEmojiBook) {
+          ap.handEmojiBook.visible = true;
+          ap.handEmojiBook.position.set(0, 0.485 + Math.sin(t * 1.8) * 0.01, 0.405);
+          ap.handEmojiBook.rotation.set(-0.56 + nod * 0.4, 0, turnU * 0.09);
+          ap.handEmojiBook.scale.setScalar(1.0);
+        }
+      }
+      break;
+    }
+
+    case 'sip_drink': {
+      // ☕ 悠闲喝热饮：右手端热饮杯周期性轻抿一口，喝完幸福地轻晃脑袋，杯口热气袅袅上升
+      const cyc = t % 5.2;
+      const sipU = (cyc > 1.4 && cyc < 3.1) ? Math.sin(((cyc - 1.4) / 1.7) * Math.PI) : 0;
+      const happySway = Math.sin(t * 2.3) * 0.08 * (1 - sipU * 0.6);
+      limbs.bodyRoot.position.set(0, Math.abs(Math.sin(t * 1.9)) * 0.014, 0);
+      limbs.upperBody.rotation.set(-0.04 * sipU, happySway * 0.4, happySway * 0.35);
+      limbs.headGroup.rotation.set(-0.14 * sipU + 0.03, happySway * 0.9, happySway * 0.7);
+      limbs.armR.rotation.set(-0.98 - sipU * 0.66, -0.16, -0.04);
+      limbs.forearmR.rotation.set(-0.78 - sipU * 0.42, 0, -0.16);
+      limbs.armL.rotation.set(-0.12, 0, -0.16);
+      limbs.forearmL.rotation.set(-0.22, 0, 0);
+      if (!isSil) {
+        const ap = ensureActionProps(limbs);
+        if (ap && ap.handEmojiCoffee) {
+          ap.handEmojiCoffee.visible = true;
+          ap.handEmojiCoffee.scale.setScalar(1.0);
+          const sp = ap.handEmojiCoffee.userData.steamPuffs;
+          if (Array.isArray(sp)) {
+            sp.forEach((pf, idx) => {
+              const ph = (t * 1.25 + idx * 0.45) % 1;
+              pf.position.set(Math.sin(ph * 6.2 + idx) * 0.022, 0.10 + ph * 0.19, 0);
+              pf.scale.setScalar(0.55 + ph * 0.85);
+              if (pf.material) pf.material.opacity = (1 - ph) * 0.56;
+            });
+          }
+        }
+      }
+      break;
+    }
+
+    case 'eat_snack': {
+      // 🍜 校园干饭：左手托碗 + 右手拿筷子周期性夹菜品味，开心晃头
+      const chew = Math.sin(t * 5.2);
+      const scoop = Math.max(0, Math.sin(t * 2.3));
+      limbs.bodyRoot.position.set(0, Math.abs(Math.sin(t * 2.3)) * 0.015, 0);
+      limbs.upperBody.rotation.set(0.11, 0, Math.sin(t * 1.6) * 0.03);
+      limbs.headGroup.rotation.set(0.14 + chew * 0.04, Math.sin(t * 1.3) * 0.08, Math.sin(t * 2.1) * 0.05);
+      limbs.armL.rotation.set(-1.08, 0.32, 0.10);
+      limbs.forearmL.rotation.set(-0.78, 0, 0.12);
+      limbs.armR.rotation.set(-1.32 - scoop * 0.34, -0.22, 0.08);
+      limbs.forearmR.rotation.set(-0.88 - scoop * 0.28, 0, -0.14);
+      if (!isSil) {
+        const ap = ensureActionProps(limbs);
+        if (ap && ap.handEmojiNoodleBowl) {
+          ap.handEmojiNoodleBowl.visible = true;
+          ap.handEmojiNoodleBowl.position.set(-0.08, 0.47 + scoop * 0.008, 0.40);
+          ap.handEmojiNoodleBowl.scale.setScalar(1.0);
+        }
+        if (ap && ap.handEmojiChopsticks) {
+          ap.handEmojiChopsticks.visible = true;
+          ap.handEmojiChopsticks.scale.setScalar(1.0);
+        }
+      }
+      break;
+    }
+
+    case 'snap_photo': {
+      // 📸 校园采风拍照：双手捧拍立得左右找角度 → 咔嚓闪光 → 开心低头欣赏成片
+      const cyc = t % 5.6;
+      const aiming = cyc < 3.4;
+      const flashOn = cyc >= 2.75 && cyc <= 3.05;
+      const panY = aiming ? Math.sin(cyc * 1.55) * 0.24 : 0;
+      const tiltZ = aiming ? Math.cos(cyc * 1.2) * 0.08 : 0.04;
+      const lookDown = !aiming ? Math.sin(((cyc - 3.4) / 2.2) * Math.PI) : 0;
+      limbs.bodyRoot.position.set(0, flashOn ? 0.025 : 0, 0);
+      limbs.upperBody.rotation.set(0.08 + lookDown * 0.08, panY * 0.6, tiltZ * 0.4);
+      limbs.headGroup.rotation.set(0.04 + lookDown * 0.24, panY * 0.5, tiltZ);
+      limbs.armL.rotation.set(-1.70 + lookDown * 0.52, 0.26, 0.08);
+      limbs.forearmL.rotation.set(-1.05 + lookDown * 0.24, 0, 0.18);
+      limbs.armR.rotation.set(-1.70 + lookDown * 0.52, -0.26, -0.08);
+      limbs.forearmR.rotation.set(-1.05 + lookDown * 0.24, 0, -0.18);
+      if (!isSil) {
+        const ap = ensureActionProps(limbs);
+        if (ap && ap.handPolaroid) {
+          ap.handPolaroid.visible = true;
+          ap.handPolaroid.position.set(-0.04, -0.02, 0.08);
+          ap.handPolaroid.rotation.set(-0.28, 0, 0);
+          ap.handPolaroid.scale.setScalar(0.95);
+          if (ap.polaroidFlash) {
+            ap.polaroidFlash.visible = flashOn;
+            if (flashOn) {
+              const ft = Math.sin(((cyc - 2.75) / 0.30) * Math.PI);
+              ap.polaroidFlash.scale.setScalar(0.85 + ft * 1.15);
+            }
+          }
+        }
+      }
+      break;
+    }
+
+    case 'stretch': {
+      // 🙆 畅快伸大懒腰：双臂高举舒展后仰 → 缓缓放下轻晃放松
+      const cyc = t % 4.8;
+      const lift = cyc < 2.9 ? Math.sin((cyc / 2.9) * Math.PI) : 0;
+      const relaxSway = cyc >= 2.9 ? Math.sin((cyc - 2.9) * 3.8) * 0.07 : 0;
+      limbs.bodyRoot.position.set(0, lift * 0.045, 0);
+      limbs.upperBody.rotation.set(-0.16 * lift, relaxSway * 0.4, Math.sin(t * 2.2) * 0.06 * lift);
+      limbs.headGroup.rotation.set(-0.24 * lift, relaxSway * 0.8, Math.sin(t * 2.0) * 0.09 * lift);
+      limbs.armL.rotation.set(-2.72 * lift - 0.10 * (1 - lift), 0, -0.36 * lift - 0.08);
+      limbs.armR.rotation.set(-2.72 * lift - 0.10 * (1 - lift), 0, 0.36 * lift + 0.08);
+      limbs.forearmL.rotation.set(-0.22 * lift - 0.18 * (1 - lift), 0, 0.14 * lift);
+      limbs.forearmR.rotation.set(-0.22 * lift - 0.18 * (1 - lift), 0, -0.14 * lift);
+      break;
+    }
+
+    case 'vibe_music': {
+      // 🎵 听歌摇头晃脑：踩节拍轻摇摆 + 脑袋俏皮左右晃 + 飘出 3D 音符
+      const beat = t * 5.0;
+      const s1 = Math.sin(beat);
+      const bounce = Math.abs(Math.sin(beat));
+      limbs.bodyRoot.position.set(0, bounce * 0.045, 0);
+      limbs.upperBody.rotation.set(0.04, s1 * 0.18, s1 * 0.09);
+      limbs.headGroup.rotation.set(bounce * 0.08 - 0.03, -s1 * 0.14, s1 * 0.18);
+      limbs.armL.rotation.set(-0.78 + s1 * 0.32, 0.12, -0.24 - bounce * 0.12);
+      limbs.forearmL.rotation.set(-0.88 - bounce * 0.22, 0, 0.14);
+      limbs.armR.rotation.set(-0.78 - s1 * 0.32, -0.12, 0.24 + bounce * 0.12);
+      limbs.forearmR.rotation.set(-0.88 - bounce * 0.22, 0, -0.14);
+      limbs.legL.rotation.set(-0.14 * Math.max(0, s1), 0, 0);
+      limbs.shinL.rotation.set(0.24 * Math.max(0, s1), 0, 0);
+      limbs.legR.rotation.set(-0.14 * Math.max(0, -s1), 0, 0);
+      limbs.shinR.rotation.set(0.24 * Math.max(0, -s1), 0, 0);
+      if (!isSil) {
+        const ap = ensureActionProps(limbs);
+        if (ap && ap.notes) {
+          ap.notes.visible = true;
+          ap.notes.children.forEach((nd, i) => {
+            const ph = (t * 0.92 + i * 0.34) % 1;
+            nd.position.set((i - 1) * 0.26 + Math.sin(t * 2.6 + i * 1.9) * 0.09, 0.98 + ph * 0.65, 0.18 + Math.cos(t * 2.1 + i) * 0.08);
+            const sc = Math.sin(ph * Math.PI) * 1.05;
+            nd.scale.setScalar(Math.max(0.01, sc));
+          });
+        }
+      }
+      break;
+    }
+
+    case 'ponder': {
+      // 🤔 托腮思考 & 东张西望：右手托下巴、左手叉腰，脑袋歪来歪去环顾风景，配合 💭 思考云朵超萌
+      const look = Math.sin(t * 1.15);
+      const tilt = Math.sin(t * 0.82 + 0.6) * 0.14;
+      const breath = Math.sin(t * 2.1) * 0.012;
+      limbs.bodyRoot.position.set(0, breath, 0);
+      limbs.upperBody.rotation.set(0.04, look * 0.12, tilt * 0.35);
+      limbs.headGroup.rotation.set(-0.04 + Math.sin(t * 1.7) * 0.04, look * 0.32, 0.12 + tilt);
+      limbs.armR.rotation.set(-1.38, -0.34, -0.14);
+      limbs.forearmR.rotation.set(-1.32, 0, -0.24);
+      limbs.armL.rotation.set(-0.18, 0.16, -0.38);
+      limbs.forearmL.rotation.set(-0.78, 0, 0.36);
+      break;
+    }
+
+    case 'warmup_jog': {
+      // 🏃 体育场热身慢跑：原地活力高抬腿摆臂，元气满满
+      const ph = t * 9.2;
+      const s = Math.sin(ph);
+      const liftL = Math.max(0, s);
+      const liftR = Math.max(0, -s);
+      limbs.bodyRoot.position.set(0, Math.abs(s) * 0.075, 0);
+      limbs.upperBody.rotation.set(0.09, -s * 0.14, s * 0.04);
+      limbs.headGroup.rotation.set(-0.04, s * 0.08, 0);
+      limbs.legL.rotation.set(-liftL * 0.85 + liftR * 0.22, 0, 0);
+      limbs.shinL.rotation.set(liftL * 1.12, 0, 0);
+      limbs.legR.rotation.set(-liftR * 0.85 + liftL * 0.22, 0, 0);
+      limbs.shinR.rotation.set(liftR * 1.12, 0, 0);
+      limbs.armL.rotation.set(s * 0.72 - 0.18, 0, -0.14);
+      limbs.forearmL.rotation.set(-1.12, 0, 0.10);
+      limbs.armR.rotation.set(-s * 0.72 - 0.18, 0, 0.14);
+      limbs.forearmR.rotation.set(-1.12, 0, -0.10);
+      break;
+    }
+
+    case 'play_basketball': {
+      // 🏀 篮球场运球 + 跳投循环（0~2.8s 压重心节奏运球，2.8~4.2s 起跳举球投篮）
+      const cyc = t % 4.2;
+      const ap = !isSil ? ensureActionProps(limbs) : null;
+      if (cyc < 2.8) {
+        const bPh = cyc * 7.4;
+        const bounce = Math.abs(Math.sin(bPh));
+        const sway = Math.sin(cyc * 2.4);
+        limbs.bodyRoot.position.set(sway * 0.04, -0.07 + bounce * 0.035, 0);
+        limbs.upperBody.rotation.set(0.22, -0.18 + sway * 0.14, sway * 0.05);
+        limbs.headGroup.rotation.set(-0.14, 0.12 - sway * 0.10, 0);
+        limbs.legL.rotation.set(-0.34, 0.10, -0.08);
+        limbs.shinL.rotation.set(0.56, 0, 0);
+        limbs.legR.rotation.set(-0.28, -0.10, 0.08);
+        limbs.shinR.rotation.set(0.48, 0, 0);
+        // 左手护球微抬，右手随球弹跳有力拍球
+        limbs.armL.rotation.set(-0.62, 0.28, -0.32);
+        limbs.forearmL.rotation.set(-0.82, 0, 0.25);
+        limbs.armR.rotation.set(-0.48 - bounce * 0.36, -0.12, 0.18);
+        limbs.forearmR.rotation.set(-0.92 + bounce * 0.42, 0, -0.10);
+        if (ap && ap.handBasketball) {
+          ap.handBasketball.visible = true;
+          ap.handBasketball.position.set(-0.32 + sway * 0.04, 0.14 + bounce * 0.56, 0.36);
+          ap.handBasketball.rotation.set(cyc * 5.2, cyc * 2.1, 0);
+        }
+      } else {
+        const sp = (cyc - 2.8) / 1.4; // 0..1 跳投
+        const jump = Math.sin(Math.min(1, sp * 1.25) * Math.PI);
+        const lift = Math.sin(Math.min(1, sp * 1.4) * Math.PI * 0.5);
+        const release = Math.max(0, (sp - 0.45) / 0.55);
+        limbs.bodyRoot.position.set(0, -0.06 * (1 - jump) + jump * 0.22, 0);
+        limbs.upperBody.rotation.set(0.10 * (1 - lift) - 0.08 * lift, 0, 0);
+        limbs.headGroup.rotation.set(-0.26 * lift, 0, 0);
+        limbs.legL.rotation.set(-0.22 * (1 - jump) + 0.14 * jump, 0, -0.05);
+        limbs.shinL.rotation.set(0.42 * (1 - jump) + 0.18 * jump, 0, 0);
+        limbs.legR.rotation.set(-0.22 * (1 - jump) + 0.14 * jump, 0, 0.05);
+        limbs.shinR.rotation.set(0.42 * (1 - jump) + 0.18 * jump, 0, 0);
+        limbs.armL.rotation.set(-2.35 * lift, 0.22, -0.12);
+        limbs.forearmL.rotation.set(-0.48 * (1 - release * 0.65), 0, 0.18);
+        limbs.armR.rotation.set(-2.55 * lift, -0.18, 0.12);
+        limbs.forearmR.rotation.set(-0.42 * (1 - release * 0.75), 0, -0.12);
+        if (ap && ap.handBasketball) {
+          ap.handBasketball.visible = true;
+          const arcY = 1.42 + lift * 0.38 + Math.sin(release * Math.PI) * 0.85;
+          const arcZ = 0.24 + release * 1.25;
+          ap.handBasketball.position.set(0.06 * (1 - release), arcY, arcZ);
+          ap.handBasketball.rotation.set(-t * 8.5, 0.4, 0);
+        }
+      }
+      break;
+    }
+
+    case 'play_football': {
+      // ⚽ 足球场踩球盘带 + 抽射传球循环（0~2.2s 左右脚节奏控球，2.2~3.2s 摆腿踢球）
+      const cyc = t % 3.2;
+      const ap = !isSil ? ensureActionProps(limbs) : null;
+      if (cyc < 2.2) {
+        const ph = cyc * 6.8;
+        const s = Math.sin(ph);
+        const tapL = Math.max(0, s);
+        const tapR = Math.max(0, -s);
+        limbs.bodyRoot.position.set(s * 0.045, Math.abs(s) * 0.045, 0);
+        limbs.upperBody.rotation.set(0.14, -s * 0.16, s * 0.06);
+        limbs.headGroup.rotation.set(0.24, s * 0.08, 0);
+        limbs.legL.rotation.set(-tapL * 0.68 + tapR * 0.14, 0.06, -0.06);
+        limbs.shinL.rotation.set(tapL * 0.62, 0, 0);
+        limbs.legR.rotation.set(-tapR * 0.68 + tapL * 0.14, -0.06, 0.06);
+        limbs.shinR.rotation.set(tapR * 0.62, 0, 0);
+        limbs.armL.rotation.set(-0.22 + s * 0.28, 0, -0.36);
+        limbs.forearmL.rotation.set(-0.65, 0, 0.16);
+        limbs.armR.rotation.set(-0.22 - s * 0.28, 0, 0.36);
+        limbs.forearmR.rotation.set(-0.65, 0, -0.16);
+        if (ap && ap.footSoccerBall) {
+          ap.footSoccerBall.visible = true;
+          ap.footSoccerBall.position.set(-s * 0.18, 0.125 + Math.abs(s) * 0.03, 0.42);
+          ap.footSoccerBall.rotation.set(cyc * 4.5, 0, -s * 3.2);
+        }
+      } else {
+        const kp = (cyc - 2.2) / 1.0; // 0..1 蓄力抽射
+        const swing = kp < 0.38 ? -(kp / 0.38) : Math.sin(((kp - 0.38) / 0.62) * Math.PI);
+        limbs.bodyRoot.position.set(-0.04, 0.03 * Math.max(0, swing), 0);
+        limbs.upperBody.rotation.set(0.12 - swing * 0.16, -swing * 0.28, -0.10);
+        limbs.headGroup.rotation.set(0.18 - swing * 0.18, swing * 0.14, 0);
+        limbs.legL.rotation.set(-0.18, 0.08, -0.10);
+        limbs.shinL.rotation.set(0.28, 0, 0);
+        limbs.legR.rotation.set(swing < 0 ? (-swing * 0.78) : (-swing * 1.15), -0.05, 0.08);
+        limbs.shinR.rotation.set(swing < 0 ? (-swing * 0.85) : (0.18 * (1 - swing)), 0, 0);
+        limbs.armL.rotation.set(-0.42 + swing * 0.45, 0, -0.52);
+        limbs.forearmL.rotation.set(-0.55, 0, 0.18);
+        limbs.armR.rotation.set(-0.18 - swing * 0.35, 0, 0.44);
+        limbs.forearmR.rotation.set(-0.52, 0, -0.16);
+        if (ap && ap.footSoccerBall) {
+          ap.footSoccerBall.visible = true;
+          const kickProg = Math.max(0, (kp - 0.42) / 0.58);
+          const arc = Math.sin(kickProg * Math.PI);
+          ap.footSoccerBall.position.set(0.08, 0.125 + arc * 0.62, 0.44 + arc * 1.35);
+          ap.footSoccerBall.rotation.set(-t * 11.0, 0.3, 0);
+        }
+      }
+      break;
+    }
+
+    case 'chat_talk': {
+      // 💬 手舞足蹈热聊：双人碰面小剧场专用，双手交替比划 + 开心点头倾听 + 身体微前倾互动
+      const g1 = Math.sin(t * 5.2);
+      const g2 = Math.cos(t * 3.8);
+      const nod = Math.sin(t * 3.2) * 0.09;
+      limbs.bodyRoot.position.set(0, Math.abs(Math.sin(t * 2.6)) * 0.018, 0);
+      limbs.upperBody.rotation.set(0.06, g2 * 0.14, g1 * 0.05);
+      limbs.headGroup.rotation.set(nod, -g2 * 0.12, g1 * 0.09);
+      limbs.armL.rotation.set(-0.82 + g1 * 0.34, 0.24, -0.22 - Math.abs(g1) * 0.18);
+      limbs.forearmL.rotation.set(-0.88 - g1 * 0.26, 0, 0.22);
+      limbs.armR.rotation.set(-0.86 - g2 * 0.38, -0.24, 0.22 + Math.abs(g2) * 0.18);
+      limbs.forearmR.rotation.set(-0.92 + g2 * 0.28, 0, -0.22);
+      break;
+    }
+
+    case 'dorm_shower': {
+      // 🚿 淋浴房洗澡：顶喷花洒细密落水 + 袅袅白蒸汽 + 双手搓洗头发/肩膀 + 全身像素马赛克打码！
+      const cyc = t % 6.0;
+      const washHair = cyc < 3.4;
+      const rub = Math.sin(t * 7.8);
+      const rub2 = Math.cos(t * 6.4);
+      limbs.bodyRoot.position.set(0, Math.sin(t * 2.4) * 0.012, 0);
+      limbs.upperBody.rotation.set(washHair ? -0.05 : 0.06, rub2 * 0.08, rub * 0.03);
+      limbs.headGroup.rotation.set(washHair ? (-0.18 + Math.sin(t * 3.1) * 0.06) : (0.06 + Math.sin(t * 2.5) * 0.04), rub * 0.12, rub2 * 0.08);
+      if (washHair) {
+        limbs.armL.rotation.set(-2.35 + rub * 0.18, 0.28, -0.22);
+        limbs.forearmL.rotation.set(-1.15 - rub * 0.16, 0, 0.35);
+        limbs.armR.rotation.set(-2.35 - rub * 0.18, -0.28, 0.22);
+        limbs.forearmR.rotation.set(-1.15 + rub * 0.16, 0, -0.35);
+      } else {
+        limbs.armL.rotation.set(-0.95 + rub * 0.22, 0.38, 0.12);
+        limbs.forearmL.rotation.set(-1.05 - rub2 * 0.18, 0, 0.38);
+        limbs.armR.rotation.set(-1.02 - rub * 0.22, -0.38, -0.12);
+        limbs.forearmR.rotation.set(-1.02 + rub2 * 0.18, 0, -0.38);
+      }
+      if (!isSil) {
+        const ap = ensureActionProps(limbs);
+        if (ap && ap.privacyMosaicFx) {
+          ap.privacyMosaicFx.visible = true;
+          ap.privacyMosaicFx.position.set(0, 0.02, 0);
+          ap.privacyMosaicFx.scale.set(1.04, 1.04, 1.06);
+          const mats = ap.privacyMosaicFx.userData.mosaicMats || [];
+          const tickStep = Math.floor(t * 5.6);
+          for (let i = 0; i < ap.mosaicBlocks.length; i++) {
+            const mb = ap.mosaicBlocks[i];
+            const pulse = 0.90 + 0.16 * Math.sin(t * 7.2 + mb.userData.phase);
+            mb.scale.setScalar(pulse);
+            if (mats.length) mb.material = mats[(mb.userData.matIdx + tickStep + (i % 4)) % mats.length];
+          }
+        }
+        if (ap && ap.showerWaterFx) {
+          ap.showerWaterFx.visible = true;
+          for (const d of ap.showerDrops) {
+            const ph = (t * 2.15 + d.userData.ph) % 1;
+            d.position.set(d.userData.ox, 2.02 - ph * 1.88, d.userData.oz);
+            d.scale.set(1, 0.75 + Math.sin(ph * Math.PI) * 0.5, 1);
+          }
+          for (const s of ap.showerSteams) {
+            const ph = (t * 0.42 + s.userData.ph) % 1;
+            s.position.set(
+              s.userData.ox + Math.sin(ph * 5.2 + s.userData.ph * 6) * 0.08,
+              0.42 + ph * 1.55,
+              s.userData.oz + Math.cos(ph * 4.4 + s.userData.ph * 5) * 0.08
+            );
+            s.scale.setScalar(0.65 + ph * 1.15);
+            if (s.material) s.material.opacity = Math.sin(ph * Math.PI) * 0.42;
+          }
+        }
+      }
+      break;
+    }
+
+    case 'dorm_laundry': {
+      // 🧺 干区滚筒洗衣机洗衣服：弯腰放衣物 → 倒洗衣液按启动键 → 站直看滚筒转 + 飘浮小肥皂泡泡
+      const cyc = t % 6.6;
+      const loading = cyc < 2.6;
+      const pouring = cyc >= 2.6 && cyc < 4.4;
+      const sway = Math.sin(t * 2.2);
+      if (loading) {
+        const bend = Math.sin((cyc / 2.6) * Math.PI);
+        limbs.bodyRoot.position.set(0, -0.06 * bend, 0.02 * bend);
+        limbs.upperBody.rotation.set(0.36 * bend, sway * 0.05, 0);
+        limbs.headGroup.rotation.set(0.22 * bend, sway * 0.08, 0);
+        limbs.legL.rotation.set(-0.22 * bend, 0, 0);
+        limbs.shinL.rotation.set(0.42 * bend, 0, 0);
+        limbs.legR.rotation.set(-0.22 * bend, 0, 0);
+        limbs.shinR.rotation.set(0.42 * bend, 0, 0);
+        limbs.armL.rotation.set(-0.92 - 0.35 * bend, 0.18, 0.06);
+        limbs.forearmL.rotation.set(-0.48, 0, 0.14);
+        limbs.armR.rotation.set(-0.92 - 0.35 * bend, -0.18, -0.06);
+        limbs.forearmR.rotation.set(-0.48, 0, -0.14);
+      } else if (pouring) {
+        const u = Math.sin(((cyc - 2.6) / 1.8) * Math.PI);
+        limbs.bodyRoot.position.set(0, 0, 0);
+        limbs.upperBody.rotation.set(0.10, -0.06 * u, 0);
+        limbs.headGroup.rotation.set(0.14, 0.06, 0);
+        limbs.armR.rotation.set(-1.18 - 0.18 * u, -0.14, 0.12 * u);
+        limbs.forearmR.rotation.set(-0.62 - 0.25 * u, 0, -0.22 * u);
+        limbs.armL.rotation.set(-0.22, 0.10, -0.14);
+        limbs.forearmL.rotation.set(-0.32, 0, 0);
+      } else {
+        limbs.bodyRoot.position.set(0, Math.abs(Math.sin(t * 1.9)) * 0.012, 0);
+        limbs.upperBody.rotation.set(0.04, sway * 0.06, sway * 0.025);
+        limbs.headGroup.rotation.set(0.12, sway * 0.10, sway * 0.04);
+        limbs.armL.rotation.set(-0.18, 0.12, -0.26);
+        limbs.forearmL.rotation.set(-0.72, 0, 0.30);
+        limbs.armR.rotation.set(-0.18, -0.12, 0.26);
+        limbs.forearmR.rotation.set(-0.72, 0, -0.30);
+      }
+      if (!isSil) {
+        const ap = ensureActionProps(limbs);
+        if (ap && ap.soapBubblesFx) {
+          ap.soapBubblesFx.visible = true;
+          for (const b of ap.soapBubbles) {
+            const ph = (t * 0.58 + b.userData.ph) % 1;
+            b.position.set(
+              b.userData.ox + Math.sin(t * 2.6 + b.userData.ph * 8) * 0.06,
+              0.55 + ph * 0.92,
+              b.userData.oz + 0.18
+            );
+            b.scale.setScalar(0.65 + Math.sin(ph * Math.PI) * 0.72);
+            if (b.material) b.material.opacity = Math.sin(ph * Math.PI) * 0.78;
+          }
+        }
+      }
+      break;
+    }
+
+    case 'dorm_wash': {
+      // 🪥 洗漱台照镜子刷牙洗脸：右手像素牙刷来回刷牙 ↔ 双手掬水洗脸 + 小泡沫
+      const cyc = t % 6.2;
+      const brushing = cyc < 4.0;
+      const brushWave = Math.sin(t * 11.5);
+      limbs.bodyRoot.position.set(0, Math.sin(t * 2.2) * 0.01, 0);
+      if (brushing) {
+        limbs.upperBody.rotation.set(0.07, Math.sin(t * 1.4) * 0.04, 0);
+        limbs.headGroup.rotation.set(-0.02 + Math.sin(t * 2.4) * 0.04, Math.sin(t * 1.6) * 0.09, brushWave * 0.03);
+        limbs.armR.rotation.set(-1.42, -0.26 + brushWave * 0.07, -0.10);
+        limbs.forearmR.rotation.set(-1.26, 0, -0.22 + brushWave * 0.14);
+        limbs.armL.rotation.set(-0.22, 0.12, -0.14);
+        limbs.forearmL.rotation.set(-0.34, 0, 0.12);
+      } else {
+        const splash = Math.sin(((cyc - 4.0) / 2.2) * Math.PI * 2);
+        limbs.upperBody.rotation.set(0.20, 0, 0);
+        limbs.headGroup.rotation.set(0.24 - splash * 0.08, 0, 0);
+        limbs.armL.rotation.set(-1.32 - splash * 0.24, 0.24, 0.08);
+        limbs.forearmL.rotation.set(-1.12, 0, 0.22);
+        limbs.armR.rotation.set(-1.32 - splash * 0.24, -0.24, -0.08);
+        limbs.forearmR.rotation.set(-1.12, 0, -0.22);
+      }
+      if (!isSil) {
+        const ap = ensureActionProps(limbs);
+        if (ap && ap.handToothbrush) ap.handToothbrush.visible = brushing;
+        if (ap && ap.soapBubblesFx) {
+          ap.soapBubblesFx.visible = true;
+          for (const b of ap.soapBubbles) {
+            const ph = (t * 0.72 + b.userData.ph) % 1;
+            b.position.set(
+              b.userData.ox * 0.65 + Math.sin(t * 3.1 + b.userData.ph * 6) * 0.04,
+              1.02 + ph * 0.45,
+              0.24 + (b.userData.ph % 0.2) * 0.3
+            );
+            b.scale.setScalar(0.45 + Math.sin(ph * Math.PI) * 0.45);
+            if (b.material) b.material.opacity = Math.sin(ph * Math.PI) * 0.68;
+          }
+        }
+      }
+      break;
+    }
+
+    case 'corridor_recite': {
+      // 📖 走廊大声背书：双手捧 3D 课本，低头读一段 → 抬头闭眼摇头晃脑默背一段 → 翻页继续背！
+      const cyc = t % 7.4;
+      const reciting = cyc >= 3.0 && cyc < 5.8;
+      const turning = cyc >= 5.8 && cyc < 6.8;
+      const turnU = turning ? Math.sin(((cyc - 5.8) / 1.0) * Math.PI) : 0;
+      const reciteNod = Math.sin(t * 3.6);
+      const sway = Math.sin(t * 1.55);
+      limbs.bodyRoot.position.set(0, Math.abs(Math.sin(t * 2.1)) * 0.014, 0);
+      limbs.upperBody.rotation.set(reciting ? -0.04 : 0.09, sway * 0.10, sway * 0.03);
+      limbs.headGroup.rotation.set(
+        reciting ? (-0.12 + reciteNod * 0.09) : (0.26 + Math.sin(t * 2.4) * 0.05),
+        reciting ? (sway * 0.22) : (Math.sin(t * 1.5) * 0.12),
+        reciting ? (reciteNod * 0.07) : (sway * 0.03)
+      );
+      limbs.armL.rotation.set(-1.12, 0.28, 0.06);
+      limbs.forearmL.rotation.set(-0.84, 0, 0.14);
+      limbs.armR.rotation.set(
+        reciting ? (-1.05 + reciteNod * 0.14) : (-1.12 - turnU * 0.24),
+        -0.28 + turnU * 0.26,
+        -0.06
+      );
+      limbs.forearmR.rotation.set(
+        reciting ? (-0.82 - reciteNod * 0.12) : (-0.84 - turnU * 0.18),
+        0,
+        -0.14 + turnU * 0.22
+      );
+      if (!isSil) {
+        const ap = ensureActionProps(limbs);
+        if (ap && ap.handEmojiBook) {
+          ap.handEmojiBook.visible = true;
+          ap.handEmojiBook.position.set(0, 0.50 + Math.sin(t * 2.1) * 0.01, 0.41);
+          ap.handEmojiBook.rotation.set(reciting ? -0.32 : -0.58, 0, turnU * 0.10);
+          ap.handEmojiBook.scale.setScalar(1.04);
+        }
+      }
+      break;
+    }
+
+    case 'dorm_balcony': {
+      // 🌤️ 北阳台晾衣服 & 吹风看风景：举起双手整理晾衣杆上的衣物 ↔ 扶栏远眺吹风深呼吸
+      const cyc = t % 6.8;
+      const hanging = cyc < 3.6;
+      const wave = Math.sin(t * 3.2);
+      limbs.bodyRoot.position.set(0, Math.sin(t * 1.7) * 0.015, 0);
+      if (hanging) {
+        const reach = Math.sin((cyc / 3.6) * Math.PI);
+        limbs.upperBody.rotation.set(-0.08 * reach, wave * 0.06, 0);
+        limbs.headGroup.rotation.set(-0.24 * reach, wave * 0.10, 0);
+        limbs.armL.rotation.set(-2.38 * reach - 0.25, 0.14, -0.18);
+        limbs.forearmL.rotation.set(-0.35 + wave * 0.14, 0, 0.12);
+        limbs.armR.rotation.set(-2.38 * reach - 0.25, -0.14, 0.18);
+        limbs.forearmR.rotation.set(-0.35 - wave * 0.14, 0, -0.12);
+      } else {
+        limbs.upperBody.rotation.set(0.06, Math.sin(t * 0.9) * 0.08, 0);
+        limbs.headGroup.rotation.set(-0.08 + Math.sin(t * 1.4) * 0.04, Math.sin(t * 0.85) * 0.24, Math.sin(t * 1.1) * 0.04);
+        limbs.armL.rotation.set(-0.52, 0.12, -0.12);
+        limbs.forearmL.rotation.set(-0.44, 0, 0.14);
+        limbs.armR.rotation.set(-0.52, -0.12, 0.12);
+        limbs.forearmR.rotation.set(-0.44, 0, -0.14);
+      }
+      break;
+    }
+
     default:
       break;
   }
@@ -5923,8 +7694,10 @@ export class PlayerController {
     this._fadingVehicles = [];
     this.parkedPatrolBike = null;
     this.onParkedPatrolBikeChange = null;
-    this.vehicleChaseMode = true;
+    this.vehicleChaseMode = false;
     this._signedVel = 0;
+    this._vehMoveX = 0;
+    this._vehMoveZ = 1;
     this.onVehicleChange = null;
     this.onPassengerLeave = null;
     this.shadeObject = options.shadeObject || null;
@@ -6026,6 +7799,13 @@ export class PlayerController {
     this.human.userData.shadowGroundY = this.position.y;
     this.shadowDisc = null;
     this.isSprintingNow = false;
+    this.firstPersonMode = false;
+    this.firstPersonYaw = null;
+    this._fpHeadHidden = false;
+    this._indoorSuppressSil = false;
+    this._fpOrigHeadVis = null;
+    this._fpOrigSilVis = null;
+    this._fpOrigHumanVis = null;
     this.root.add(this.human, this.silhouette);
     this._ensureBounceFootFx();
     this.scene.add(this.root);
@@ -6054,6 +7834,13 @@ export class PlayerController {
           })
         : (partial || {});
     Object.assign(this.outfit, full);
+    if (partial && 'diyAvatar' in partial) {
+      this.outfit.diyAvatar = partial.diyAvatar || null;
+    }
+    if (!this.outfit.diyAvatar && this.human.userData?._diyCtrl) {
+      try { this.human.userData._diyCtrl.dispose?.(); } catch {}
+      this.human.userData._diyCtrl = null;
+    }
     applyPixelHumanOutfit(this.human, this.outfit);
     // 同步剪影的全部 8 部位可见性，保持剪影与主角本体几何外形 1:1 一致
     if (this.silhouette && this.silhouette.userData?.parts && this.human.userData?.parts) {
@@ -6082,6 +7869,38 @@ export class PlayerController {
       if (sp.scarfGroup && hp.scarfGroup) sp.scarfGroup.visible = hp.scarfGroup.visible;
       mergeSilhouetteDrawCalls(this.silhouette);
     }
+    if (this._fpHeadHidden) {
+      this.setFirstPersonHeadHidden(true);
+    }
+  }
+
+  setFirstPersonHeadHidden(hidden) {
+    const wantHide = !!hidden;
+    const headGrp = this.human?.userData?.limbs?.headGroup || null;
+    if (wantHide) {
+      if (!this._fpHeadHidden) {
+        this._fpOrigHeadVis = headGrp ? headGrp.visible : null;
+        this._fpOrigSilVis = this.silhouette ? this.silhouette.visible : null;
+        this._fpOrigHumanVis = this.human ? this.human.visible : null;
+        this._fpHeadHidden = true;
+      }
+      if (headGrp) {
+        headGrp.visible = false;
+      } else if (this.human) {
+        // 自定义/异构骨架无独立 headGroup 时，仅本地隐藏自身模型避免穿模遮屏
+        this.human.visible = false;
+      }
+      if (this.silhouette) this.silhouette.visible = false;
+    } else if (this._fpHeadHidden) {
+      if (headGrp && this._fpOrigHeadVis !== null) headGrp.visible = this._fpOrigHeadVis;
+      else if (headGrp) headGrp.visible = true;
+      if (this.human && this._fpOrigHumanVis !== null) this.human.visible = this._fpOrigHumanVis;
+      if (this.silhouette && this._fpOrigSilVis !== null) this.silhouette.visible = this._fpOrigSilVis;
+      this._fpHeadHidden = false;
+      this._fpOrigHeadVis = null;
+      this._fpOrigSilVis = null;
+      this._fpOrigHumanVis = null;
+    }
   }
 
   setSpeedMode(mode) {
@@ -6100,18 +7919,37 @@ export class PlayerController {
     this.touchJoy.active = Boolean(active && this.touchJoy.mag > 0);
   }
 
-  setMoveGoal(x, z, sprint = false) {
+  setMoveGoal(x, z, sprint = false, opts = null) {
     if (!Number.isFinite(x) || !Number.isFinite(z)) return;
+    const customSpeed = opts && Number(opts.speed) > 0 ? Number(opts.speed) : 0;
+    const customArrive = opts && Number(opts.arriveRadius) > 0 ? Number(opts.arriveRadius) : 0;
+    const nextGoal = (opts && opts.nextGoal && Number.isFinite(opts.nextGoal.x) && Number.isFinite(opts.nextGoal.z))
+      ? { x: Number(opts.nextGoal.x), z: Number(opts.nextGoal.z) }
+      : null;
+    if (opts?.inPlace && this.moveGoal) {
+      this.moveGoal.x = x;
+      this.moveGoal.z = z;
+      this.moveGoal.sprint = !!sprint;
+      this.moveGoal.speed = customSpeed;
+      this.moveGoal.arriveRadius = customArrive;
+      this.moveGoal.nextGoal = nextGoal;
+      this.moveGoal.observeAuto = Boolean(opts.observeAuto);
+      return;
+    }
     const initDist = Math.hypot(x - this.position.x, z - this.position.z);
     this.moveGoal = {
       x,
       z,
       sprint: !!sprint,
+      speed: customSpeed,
+      arriveRadius: customArrive,
+      nextGoal,
+      observeAuto: Boolean(opts?.observeAuto),
       mode: null,
       bestDist: initDist,
       noProgressTimer: 0,
     };
-    this._goalStuckTimer = 0;
+    if (!opts?.keepStuckTimer) this._goalStuckTimer = 0;
   }
 
   clearMoveGoal() {
@@ -6120,7 +7958,7 @@ export class PlayerController {
   }
 
   isSeatedOnBench() {
-    return Boolean(this.benchSeat && this.activeAction === 'sit' && this.actionSeatMode === 'bench');
+    return Boolean(this.benchSeat && this.activeAction === 'sit');
   }
 
   getBenchSeat() {
@@ -6146,7 +7984,7 @@ export class PlayerController {
     }
     this.activeAction = 'sit';
     this.actionTime = 0;
-    this.actionSeatMode = 'bench';
+    this.actionSeatMode = String(seat.seatMode || 'bench');
     this.isMoving = false;
     this._curSpeed = 0;
     this.velY = 0;
@@ -6174,7 +8012,7 @@ export class PlayerController {
       this.root.position.set(this.position.x, this.position.y, this.position.z);
       this._fallPeakY = standY;
     }
-    const clearedBenchSit = !opts?.keepAction && this.activeAction === 'sit' && this.actionSeatMode === 'bench';
+    const clearedBenchSit = !opts?.keepAction && this.activeAction === 'sit';
     if (clearedBenchSit) {
       this.activeAction = '';
       this.actionTime = 0;
@@ -6214,6 +8052,14 @@ export class PlayerController {
     if (typeof spec.onUpdate === 'function') {
       try { spec.onUpdate(this, 0); } catch {}
     }
+    if (spec.networkAction && !spec.silent && typeof this.onBenchSeatChange === 'function') {
+      try {
+        this.onBenchSeatChange(
+          { seatId: spec.networkAction, wx: spec.wx, wy: spec.wy, wz: spec.wz, isFixture: true },
+          null,
+        );
+      } catch {}
+    }
     return true;
   }
 
@@ -6233,6 +8079,14 @@ export class PlayerController {
       this._fallPeakY = standY;
       this.velY = 0;
       this._airborne = false;
+    }
+    if (prev.networkAction && !opts?.silent && typeof this.onBenchSeatChange === 'function') {
+      try {
+        this.onBenchSeatChange(
+          null,
+          { seatId: prev.networkAction, isFixture: true, _serverRejected: Boolean(opts?.serverRejected) },
+        );
+      } catch {}
     }
     return prev;
   }
@@ -6277,7 +8131,34 @@ export class PlayerController {
     if (typeof this.onActionChange === 'function' && !opts?.silentNet) {
       try { this.onActionChange(this.getNetworkAction()); } catch {}
     }
+    this.human?.userData?.exprCtrl?.setActionExpr?.(this.activeAction, this._moodStr || '', { clearOverride: true });
     return this.activeAction;
+  }
+
+  setExpression(exprId = 'neutral', holdSec = 0) {
+    this.human?.userData?.exprCtrl?.setExpr?.(exprId, holdSec);
+  }
+
+  setTalking(active = false) {
+    this.human?.userData?.exprCtrl?.setTalking?.(Boolean(active));
+  }
+
+  setFaceDNA(dna, opts = null) {
+    this.human?.userData?.exprCtrl?.setFaceDNA?.(dna, opts);
+  }
+
+  getFaceDNA() {
+    return this.human?.userData?.exprCtrl?.getFaceDNA?.() || null;
+  }
+
+  setMood(moodStr = '') {
+    this._moodStr = String(moodStr || '');
+    this.human?.userData?.exprCtrl?.setActionExpr?.(this.activeAction, this._moodStr);
+  }
+
+  getExpressionState() {
+    const st = this.human?.userData?.exprCtrl?.getState?.() || { expr: 'neutral', baseExpr: 'neutral', blinking: false };
+    return { action: this.activeAction || '', mood: this._moodStr || '', ...st };
   }
 
   setWishLanternTracker(tracker) {
@@ -6301,6 +8182,7 @@ export class PlayerController {
     this.activeAction = '';
     this.actionTime = 0;
     this.actionSeatMode = '';
+    this.human?.userData?.exprCtrl?.setActionExpr?.('', this._moodStr || '');
     if (typeof this.onActionChange === 'function' && !opts?.silentNet) {
       try { this.onActionChange(this.getNetworkAction()); } catch {}
     }
@@ -6337,6 +8219,7 @@ export class PlayerController {
     }
     if (this.flyActive) return 'fly';
     if (this.isSeatedOnBench() && this.benchSeat?.seatId) return this.benchSeat.seatId;
+    if (this.customSpotPose?.networkAction) return this.customSpotPose.networkAction;
     const act = this.getAction();
     if (act) return act;
     if (this.skating) return 'skate';
@@ -6593,6 +8476,8 @@ export class PlayerController {
     if (Number.isFinite(yaw)) {
       this.facingYaw = yaw;
     }
+    this._vehMoveX = Math.sin(this.facingYaw);
+    this._vehMoveZ = Math.cos(this.facingYaw);
 
     if (ctrl.isCar) {
       this.human.visible = false;
@@ -6623,7 +8508,7 @@ export class PlayerController {
       ctrl.group.rotation.set(0, this.facingYaw, 0);
     } else {
       this.human.visible = true;
-      if (this.silhouette) this.silhouette.visible = true;
+      if (this.silhouette) this.silhouette.visible = !this._fpHeadHidden && !this._indoorSuppressSil;
       this.human.rotation.order = 'YXZ';
       if (this.silhouette) this.silhouette.rotation.order = 'YXZ';
 
@@ -6970,6 +8855,16 @@ export class PlayerController {
     this._noseCoverActive = !!active;
   }
 
+  playEmojiPose(kind, durSec = 1.15) {
+    if (!kind) return;
+    const d = Math.max(0.5, Math.min(1.9, Number(durSec) || 1.15));
+    this._emojiPoseKind = String(kind);
+    this._emojiPoseDur = d;
+    this._emojiPoseTimer = d;
+    const mappedExpr = mapEmojiPoseToExpr(kind);
+    if (mappedExpr) this.human?.userData?.exprCtrl?.setExpr?.(mappedExpr, Math.max(d, 1.35));
+  }
+
   setFlyActive(on) {
     const want = !!on;
     if (want === this.flyActive) return;
@@ -7200,6 +9095,97 @@ export class PlayerController {
     return false;
   }
 
+  _tryUnstickFromCollider(refY = this.position.y, allowWideSearch = false) {
+    const px = this.position.x;
+    const pz = this.position.z;
+    const inInterior = this._inExtraBounds(px, pz);
+    const rCheck = inInterior ? 0.18 : 0.24;
+    const rSafe = 0.34;
+    const maxDy = inInterior ? 0.50 : 0.85;
+    const lastDry = this._lastDryPos;
+    const useDryBias = !!(lastDry && Math.hypot(lastDry.x - px, lastDry.z - pz) <= 6.0 && Math.abs(lastDry.y - refY) <= maxDy);
+
+    const evalCand = (tx, tz, stepDy = maxDy) => {
+      if (!this._inAnyBounds(tx, tz)) return null;
+      if (inInterior && !this._inExtraBounds(tx, tz)) return null;
+      if (this._blocked(tx, tz, refY, 0.32)) return null;
+      const tGy = this.getGroundY ? this.getGroundY(tx, tz, refY) : refY;
+      if (!Number.isFinite(tGy)) return null;
+      if (Math.abs(tGy - refY) > stepDy) return null;
+      if (refY >= -0.15 && tGy < -0.15) return null;
+      if (this._blocked(tx, tz, tGy, 0.32)) return null;
+      return tGy;
+    };
+
+    // ① 优先对命中的静态 AABB 碰撞盒计算最小穿透轴向推离点（解决细墙/护栏内嵌卡死）
+    const CS = this._colliderCell;
+    const x0 = Math.floor((px - rCheck) / CS), x1 = Math.floor((px + rCheck) / CS);
+    const z0 = Math.floor((pz - rCheck) / CS), z1 = Math.floor((pz + rCheck) / CS);
+    const seen = new Set();
+    const axisCands = [];
+    for (let gx = x0; gx <= x1; gx++) {
+      for (let gz = z0; gz <= z1; gz++) {
+        const bucket = this._colliderGrid.get((gx << 16) ^ (gz & 0xffff));
+        if (!bucket) continue;
+        for (let i = 0; i < bucket.length; i++) {
+          const c = bucket[i];
+          if (c._carDisabled || seen.has(c)) continue;
+          seen.add(c);
+          if (px + rCheck > c.minX && px - rCheck < c.maxX && pz + rCheck > c.minZ && pz - rCheck < c.maxZ) {
+            const pts = [
+              [c.minX - rSafe, pz],
+              [c.maxX + rSafe, pz],
+              [px, c.minZ - rSafe],
+              [px, c.maxZ + rSafe],
+            ];
+            for (let k = 0; k < pts.length; k++) {
+              const tx = pts[k][0], tz = pts[k][1];
+              const dist = Math.hypot(tx - px, tz - pz);
+              if (dist > 3.5) continue;
+              const score = dist + (useDryBias ? 0.35 * Math.hypot(tx - lastDry.x, tz - lastDry.z) : 0);
+              axisCands.push({ tx, tz, score });
+            }
+          }
+        }
+      }
+    }
+    if (axisCands.length > 0) {
+      axisCands.sort((a, b) => a.score - b.score);
+      for (let i = 0; i < axisCands.length; i++) {
+        const c = axisCands[i];
+        const tGy = evalCand(c.tx, c.tz);
+        if (tGy !== null) {
+          this.position.set(c.tx, tGy, c.tz);
+          return true;
+        }
+      }
+    }
+
+    // ② 短距 16 方向径向搜索（兜底复合墙角与 isBlockedExtra 结构护栏内嵌）
+    const radii = allowWideSearch
+      ? (inInterior ? [0.35, 0.65, 1.0, 1.35] : [0.35, 0.65, 1.0, 1.45, 2.0, 2.8, 4.0, 5.5, 7.5])
+      : (inInterior ? [0.35, 0.65, 1.0, 1.35] : [0.35, 0.65, 1.0, 1.45, 2.0]);
+    for (let ri = 0; ri < radii.length; ri++) {
+      const rad = radii[ri];
+      const stepDy = rad > 2.2 ? Math.max(maxDy, 1.2) : maxDy;
+      let best = null;
+      for (let a = 0; a < 16; a++) {
+        const ang = (a / 16) * Math.PI * 2;
+        const tx = px + Math.cos(ang) * rad;
+        const tz = pz + Math.sin(ang) * rad;
+        const tGy = evalCand(tx, tz, stepDy);
+        if (tGy === null) continue;
+        const score = rad + (useDryBias ? 0.35 * Math.hypot(tx - lastDry.x, tz - lastDry.z) : 0);
+        if (!best || score < best.score) best = { tx, tz, tGy, score };
+      }
+      if (best) {
+        this.position.set(best.tx, best.tGy, best.tz);
+        return true;
+      }
+    }
+    return false;
+  }
+
   jump() {
     if (this.qteLocked || this.patrolLocked || this.isWishLocked() || this.vehicle || this.flyActive || this.carryRole === 'partner') return false;
     // 冰面滑冰一段跳：保留优雅 360° 花滑转体；空中再次按下同样支持衔接克制二段跳
@@ -7401,7 +9387,9 @@ export class PlayerController {
   }
 
   triggerSnowHit(sec = 2.6) {
-    this._snowHitTimer = Math.max(this._snowHitTimer || 0, Math.max(0.4, Number(sec) || 2.6));
+    const dur = Math.max(0.4, Number(sec) || 2.6);
+    this._snowHitTimer = Math.max(this._snowHitTimer || 0, dur);
+    this.human?.userData?.exprCtrl?.setExpr?.('dizzy', Math.min(dur, 2.2));
   }
 
   triggerCallReactOverlay(charged = false, sec = 0.95) {
@@ -7409,6 +9397,7 @@ export class PlayerController {
     this._callReactDur = dur;
     this._callReactTimer = dur;
     this._callReactCharged = !!charged;
+    this.human?.userData?.exprCtrl?.setExpr?.(charged ? 'surprised' : 'cheer', Math.max(dur, 1.15));
   }
 
   update(dt, keys, camera) {
@@ -7423,6 +9412,10 @@ export class PlayerController {
     if (this._callReactTimer > 0) {
       this._callReactTimer = Math.max(0, this._callReactTimer - dt);
     }
+    if (this._emojiPoseTimer > 0) {
+      this._emojiPoseTimer = Math.max(0, this._emojiPoseTimer - dt);
+      if (this._emojiPoseTimer <= 0) this._emojiPoseKind = '';
+    }
     if (this._wishLockTimer > 0) {
       this._wishLockTimer = Math.max(0, this._wishLockTimer - dt);
     }
@@ -7433,21 +9426,41 @@ export class PlayerController {
       this._noseCoverT = (this._noseCoverT || 0) + Math.min(0.08, Math.max(0, dt || 0));
     }
     if (this.qteLocked) {
-      updateAllCampus3DEmotes(camera, dt, this);
+      if (this.silhouette && (this._fpHeadHidden || this._indoorSuppressSil)) {
+      this.silhouette.visible = false;
+    }
+    updateAllCampus3DEmotes(camera, dt, this);
       return;
     }
     if (this.carryRole === 'partner') {
       this.isMoving = false;
       this._curSpeed = 0;
-      updateAllCampus3DEmotes(camera, dt, this);
+      if (this.silhouette && (this._fpHeadHidden || this._indoorSuppressSil)) {
+      this.silhouette.visible = false;
+    }
+    updateAllCampus3DEmotes(camera, dt, this);
       return;
     }
 
+    const useFpBasis = Boolean(
+      this.firstPersonMode &&
+      Number.isFinite(this.firstPersonYaw) &&
+      !this.vehicle &&
+      !this.flyActive &&
+      !this.skating &&
+      !this.patrolLocked &&
+      !(this.isSeatedOnBench && this.isSeatedOnBench()) &&
+      !(this.isWishLocked && this.isWishLocked())
+    );
     const camForward = this._camForward || (this._camForward = new THREE.Vector3());
-    camera.getWorldDirection(camForward);
-    camForward.y = 0;
-    if (camForward.lengthSq() < 1e-4) camForward.set(0, 0, -1);
-    camForward.normalize();
+    if (useFpBasis) {
+      camForward.set(Math.sin(this.firstPersonYaw), 0, Math.cos(this.firstPersonYaw));
+    } else {
+      camera.getWorldDirection(camForward);
+      camForward.y = 0;
+      if (camForward.lengthSq() < 1e-4) camForward.set(0, 0, -1);
+      camForward.normalize();
+    }
     const camRight = (this._camRight || (this._camRight = new THREE.Vector3())).set(-camForward.z, 0, camForward.x);
 
     let mx = 0, mz = 0;
@@ -7466,7 +9479,7 @@ export class PlayerController {
     }
     let usingGoal = false;
     let goalDist = Infinity;
-    let arriveRadius = 0.32;
+    let arriveRadius = (!this.vehicle && this.moveGoal && this.moveGoal.arriveRadius > 0) ? this.moveGoal.arriveRadius : 0.32;
     if (this.vehicle) {
       if (this.vehicle.isCar) {
         const cMeta = this.vehicle.carMeta || getCarKindMeta(this.vehicle.carKind);
@@ -7478,9 +9491,18 @@ export class PlayerController {
     if (len > 0.01) {
       if (this.moveGoal) this.clearMoveGoal();
     } else if (this.moveGoal) {
-      const gx = this.moveGoal.x - this.position.x;
-      const gz = this.moveGoal.z - this.position.z;
+      let gx = this.moveGoal.x - this.position.x;
+      let gz = this.moveGoal.z - this.position.z;
       goalDist = Math.hypot(gx, gz);
+      // 连续路点无缝过弯：抵达当前转角时若有下一路点 nextGoal，直接平滑接力绝不停顿归零速度
+      if (goalDist <= Math.max(arriveRadius, this.moveGoal.nextGoal ? 0.36 : 0) && this.moveGoal.nextGoal) {
+        this.moveGoal.x = this.moveGoal.nextGoal.x;
+        this.moveGoal.z = this.moveGoal.nextGoal.z;
+        this.moveGoal.nextGoal = null;
+        gx = this.moveGoal.x - this.position.x;
+        gz = this.moveGoal.z - this.position.z;
+        goalDist = Math.hypot(gx, gz);
+      }
       if (goalDist <= arriveRadius) {
         this.clearMoveGoal();
       } else {
@@ -7508,7 +9530,10 @@ export class PlayerController {
     if (this.handHoldFollower && !this.hasMoveInput) {
       this.isMoving = false;
       this._curSpeed = 0;
-      updateAllCampus3DEmotes(camera, dt, this);
+      if (this.silhouette && (this._fpHeadHidden || this._indoorSuppressSil)) {
+      this.silhouette.visible = false;
+    }
+    updateAllCampus3DEmotes(camera, dt, this);
       return;
     }
 
@@ -7526,7 +9551,10 @@ export class PlayerController {
         this.isMoving = false;
         this._curSpeed = 0;
         this._signedVel = 0;
-        updateAllCampus3DEmotes(camera, dt, this);
+        if (this.silhouette && (this._fpHeadHidden || this._indoorSuppressSil)) {
+      this.silhouette.visible = false;
+    }
+    updateAllCampus3DEmotes(camera, dt, this);
         return;
       }
 
@@ -7548,6 +9576,9 @@ export class PlayerController {
         }
       }
       const useChaseInput = !!(this.vehicleChaseMode && !usingGoal);
+      const joyVehScale = (usingTouchJoy && !isSprinting)
+        ? THREE.MathUtils.lerp(0.38, 1.0, Math.pow(THREE.MathUtils.clamp(this.touchJoy.mag, 0, 1), 0.85))
+        : 1.0;
 
       if (v.isCar) {
         const meta = v.carMeta || getCarKindMeta(v.carKind);
@@ -7557,7 +9588,7 @@ export class PlayerController {
         const baseVehTarget = isSprinting ? boostSpeed : cruiseSpeed;
         const targetSpeed = (useChaseInput && throttleFwd > 0 && throttleFwd < 0.98)
           ? baseVehTarget * THREE.MathUtils.lerp(0.38, 1.0, throttleFwd)
-          : baseVehTarget;
+          : baseVehTarget * (useChaseInput ? 1.0 : joyVehScale);
 
         const prevSigned = this._signedVel;
         const prevSpeed = this._curSpeed;
@@ -7619,87 +9650,48 @@ export class PlayerController {
           let angleDiff = targetYaw - this.facingYaw;
           while (angleDiff > Math.PI) angleDiff -= Math.PI * 2;
           while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
-          const absAng = Math.abs(angleDiff);
 
-          let useReverse = false;
-          if (usingGoal && this.moveGoal) {
-            const gMode = this.moveGoal.mode;
-            if (gMode === 'rev') {
-              useReverse = absAng > 1.35;
-              if (!useReverse) this.moveGoal.mode = 'fwd';
-            } else if (gMode === 'fwd') {
-              useReverse = absAng > 2.35 && goalDist < 9.5 && this._curSpeed < 5.5;
-              if (useReverse) this.moveGoal.mode = 'rev';
-            } else {
-              useReverse = absAng > 2.15 && (goalDist < 12.0 || this._curSpeed < 5.5);
-              this.moveGoal.mode = useReverse ? 'rev' : 'fwd';
-            }
-          } else {
-            useReverse = absAng > 2.25 && this._curSpeed < 7.5;
-          }
-
-          // 鼠标点地目标专用：按剩余距离做平方根制动减速 + 按航向角偏差与转弯半径限速，彻底杜绝近距绕圈打转
-          let goalSpeedCap = targetSpeed;
+          // 鼠标点地目标专用：按剩余距离做平方根制动减速，杜绝近距冲过头绕圈
+          let effTarget = targetSpeed;
           if (usingGoal) {
             const remDist = Math.max(0, goalDist - arriveRadius * 0.5);
-            const approachCap = Math.max(2.0, Math.sqrt(2 * 6.5 * remDist));
-            goalSpeedCap = Math.min(goalSpeedCap, approachCap);
-            const headingErr = useReverse ? Math.max(0, Math.PI - absAng) : absAng;
-            if (headingErr > 0.22) {
-              const alignScale = THREE.MathUtils.clamp(Math.cos(headingErr * 0.78), 0.20, 1.0);
-              const turnCircleCap = Math.max(1.8, goalDist * meta.turnRate * 0.36 * alignScale);
-              goalSpeedCap = Math.min(goalSpeedCap, turnCircleCap);
+            effTarget = Math.min(effTarget, Math.max(2.0, Math.sqrt(2 * 9.5 * remDist)));
+          }
+
+          // 大角度急反打方向时短暂降速再回提，兼顾跟手性与转向自然度
+          if (!usingGoal && this._curSpeed > 8.5) {
+            const turnDot = wantX * this._vehMoveX + wantZ * this._vehMoveZ;
+            if (turnDot < -0.25) {
+              this._curSpeed = Math.max(8.5, this._curSpeed * 0.45);
+              braking = true;
             }
           }
 
-          if (useReverse) {
-            reversing = true;
-            const revTarget = Math.min(goalSpeedCap, 10.5);
-            const revRate = (usingGoal && revTarget < this._curSpeed) ? 14.5 : 6.5;
-            if (this._curSpeed < 0.01) this._curSpeed = Math.min(revTarget, 4.0);
-            else this._curSpeed += (revTarget - this._curSpeed) * (1 - Math.exp(-revRate * dt));
-            const revYaw = targetYaw + Math.PI;
-            const nextYaw = smoothYaw(this.facingYaw, revYaw, dt * (meta.turnRate * 0.85));
-            let dYaw = nextYaw - this.facingYaw;
-            while (dYaw > Math.PI) dYaw -= Math.PI * 2;
-            while (dYaw < -Math.PI) dYaw += Math.PI * 2;
-            yawRate = dYaw / Math.max(dt, 1e-4);
-            steerTarget = THREE.MathUtils.clamp(-dYaw * 6.5, -0.45, 0.45);
-            this.facingYaw = nextYaw;
-            moveDirX = wantX;
-            moveDirZ = wantZ;
-            this._signedVel = -this._curSpeed;
+          const spdRate = (usingGoal && effTarget < this._curSpeed) ? 16.0 : 12.0;
+          if (this._curSpeed < 0.01) {
+            this._curSpeed = Math.min(effTarget, 7.5);
           } else {
-            const effTarget = goalSpeedCap;
-            const spdRate = (usingGoal && effTarget < this._curSpeed) ? 14.5 : 5.8;
-            if (this._curSpeed < 0.01) {
-              this._curSpeed = Math.min(effTarget, 4.8);
-            } else {
-              this._curSpeed += (effTarget - this._curSpeed) * (1 - Math.exp(-spdRate * dt));
-            }
-            const turnBoost = usingGoal
-              ? (absAng > 0.65 ? 1.35 : 1.05)
-              : (absAng > 1.0 ? 1.25 : 1.0);
-            const nextYaw = smoothYaw(this.facingYaw, targetYaw, dt * meta.turnRate * turnBoost);
-            let dYaw = nextYaw - this.facingYaw;
-            while (dYaw > Math.PI) dYaw -= Math.PI * 2;
-            while (dYaw < -Math.PI) dYaw += Math.PI * 2;
-            yawRate = dYaw / Math.max(dt, 1e-4);
-            steerTarget = THREE.MathUtils.clamp(angleDiff * 0.65, -0.46, 0.46);
-            this.facingYaw = nextYaw;
-            const headBlend = usingGoal
-              ? (absAng < 0.45 ? 0.55 : 0.78)
-              : (absAng < 0.55 ? 0.85 : 0.68);
-            moveDirX = Math.sin(this.facingYaw) * headBlend + wantX * (1 - headBlend);
-            moveDirZ = Math.cos(this.facingYaw) * headBlend + wantZ * (1 - headBlend);
-            const mLen = Math.hypot(moveDirX, moveDirZ) || 1;
-            moveDirX /= mLen;
-            moveDirZ /= mLen;
-            this._signedVel = this._curSpeed;
+            this._curSpeed += (effTarget - this._curSpeed) * (1 - Math.exp(-spdRate * dt));
           }
+          const nextYaw = smoothYaw(this.facingYaw, targetYaw, 1 - Math.exp(-13.5 * dt));
+          let dYaw = nextYaw - this.facingYaw;
+          while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+          while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+          yawRate = dYaw / Math.max(dt, 1e-4);
+          steerTarget = THREE.MathUtils.clamp(angleDiff * 0.72, -0.46, 0.46);
+          this.facingYaw = nextYaw;
+          // 与步行一致：位移严格朝向相机/摇杆输入方向，不沿旧车头弧线甩尾，也不自动切倒车
+          moveDirX = wantX;
+          moveDirZ = wantZ;
+          this._vehMoveX = wantX;
+          this._vehMoveZ = wantZ;
+          this._signedVel = this._curSpeed;
         } else {
-          this._curSpeed *= Math.exp(-6.5 * dt);
-          if (this._curSpeed < 0.30) this._curSpeed = 0;
+          // 松键干脆刹停并沿最后行驶方向收尾，避免拖沓滑行或朝向乱窜
+          moveDirX = this._vehMoveX;
+          moveDirZ = this._vehMoveZ;
+          this._curSpeed *= Math.exp(-26 * dt);
+          if (this._curSpeed < 0.35) this._curSpeed = 0;
           this._signedVel = this._curSpeed;
         }
 
@@ -7746,11 +9738,15 @@ export class PlayerController {
             } else if (!this.isMoving) {
               this._curSpeed = 0;
               this._signedVel = 0;
+            } else {
+              this._curSpeed *= Math.exp(-16 * dt);
+              if (this._curSpeed < 0.25) this._curSpeed = 0;
+              this._signedVel = this._signedVel < 0 ? -this._curSpeed : this._curSpeed;
             }
           } else if (usingGoal && this.moveGoal) {
             this._goalStuckTimer = 0;
             const newDist = Math.hypot(this.moveGoal.x - this.position.x, this.moveGoal.z - this.position.z);
-            if (newDist <= arriveRadius) {
+            if (newDist <= arriveRadius && !this.moveGoal.nextGoal) {
               this.clearMoveGoal();
             } else if (newDist < (this.moveGoal.bestDist ?? Infinity) - 0.08) {
               this.moveGoal.bestDist = newDist;
@@ -7778,17 +9774,27 @@ export class PlayerController {
         v.ctrl.group.rotation.set(0, this.facingYaw, 0);
         if (this.human.visible) this.human.visible = false;
         if (this.silhouette && this.silhouette.visible) this.silhouette.visible = false;
-        updateAllCampus3DEmotes(camera, dt, this);
+        if (this.silhouette && (this._fpHeadHidden || this._indoorSuppressSil)) {
+      this.silhouette.visible = false;
+    }
+    updateAllCampus3DEmotes(camera, dt, this);
         return;
       }
 
-      // 自行车 / 电瓶车 / 执勤电摩独立物理速度段（不受步行档缩放，层级分明：自行车 14.5/19.5 < 电瓶车 21.5/28.0 < 执勤电摩 23.0/30.0 < 汽车 29~42.5）
-      const cruiseSpeed = v.isScooter ? (v.policeLivery ? 23.0 : 21.5) : 14.5;
-      const boostSpeed = v.isScooter ? (v.policeLivery ? 30.0 : 28.0) : 19.5;
-      const baseBikeTarget = isSprinting ? boostSpeed : cruiseSpeed;
+      // 自行车 / 电动滑板车 / 电瓶车 / 执勤电摩独立物理速度段（不受步行档缩放，层级分明：自行车 14.5/19.5 < 滑板车 19/24 < 电瓶车 21.5/28.0 < 执勤电摩 23.0/30.0 < 汽车 29~42.5）
+      const cruiseSpeed = Number.isFinite(v.cruiseSpeed)
+        ? v.cruiseSpeed
+        : (v.isKickScooter ? 19.0 : (v.isScooter ? (v.policeLivery ? 23.0 : 21.5) : 14.5));
+      const boostSpeed = Number.isFinite(v.maxSpeed)
+        ? v.maxSpeed
+        : (v.isKickScooter ? 24.0 : (v.isScooter ? (v.policeLivery ? 30.0 : 28.0) : 19.5));
+      const isObserveAutoGoal = !!(usingGoal && this.moveGoal?.observeAuto && Number.isFinite(this.moveGoal.speed) && this.moveGoal.speed > 0);
+      const baseBikeTarget = isObserveAutoGoal
+        ? THREE.MathUtils.clamp(this.moveGoal.speed, 0.4, boostSpeed)
+        : (isSprinting ? boostSpeed : cruiseSpeed);
       const targetSpeed = (useChaseInput && throttleFwd > 0 && throttleFwd < 0.98)
         ? baseBikeTarget * THREE.MathUtils.lerp(0.40, 1.0, throttleFwd)
-        : baseBikeTarget;
+        : baseBikeTarget * ((useChaseInput || isObserveAutoGoal) ? 1.0 : joyVehScale);
 
       let dirX = Math.sin(this.facingYaw);
       let dirZ = Math.cos(this.facingYaw);
@@ -7831,23 +9837,33 @@ export class PlayerController {
         dirX = Math.sin(this.facingYaw) * sign;
         dirZ = Math.cos(this.facingYaw) * sign;
       } else if (this.isMoving) {
+        dirX = mx / len;
+        dirZ = mz / len;
         let bikeTarget = targetSpeed;
         if (usingGoal) {
           const remDist = Math.max(0, goalDist - arriveRadius * 0.5);
-          bikeTarget = Math.min(bikeTarget, Math.max(2.0, Math.sqrt(2 * 8.0 * remDist)));
+          const minApproach = isObserveAutoGoal ? Math.min(1.2, bikeTarget) : 2.0;
+          bikeTarget = Math.min(bikeTarget, Math.max(minApproach, Math.sqrt(2 * 10.5 * remDist)));
         }
-        const accelRate = (usingGoal && bikeTarget < this._curSpeed) ? 14.0 : (v.isKickScooter ? 11.5 : (v.isScooter ? 10.5 : 7.6));
+        if (!usingGoal && this._curSpeed > 6.5) {
+          const turnDot = dirX * this._vehMoveX + dirZ * this._vehMoveZ;
+          if (turnDot < -0.25) {
+            this._curSpeed = Math.max(6.5, this._curSpeed * 0.50);
+          }
+        }
+        const accelRate = (usingGoal && bikeTarget < this._curSpeed) ? 16.0 : (isObserveAutoGoal ? 8.5 : 13.5);
         if (this._curSpeed < 0.01) {
-          this._curSpeed = Math.min(bikeTarget, v.isKickScooter ? 7.2 : (v.isScooter ? 6.8 : 4.8));
+          this._curSpeed = isObserveAutoGoal
+            ? Math.min(bikeTarget, 1.8)
+            : Math.min(bikeTarget, v.isKickScooter ? 8.0 : (v.isScooter ? 8.2 : 6.4));
         } else {
           this._curSpeed += (bikeTarget - this._curSpeed) * (1 - Math.exp(-accelRate * dt));
         }
         this._signedVel = this._curSpeed;
-        dirX = mx / len;
-        dirZ = mz / len;
+        this._vehMoveX = dirX;
+        this._vehMoveZ = dirZ;
         const targetYaw = Math.atan2(dirX, dirZ);
-        const turnRate = v.isKickScooter ? 12.0 : (v.isScooter ? 9.5 : 10.5);
-        const nextYaw = smoothYaw(this.facingYaw, targetYaw, dt * turnRate);
+        const nextYaw = smoothYaw(this.facingYaw, targetYaw, 1 - Math.exp(-14.5 * dt));
         let dYaw = nextYaw - this.facingYaw;
         while (dYaw > Math.PI) dYaw -= Math.PI * 2;
         while (dYaw < -Math.PI) dYaw += Math.PI * 2;
@@ -7855,8 +9871,10 @@ export class PlayerController {
         targetLean = THREE.MathUtils.clamp(-yawRate * 0.045, -0.22, 0.22) * Math.min(1, this._curSpeed / 6.5);
         this.facingYaw = nextYaw;
       } else {
-        this._curSpeed *= Math.exp(-9.5 * dt);
-        if (this._curSpeed < 0.28) this._curSpeed = 0;
+        dirX = this._vehMoveX;
+        dirZ = this._vehMoveZ;
+        this._curSpeed *= Math.exp(-28 * dt);
+        if (this._curSpeed < 0.30) this._curSpeed = 0;
         this._signedVel = this._curSpeed;
       }
 
@@ -7871,10 +9889,29 @@ export class PlayerController {
         const stepX = (dirX * totalDist) / subSteps;
         const stepZ = (dirZ * totalDist) / subSteps;
         for (let s = 0; s < subSteps; s++) {
-          const nx = this.position.x + stepX;
-          if (!this._blocked(nx, this.position.z)) this.position.x = nx;
-          const nz = this.position.z + stepZ;
+          const beforeSX = this.position.x;
+          const beforeSZ = this.position.z;
+          const nx = beforeSX + stepX;
+          if (!this._blocked(nx, beforeSZ)) this.position.x = nx;
+          const nz = beforeSZ + stepZ;
           if (!this._blocked(this.position.x, nz)) this.position.z = nz;
+          // 观察模式 AI 骑行擦边绕行护栏：遇偶发路缘/停放单车轻柔侧滑绕行，杜绝原地卡死再被远端拉回
+          if (usingGoal && this.moveGoal?.observeAuto && Math.hypot(this.position.x - beforeSX, this.position.z - beforeSZ) < Math.hypot(stepX, stepZ) * 0.25) {
+            const latX = -dirZ;
+            const latZ = dirX;
+            const stepMag = Math.max(0.08, Math.hypot(stepX, stepZ));
+            const sideSign = this._obsSkirtSign || 1;
+            for (const sgn of [sideSign, -sideSign]) {
+              const tryX = beforeSX + latX * sgn * stepMag * 0.9;
+              const tryZ = beforeSZ + latZ * sgn * stepMag * 0.9;
+              if (!this._blocked(tryX, tryZ)) {
+                this.position.x = tryX;
+                this.position.z = tryZ;
+                this._obsSkirtSign = sgn;
+                break;
+              }
+            }
+          }
         }
         const dx = this.position.x - prevX;
         const dz = this.position.z - prevZ;
@@ -7894,12 +9931,24 @@ export class PlayerController {
           } else if (!this.isMoving) {
             this._curSpeed = 0;
             this._signedVel = 0;
+          } else {
+            this._curSpeed *= Math.exp(-16 * dt);
+            if (this._curSpeed < 0.25) this._curSpeed = 0;
+            this._signedVel = this._signedVel < 0 ? -this._curSpeed : this._curSpeed;
           }
         } else if (usingGoal && this.moveGoal) {
           this._goalStuckTimer = 0;
           const newDist = Math.hypot(this.moveGoal.x - this.position.x, this.moveGoal.z - this.position.z);
           if (newDist <= arriveRadius) {
-            this.clearMoveGoal();
+            if (this.moveGoal.nextGoal) {
+              this.moveGoal.x = this.moveGoal.nextGoal.x;
+              this.moveGoal.z = this.moveGoal.nextGoal.z;
+              this.moveGoal.nextGoal = null;
+              this.moveGoal.bestDist = Infinity;
+              this.moveGoal.noProgressTimer = 0;
+            } else {
+              this.clearMoveGoal();
+            }
           } else if (newDist < (this.moveGoal.bestDist ?? Infinity) - 0.08) {
             this.moveGoal.bestDist = newDist;
             this.moveGoal.noProgressTimer = 0;
@@ -7941,7 +9990,10 @@ export class PlayerController {
           applyRidePose(sLimbs, v.isScooter, v.crankPhase, speedRatio, { steerLean: v.steerLean, isKickScooter: !!v.isKickScooter, isSilhouette: true });
         }
       }
-      updateAllCampus3DEmotes(camera, dt, this);
+      if (this.silhouette && (this._fpHeadHidden || this._indoorSuppressSil)) {
+      this.silhouette.visible = false;
+    }
+    updateAllCampus3DEmotes(camera, dt, this);
       return;
     }
 
@@ -7949,7 +10001,12 @@ export class PlayerController {
     const joyWalkScale = (usingTouchJoy && !effSprint)
       ? THREE.MathUtils.lerp(0.38, 1.0, Math.pow(THREE.MathUtils.clamp(this.touchJoy.mag, 0, 1), 0.85))
       : 1.0;
-    const targetSpeed = (effSprint ? this.runSpeed : this.walkSpeed) * joyWalkScale;
+    const goalSpeedOverride = (usingGoal && !effSprint && this.moveGoal && this.moveGoal.speed > 0)
+      ? this.moveGoal.speed
+      : 0;
+    const targetSpeed = goalSpeedOverride > 0
+      ? goalSpeedOverride
+      : ((effSprint ? this.runSpeed : this.walkSpeed) * joyWalkScale);
 
     // 1) 吸烟 10s / 昏倒 5s 动作锁定期间：禁止移动与起跳，仅完成自然重力落体并播放姿态
     if (this.patrolLocked) {
@@ -7990,7 +10047,10 @@ export class PlayerController {
         const sLimbs = this.silhouette.userData.limbs;
         if (sLimbs) applyActionPose(sLimbs, lockAct, this.actionTime, { seatMode: this.actionSeatMode, isSilhouette: true });
       }
-      updateAllCampus3DEmotes(camera, dt, this);
+      if (this.silhouette && (this._fpHeadHidden || this._indoorSuppressSil)) {
+      this.silhouette.visible = false;
+    }
+    updateAllCampus3DEmotes(camera, dt, this);
       return;
     }
 
@@ -8052,7 +10112,10 @@ export class PlayerController {
         if (typeof this.onActionChange === 'function') {
           try { this.onActionChange(this.getNetworkAction()); } catch {}
         }
-        updateAllCampus3DEmotes(camera, dt, this);
+        if (this.silhouette && (this._fpHeadHidden || this._indoorSuppressSil)) {
+      this.silhouette.visible = false;
+    }
+    updateAllCampus3DEmotes(camera, dt, this);
         return;
       }
 
@@ -8072,7 +10135,10 @@ export class PlayerController {
           if (this.carryRole === 'leader') applyHandHoldOverlay(sLimbs, 'leader', true);
         }
       }
-      updateAllCampus3DEmotes(camera, dt, this);
+      if (this.silhouette && (this._fpHeadHidden || this._indoorSuppressSil)) {
+      this.silhouette.visible = false;
+    }
+    updateAllCampus3DEmotes(camera, dt, this);
       return;
     }
 
@@ -8092,7 +10158,10 @@ export class PlayerController {
         if (typeof sp.onUpdate === 'function') {
           try { sp.onUpdate(this, dt); } catch {}
         }
-        updateAllCampus3DEmotes(camera, dt, this);
+        if (this.silhouette && (this._fpHeadHidden || this._indoorSuppressSil)) {
+      this.silhouette.visible = false;
+    }
+    updateAllCampus3DEmotes(camera, dt, this);
         return;
       }
     }
@@ -8115,7 +10184,8 @@ export class PlayerController {
         this.actionTime += dt;
         const limbs = this.human.userData.limbs;
         setIceSkatesVisible(limbs, false);
-        applyActionPose(limbs, 'sit', this.actionTime, { seatMode: 'bench', isSilhouette: false });
+        const activeBenchMode = this.actionSeatMode || 'bench';
+        applyActionPose(limbs, 'sit', this.actionTime, { seatMode: activeBenchMode, isSilhouette: false });
         if (this.carryRole === 'leader') applyHandHoldOverlay(limbs, 'leader', false);
         else if (this._holdingNoSmokeSign) applyHoldNoSmokeSignOverlay(limbs);
         if (this._snowHitTimer > 0) applySnowHitOverlay(limbs, this._snowHitTimer, 2.6, false);
@@ -8125,12 +10195,15 @@ export class PlayerController {
           this.silhouette.rotation.set(0, this.facingYaw, 0);
           const sLimbs = this.silhouette.userData.limbs;
           if (sLimbs) {
-            applyActionPose(sLimbs, 'sit', this.actionTime, { seatMode: 'bench', isSilhouette: true });
+            applyActionPose(sLimbs, 'sit', this.actionTime, { seatMode: activeBenchMode, isSilhouette: true });
             if (this.carryRole === 'leader') applyHandHoldOverlay(sLimbs, 'leader', false);
             else if (this._holdingNoSmokeSign) applyHoldNoSmokeSignOverlay(sLimbs);
           }
         }
-        updateAllCampus3DEmotes(camera, dt, this);
+        if (this.silhouette && (this._fpHeadHidden || this._indoorSuppressSil)) {
+      this.silhouette.visible = false;
+    }
+    updateAllCampus3DEmotes(camera, dt, this);
         return;
       }
     }
@@ -8306,7 +10379,7 @@ export class PlayerController {
         effTargetSpeed = Math.min(targetSpeed, airCap);
       }
       if (this._curSpeed < 0.01) {
-        this._curSpeed = Math.min(effTargetSpeed, this.walkSpeed);
+        this._curSpeed = Math.min(effTargetSpeed, targetSpeed);
       } else {
         this._curSpeed += (effTargetSpeed - this._curSpeed) * (1 - Math.exp(-14 * dt));
       }
@@ -8327,10 +10400,29 @@ export class PlayerController {
       const stepX = (mx * totalDist) / subSteps;
       const stepZ = (mz * totalDist) / subSteps;
       for (let s = 0; s < subSteps; s++) {
-        const nx = this.position.x + stepX;
-        if (this._canMoveHoriz(nx, this.position.z, this.position.y)) this.position.x = nx;
-        const nz = this.position.z + stepZ;
+        const beforeSX = this.position.x;
+        const beforeSZ = this.position.z;
+        const nx = beforeSX + stepX;
+        if (this._canMoveHoriz(nx, beforeSZ, this.position.y)) this.position.x = nx;
+        const nz = beforeSZ + stepZ;
         if (this._canMoveHoriz(this.position.x, nz, this.position.y)) this.position.z = nz;
+        // 观察模式自主漫步安全护栏：若遇偶发动态停靠车辆/单车擦边，轻柔侧滑绕行，杜绝原地蹭碰卡顿
+        if (usingGoal && this.moveGoal?.observeAuto && Math.hypot(this.position.x - beforeSX, this.position.z - beforeSZ) < Math.hypot(stepX, stepZ) * 0.25) {
+          const latX = -mz;
+          const latZ = mx;
+          const stepMag = Math.max(0.08, Math.hypot(stepX, stepZ));
+          const sideSign = this._obsSkirtSign || 1;
+          for (const sgn of [sideSign, -sideSign]) {
+            const tryX = beforeSX + latX * sgn * stepMag * 0.9;
+            const tryZ = beforeSZ + latZ * sgn * stepMag * 0.9;
+            if (this._canMoveHoriz(tryX, tryZ, this.position.y)) {
+              this.position.x = tryX;
+              this.position.z = tryZ;
+              this._obsSkirtSign = sgn;
+              break;
+            }
+          }
+        }
       }
       if (usingGoal) {
         const moved = Math.hypot(this.position.x - prevX, this.position.z - prevZ);
@@ -8346,8 +10438,12 @@ export class PlayerController {
         }
       }
       if (this.isMoving) {
-        this.facingYaw = smoothYaw(this.facingYaw, Math.atan2(mx, mz), dt * 15);
-        const strideMul = THREE.MathUtils.clamp(speed / (effSprint ? 11.5 : 6.4), 0.55, 1.45);
+        if (useFpBasis) {
+          this.facingYaw = this.firstPersonYaw;
+        } else {
+          this.facingYaw = smoothYaw(this.facingYaw, Math.atan2(mx, mz), dt * 15);
+        }
+        const strideMul = THREE.MathUtils.clamp(speed / (effSprint ? 11.5 : 4.2), 0.55, 1.40);
         this.walkPhase += dt * (effSprint ? 13.5 : 9.2) * strideMul;
       }
     } else if (this._airborne && (Math.abs(this._airVelX) > 0.15 || Math.abs(this._airVelZ) > 0.15)) {
@@ -8364,10 +10460,29 @@ export class PlayerController {
       const stepX = (this._airVelX * dt) / subSteps;
       const stepZ = (this._airVelZ * dt) / subSteps;
       for (let s = 0; s < subSteps; s++) {
-        const nx = this.position.x + stepX;
-        if (this._canMoveHoriz(nx, this.position.z, this.position.y)) this.position.x = nx;
-        const nz = this.position.z + stepZ;
+        const beforeSX = this.position.x;
+        const beforeSZ = this.position.z;
+        const nx = beforeSX + stepX;
+        if (this._canMoveHoriz(nx, beforeSZ, this.position.y)) this.position.x = nx;
+        const nz = beforeSZ + stepZ;
         if (this._canMoveHoriz(this.position.x, nz, this.position.y)) this.position.z = nz;
+        // 观察模式自主漫步安全护栏：若遇偶发动态停靠车辆/单车擦边，轻柔侧滑绕行，杜绝原地蹭碰卡顿
+        if (usingGoal && this.moveGoal?.observeAuto && Math.hypot(this.position.x - beforeSX, this.position.z - beforeSZ) < Math.hypot(stepX, stepZ) * 0.25) {
+          const latX = -mz;
+          const latZ = mx;
+          const stepMag = Math.max(0.08, Math.hypot(stepX, stepZ));
+          const sideSign = this._obsSkirtSign || 1;
+          for (const sgn of [sideSign, -sideSign]) {
+            const tryX = beforeSX + latX * sgn * stepMag * 0.9;
+            const tryZ = beforeSZ + latZ * sgn * stepMag * 0.9;
+            if (this._canMoveHoriz(tryX, tryZ, this.position.y)) {
+              this.position.x = tryX;
+              this.position.z = tryZ;
+              this._obsSkirtSign = sgn;
+              break;
+            }
+          }
+        }
       }
       this._curSpeed = Math.hypot(this._airVelX, this._airVelZ);
     } else {
@@ -8378,10 +10493,10 @@ export class PlayerController {
 
     // 地面/天桥/屋顶统一支承物理：允许停留在屋顶；但一旦离开屋顶边缘或处于高于二段跳最高高度（~2.28m）的悬空下落态，立即强制转入缓慢飞行状态，绝不出现自由落体或跳楼交互！
     let { supportY, groundY, isRoof } = this._querySupportY(this.position.x, this.position.z, this.position.y);
-    const HIGH_DROP_AUTO_FLY_H = 2.55;
+    const HIGH_DROP_AUTO_FLY_H = 3.20;
     const dropAboveSupport = this.position.y - supportY;
     const needRoofAutoFly = (this._onRoof || this._jumpStartedOnRoof) && dropAboveSupport > 2.35;
-    const needHighFallAutoFly = dropAboveSupport > HIGH_DROP_AUTO_FLY_H && (this.velY <= 0 || this._jumpCount === 0);
+    const needHighFallAutoFly = !this._flipActive && dropAboveSupport > HIGH_DROP_AUTO_FLY_H && (this.velY <= 0 || this._jumpCount === 0);
     if (
       this.position.x < 1100 &&
       !this.vehicle &&
@@ -8419,7 +10534,10 @@ export class PlayerController {
           if (this.carryRole === 'leader') applyHandHoldOverlay(fsLimbs, 'leader', true);
         }
       }
-      updateAllCampus3DEmotes(camera, dt, this);
+      if (this.silhouette && (this._fpHeadHidden || this._indoorSuppressSil)) {
+      this.silhouette.visible = false;
+    }
+    updateAllCampus3DEmotes(camera, dt, this);
       return;
     }
     // 只要仍处于腾空态（_airborne）就必须完整走完重力落体直至真正触地（position.y <= supportY），
@@ -8482,17 +10600,37 @@ export class PlayerController {
     if (this._landSquash > 0) this._landSquash = Math.max(0, this._landSquash - dt);
     this.jumpY = Math.max(0, this.position.y - supportY);
 
-    // 记录安全干地坐标；若非下雪/未结冰时通过二段跳/飞行落入禁入水面，立即温和送回岸边，杜绝水面站立或滑冰
-    if (!this._airborne && !this.flyActive && !this._onRoof && !this.vehicle) {
+    // 记录安全干地坐标；若非下雪/未结冰时通过二段跳/飞行落入禁入水面，立即温和送回岸边；若落入静态碰撞盒或护栏内部，自动沿最小穿透轴推离或回退至安全干地
+    if (!this._airborne && !this.flyActive && !this._onRoof && !this.vehicle && this.carryRole !== 'partner') {
       const standingOnIce = !!(this.isOnFrozenIce && this.isOnFrozenIce(this.position.x, this.position.z, this.position.y));
       if (!standingOnIce) {
-        const centerBlocked = !!(this.isBlockedExtra && this.isBlockedExtra(this.position.x, this.position.z, 0.08, this.position.y));
-        if (centerBlocked) {
+        const inInteriorNow = this._inExtraBounds(this.position.x, this.position.z);
+        const curGroundNow = this.getGroundY ? this.getGroundY(this.position.x, this.position.z, this.position.y) : this.position.y;
+        const centerExtraBlocked = !!(this.isBlockedExtra && this.isBlockedExtra(this.position.x, this.position.z, 0.08, this.position.y));
+        if (centerExtraBlocked && curGroundNow < -0.15 && !inInteriorNow) {
           if (typeof this.onLandedBlockedWater === 'function') {
             try { this.onLandedBlockedWater(this.position.x, this.position.z); } catch {}
           } else if (this._lastDryPos) {
             this.position.set(this._lastDryPos.x, this._lastDryPos.y, this._lastDryPos.z);
           }
+          supportY = this.position.y;
+        } else if (this._blocked(this.position.x, this.position.z, this.position.y, inInteriorNow ? 0.18 : 0.24)) {
+          let rescued = this._tryUnstickFromCollider(this.position.y, false);
+          if (!rescued && this._lastDryPos) {
+            const ld = this._lastDryPos;
+            const sameDomain = !inInteriorNow || this._inExtraBounds(ld.x, ld.z);
+            if (sameDomain && Math.hypot(ld.x - this.position.x, ld.z - this.position.z) <= 32 && !this._blocked(ld.x, ld.z, ld.y, 0.28)) {
+              this.position.set(ld.x, ld.y, ld.z);
+              rescued = true;
+            }
+          }
+          if (!rescued) {
+            rescued = this._tryUnstickFromCollider(this.position.y, true);
+          }
+          if (!rescued && centerExtraBlocked && typeof this.onLandedBlockedWater === 'function') {
+            try { this.onLandedBlockedWater(this.position.x, this.position.z); } catch {}
+          }
+          supportY = this.position.y;
         } else if (!this.skating && !this._blocked(this.position.x, this.position.z, this.position.y, 0.28)) {
           if (!this._lastDryPos) this._lastDryPos = { x: this.position.x, y: this.position.y, z: this.position.z };
           else {
@@ -8551,24 +10689,39 @@ export class PlayerController {
         wishPoseOpts = { seatMode: this.actionSeatMode, isSilhouette: false, gazePitch: this._wishGazePitch, gazeYaw: this._wishGazeYaw };
       }
     }
+    // 追踪转向角速度供步态压弯（turn banking）与次级发丝/裙摆弹簧物理使用
+    const prevYaw = Number.isFinite(this._prevFacingYaw) ? this._prevFacingYaw : this.facingYaw;
+    let dYaw = this.facingYaw - prevYaw;
+    while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+    while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+    const rawYawVel = dt > 0.0005 ? THREE.MathUtils.clamp(dYaw / dt, -8, 8) : 0;
+    const yawK = 1 - Math.exp(-10 * dt);
+    this._smoothYawVel = (this._smoothYawVel || 0) + (rawYawVel - (this._smoothYawVel || 0)) * yawK;
+    this._smoothTurnLean = THREE.MathUtils.clamp(-this._smoothYawVel * 0.055, -0.32, 0.32);
+    this._prevFacingYaw = this.facingYaw;
+
+    const exprCtrl = this.human?.userData?.exprCtrl || null;
     if (isAirPose) {
       if (this.activeAction && this.activeAction !== 'smoke' && this.activeAction !== 'faint') this.clearAction();
       setIceSkatesVisible(limbs, this.skating);
       this._applyAirborneLimbs(limbs);
+      exprCtrl?.setGaze?.(0);
       if (activeHandOverlay) applyHandHoldOverlay(limbs, activeHandOverlay, false);
       else if (this._holdingNoSmokeSign) applyHoldNoSmokeSignOverlay(limbs);
       else if (canNoseCover) applyNoseCoverOverlay(limbs, this._noseCoverT || 0);
     } else if (this.skating && !this.activeAction) {
       applyIceSkatePose(limbs, this._skatePhase, this._curSpeed, this._skateLean, this._skateStopping, this._skateCoasting, false);
       if (landK > 0) limbs.bodyRoot.position.y -= 0.06 * landK;
+      exprCtrl?.setGaze?.(0);
       if (activeHandOverlay) applyHandHoldOverlay(limbs, activeHandOverlay, false);
       else if (this._holdingNoSmokeSign) applyHoldNoSmokeSignOverlay(limbs);
       else if (canNoseCover) applyNoseCoverOverlay(limbs, this._noseCoverT || 0);
     } else if (this.isMoving) {
       setIceSkatesVisible(limbs, this.skating);
       if (this.activeAction && this.activeAction !== 'smoke' && this.activeAction !== 'faint') this.clearAction();
-      applyStridePose(limbs, this.walkPhase, effSprint ? 0.90 : 0.68, effSprint);
+      applyStridePose(limbs, this.walkPhase, effSprint ? 0.90 : 0.68, effSprint, { turnLean: this._smoothTurnLean });
       if (landK > 0) limbs.bodyRoot.position.y -= 0.08 * landK;
+      exprCtrl?.setGaze?.(this._smoothYawVel > 0.8 ? 1 : (this._smoothYawVel < -0.8 ? -1 : 0));
       if (activeHandOverlay) applyHandHoldOverlay(limbs, activeHandOverlay, false);
       else if (this._holdingNoSmokeSign) applyHoldNoSmokeSignOverlay(limbs);
       else if (canNoseCover) applyNoseCoverOverlay(limbs, this._noseCoverT || 0);
@@ -8580,19 +10733,27 @@ export class PlayerController {
         this.clearAction();
         resetNeutralPose(limbs);
       } else {
-        applyActionPose(limbs, this.activeAction, this.actionTime, wishPoseOpts || { seatMode: this.actionSeatMode, isSilhouette: false });
+        const actOpts = wishPoseOpts || { seatMode: this.actionSeatMode, isSilhouette: false };
+        if (exprCtrl?.getFaceParams) actOpts.faceParams = exprCtrl.getFaceParams();
+        applyActionPose(limbs, this.activeAction, this.actionTime, actOpts);
       }
+      exprCtrl?.setGaze?.(0);
       if (activeHandOverlay) applyHandHoldOverlay(limbs, activeHandOverlay, false);
       else if (this._holdingNoSmokeSign) applyHoldNoSmokeSignOverlay(limbs);
     } else if (landK > 0) {
       setIceSkatesVisible(limbs, this.skating);
       this._applyLandSquashLimbs(limbs, landK);
+      exprCtrl?.setGaze?.(0);
       if (activeHandOverlay) applyHandHoldOverlay(limbs, activeHandOverlay, false);
       else if (this._holdingNoSmokeSign) applyHoldNoSmokeSignOverlay(limbs);
       else if (canNoseCover) applyNoseCoverOverlay(limbs, this._noseCoverT || 0);
     } else {
       setIceSkatesVisible(limbs, this.skating);
       resetNeutralPose(limbs);
+      // 有机呼吸待机：鞋底严齐 y=0.000m 零悬浮，呼吸落在上半身，眼神先于头部自然张望
+      this._idleLifeTime = (this._idleLifeTime || 0) + dt;
+      const idleRes = applyAliveIdlePose(limbs, this._idleLifeTime, { seed: 0 });
+      exprCtrl?.setGaze?.(idleRes.gazeDir);
       if (activeHandOverlay) applyHandHoldOverlay(limbs, activeHandOverlay, false);
       else if (this._holdingNoSmokeSign) applyHoldNoSmokeSignOverlay(limbs);
       else if (canNoseCover) applyNoseCoverOverlay(limbs, this._noseCoverT || 0);
@@ -8605,12 +10766,56 @@ export class PlayerController {
         skipLeftArm: activeHandOverlay === 'left' || activeHandOverlay === 'both' || activeHandOverlay === 'partner',
       });
     };
+    const applySelfEmojiOverlay = (targetLimbs, isSil) => {
+      if (!(this._emojiPoseTimer > 0) || !this._emojiPoseKind || this.activeAction || this.vehicle || this.qteLocked || this._callReactTimer > 0) {
+        if (targetLimbs?._actionProps?._emojiPropsActive) applyEmojiPoseOverlay(targetLimbs, '', 0);
+        return;
+      }
+      applyEmojiPoseOverlay(targetLimbs, this._emojiPoseKind, this._emojiPoseTimer, this._emojiPoseDur || 1.15, {
+        isMoving: !!this.isMoving,
+        isAirborne: !!isAirPose,
+        isRiding: !!this.vehicle,
+        skipRightArm: activeHandOverlay === 'right' || activeHandOverlay === 'both' || activeHandOverlay === 'leader',
+        skipLeftArm: activeHandOverlay === 'left' || activeHandOverlay === 'both' || activeHandOverlay === 'partner',
+        isSilhouette: !!isSil,
+      });
+    };
     applySelfCallOverlay(limbs);
+    applySelfEmojiOverlay(limbs, false);
     if (this._snowHitTimer > 0) {
       applySnowHitOverlay(limbs, this._snowHitTimer, 2.6, false);
     } else if (limbs._snowHitFx?.group?.visible) {
       applySnowHitOverlay(limbs, 0, 2.6, false);
     }
+    // 表情触发瞬时头部/胸腔微脉冲 + 跨状态丝滑过渡阻尼（仅在状态切换 0.14s 内平滑过渡，稳态跑/走直通保真杜绝相位滞后缩步）+ 次级弹簧物理
+    const curPoseState = isAirPose ? 'air'
+      : (this.skating && !this.activeAction) ? 'skate'
+      : this.isMoving ? (effSprint ? 'run' : 'walk')
+      : this.activeAction ? (`act:${this.activeAction}:${this.actionSeatMode || ''}`)
+      : landK > 0 ? 'land'
+      : 'idle';
+    if (curPoseState !== this._lastPoseState) {
+      this._lastPoseState = curPoseState;
+      this._poseBlendTimer = 0.14;
+    } else if (this._poseBlendTimer > 0) {
+      this._poseBlendTimer = Math.max(0, this._poseBlendTimer - dt);
+    }
+    const isSteadyGait = (curPoseState === 'run' || curPoseState === 'walk') && !(this._poseBlendTimer > 0);
+    const bypassSmooth = Boolean(
+      isSteadyGait ||
+      this._flipActive ||
+      this._skateSpinTimer > 0 ||
+      this.activeAction === 'sleep' ||
+      this.activeAction === 'faint'
+    );
+    const smoothRate = this._poseBlendTimer > 0 ? 24.0 : 15.0;
+    applyExprImpulseOverlay(limbs, exprCtrl, { lockUpper: !!this.vehicle });
+    smoothRigPoseTransition(limbs, dt, { bypass: bypassSmooth, rate: smoothRate });
+    updateRigSecondaryMotion(limbs, dt, {
+      speed: this.isMoving ? (this._curSpeed || (effSprint ? 5.6 : 3.2)) : 0,
+      yawVel: this._smoothYawVel || 0,
+      velY: isAirPose ? (this.velY || 0) : 0,
+    });
     if (this.silhouette) {
       this.silhouette.position.set(0, 0, 0);
       this.silhouette.rotation.set(0, this.facingYaw, 0);
@@ -8618,15 +10823,21 @@ export class PlayerController {
       if (sLimbs) {
         if (isAirPose) this._applyAirborneLimbs(sLimbs);
         else if (this.skating && !this.activeAction) applyIceSkatePose(sLimbs, this._skatePhase, this._curSpeed, this._skateLean, this._skateStopping, this._skateCoasting, true);
-        else if (this.isMoving) applyStridePose(sLimbs, this.walkPhase, effSprint ? 0.90 : 0.68, effSprint);
+        else if (this.isMoving) applyStridePose(sLimbs, this.walkPhase, effSprint ? 0.90 : 0.68, effSprint, { turnLean: this._smoothTurnLean });
         else if (this.activeAction) applyActionPose(sLimbs, this.activeAction, this.actionTime, wishPoseOpts ? { ...wishPoseOpts, isSilhouette: true } : { seatMode: this.actionSeatMode, isSilhouette: true });
         else if (landK > 0) this._applyLandSquashLimbs(sLimbs, landK);
-        else resetNeutralPose(sLimbs);
+        else applyAliveIdlePose(sLimbs, this._idleLifeTime || 0, { seed: 0 });
         if (activeHandOverlay) applyHandHoldOverlay(sLimbs, activeHandOverlay, false);
         else if (this._holdingNoSmokeSign) applyHoldNoSmokeSignOverlay(sLimbs);
         else if (canNoseCover) applyNoseCoverOverlay(sLimbs, this._noseCoverT || 0);
         applySelfCallOverlay(sLimbs);
+        applySelfEmojiOverlay(sLimbs, true);
+        applyExprImpulseOverlay(sLimbs, exprCtrl, { lockUpper: !!this.vehicle });
+        smoothRigPoseTransition(sLimbs, dt, { bypass: bypassSmooth, rate: smoothRate });
       }
+    }
+    if (this.silhouette && (this._fpHeadHidden || this._indoorSuppressSil)) {
+      this.silhouette.visible = false;
     }
     updateAllCampus3DEmotes(camera, dt, this);
   }
@@ -9121,112 +11332,308 @@ class BasketballCourtSim {
 }
 
 // ========================
-// 5. 真实蓝绿网球场持拍底线对拉回合
+// 5. 排球场 2v2 真实三触球对打回合（一传垫球 -> 二传托球 -> 起跳扣杀/拦网，无落地弹跳）
 // ========================
-class TennisRallySim {
-  constructor(group, { cx, cz, groundY = 0.15, phaseOffset = 0 }) {
+class VolleyballRallySim {
+  constructor(group, ballMat, { cx, cz, groundY = 0.15, phaseOffset = 0, palette = null }) {
     this.cx = cx; this.cz = cz; this.groundY = groundY;
+    const pal = palette || {
+      north: { shirt: '#2b68c4', stripe: '#f4f6f8', pants: '#f0f3f7' },
+      south: { shirt: '#d9483b', stripe: '#f7f4ee', pants: '#1e2430' },
+    };
 
     this.ball = new THREE.Mesh(
-      new THREE.SphereGeometry(0.115, 8, 6),
-      new THREE.MeshStandardMaterial({ color: 0xd9f536, emissive: 0x3b4708, roughness: 0.55 })
+      new THREE.SphereGeometry(0.21, 10, 8),
+      ballMat
     );
+    this.ball.castShadow = true;
     this.ballShadow = new THREE.Mesh(
-      new THREE.CircleGeometry(0.15, 8),
-      new THREE.MeshBasicMaterial({ color: 0x111316, transparent: true, opacity: 0.28, depthWrite: false })
+      new THREE.CircleGeometry(0.24, 10),
+      new THREE.MeshBasicMaterial({ color: 0x111316, transparent: true, opacity: 0.30, depthWrite: false })
     );
     this.ballShadow.rotation.x = -Math.PI / 2;
     group.add(this.ball, this.ballShadow);
 
-    const makeTennisPlayer = (zSide, opts) => {
+    const makePlayer = (zSide, slotIdx, opts) => {
+      const homeX = cx + (slotIdx === 0 ? -2.25 : 2.25);
+      const homeZ = cz + zSide * (slotIdx === 0 ? 5.1 : 4.8);
       const mesh = createPixelHuman3D({ ...opts, shorts: true, shortSleeve: true, backpack: false, shoeColor: '#f2f4f8', ambientNpc: true });
-      mesh.userData.limbs.handSlotR.add(createTennisRacket());
-      const pos = new THREE.Vector3(cx, groundY, cz + zSide * 8.4);
+      const pos = new THREE.Vector3(homeX, groundY, homeZ);
       mesh.position.copy(pos);
       group.add(mesh);
-      return { mesh, pos, zSide, yaw: zSide < 0 ? 0 : Math.PI, phase: 0, swingTimer: 0 };
+      return {
+        mesh, pos, zSide, slotIdx, homeX, homeZ,
+        targetX: homeX, targetZ: homeZ,
+        yaw: zSide < 0 ? 0 : Math.PI,
+        phase: slotIdx * 1.7,
+        jumpY: 0,
+        action: null, // 'bump' | 'set' | 'spike' | 'block'
+        actionTimer: 0,
+        actionDur: 0.45,
+        preJumped: false,
+      };
     };
 
-    this.pNorth = makeTennisPlayer(-1, { shirtColor: '#f4f6f8', stripeColor: '#2d68c4', pantsColor: '#222834', hairStyle: 'cap', capColor: '#f4f6f8' });
-    this.pSouth = makeTennisPlayer(1, { shirtColor: '#e6e2d8', stripeColor: '#d9483b', pantsColor: '#1e2430', hairStyle: 'long' });
+    this.teams = {
+      [-1]: [
+        makePlayer(-1, 0, { shirtColor: pal.north.shirt, stripeColor: pal.north.stripe, pantsColor: pal.north.pants, hairStyle: 'cap', capColor: pal.north.shirt }),
+        makePlayer(-1, 1, { shirtColor: pal.north.shirt, stripeColor: pal.north.stripe, pantsColor: pal.north.pants, hairStyle: 'short' }),
+      ],
+      [1]: [
+        makePlayer(1, 0, { shirtColor: pal.south.shirt, stripeColor: pal.south.stripe, pantsColor: pal.south.pants, hairStyle: 'long' }),
+        makePlayer(1, 1, { shirtColor: pal.south.shirt, stripeColor: pal.south.stripe, pantsColor: pal.south.pants, hairStyle: 'short' }),
+      ],
+    };
+    this.players = [...this.teams[-1], ...this.teams[1]];
 
-    this.shooter = this.pNorth;
-    this.receiver = this.pSouth;
+    // 当前球路：由 shooter 发往 receiver，touch ∈ {0:接发一传, 1:二传托球, 2:三触过网}
+    this.shooter = this.teams[-1][0];
+    this.receiver = this.teams[1][1];
+    this.receiverSide = 1;
+    this.touch = 0;
+    this.nextAction = 'bump';
+    this.startPos = new THREE.Vector3(this.shooter.homeX, groundY + 2.30, cz - 2.2);
+    this.endPos = new THREE.Vector3(this.receiver.homeX, groundY + 1.12, this.receiver.homeZ);
+    this.arcH = 1.65;
+    this.dur = 1.05;
     this.t = phaseOffset % 1;
-    this.dur = 1.45;
-    this.fromX = cx - 1.5;
-    this.toX = cx + 2.2;
-    this.bounceZ = cz + 5.6;
+    this.spinSpeed = 4.6;
+  }
+
+  _startAction(p, action, dur) {
+    p.action = action;
+    p.actionTimer = dur;
+    p.actionDur = dur;
+  }
+
+  _advanceRally() {
+    const { cx, cz, groundY } = this;
+    const actor = this.receiver;
+    const side = this.receiverSide;
+    const curTouch = this.touch;
+    const mate = this.teams[side][1 - actor.slotIdx];
+    const oppSide = -side;
+    const oppTeam = this.teams[oppSide];
+
+    // 非预跳动作在触球瞬间触发（扣球已在触球前提前起跳）
+    if (this.nextAction === 'bump') this._startAction(actor, 'bump', 0.42);
+    else if (this.nextAction === 'set') this._startAction(actor, 'set', 0.44);
+    else if (!actor.preJumped) this._startAction(actor, 'spike', 0.64);
+    actor.preJumped = false;
+
+    this.startPos.copy(this.endPos);
+    this.shooter = actor;
+
+    if (curTouch === 0) {
+      // 一传垫球 -> 队友网前二传
+      const setX = THREE.MathUtils.clamp(cx + (mate.slotIdx === 0 ? -1.4 : 1.4) + (Math.random() - 0.5) * 1.4, cx - 3.6, cx + 3.6);
+      const setZ = cz + side * (2.25 + Math.random() * 0.7);
+      this.receiver = mate;
+      this.receiverSide = side;
+      this.touch = 1;
+      this.nextAction = 'set';
+      this.endPos.set(setX, groundY + 1.92, setZ);
+      this.arcH = 1.65 + Math.random() * 0.25;
+      this.dur = 0.86 + Math.random() * 0.14;
+      this.spinSpeed = 3.2;
+    } else if (curTouch === 1) {
+      // 二传高托 -> 原接球手前冲至网前跳起扣球
+      const atkX = THREE.MathUtils.clamp(cx + (mate.slotIdx === 0 ? -1.8 : 1.8) + (Math.random() - 0.5) * 1.8, cx - 3.8, cx + 3.8);
+      const atkZ = cz + side * (1.85 + Math.random() * 0.45);
+      this.receiver = mate;
+      this.receiverSide = side;
+      this.touch = 2;
+      this.nextAction = 'spike';
+      this.endPos.set(atkX, groundY + 2.38, atkZ);
+      this.arcH = 1.85 + Math.random() * 0.25;
+      this.dur = 0.94 + Math.random() * 0.12;
+      this.spinSpeed = 2.6;
+    } else {
+      // 三触扣杀 / 高弧线过网 -> 对方后场接球手（偶发轻吊防节奏单一）
+      const def = oppTeam[Math.random() < 0.5 ? 0 : 1];
+      const defX = THREE.MathUtils.clamp(def.homeX + (Math.random() - 0.5) * 2.2, cx - 3.8, cx + 3.8);
+      const defZ = cz + oppSide * (4.3 + Math.random() * 2.1);
+      const hardSpike = this.nextAction === 'spike' && Math.random() < 0.78;
+      this.receiver = def;
+      this.receiverSide = oppSide;
+      this.touch = 0;
+      this.nextAction = 'bump';
+      this.endPos.set(defX, groundY + 1.12, defZ);
+      this.arcH = hardSpike ? (1.42 + Math.random() * 0.22) : (2.15 + Math.random() * 0.30);
+      this.dur = hardSpike ? (0.88 + Math.random() * 0.14) : (1.18 + Math.random() * 0.16);
+      this.spinSpeed = hardSpike ? 8.2 : 4.2;
+    }
   }
 
   update(dt, elapsed) {
     const { cx, cz, groundY } = this;
+    const prevT = this.t;
     this.t += dt / this.dur;
+
+    // 扣球前提前 0.34s 起跳迎球，对方近网球员同步前压双臂拦网
+    if (this.nextAction === 'spike' && !this.receiver.preJumped) {
+      const leadT = Math.max(0.25, 1 - 0.34 / this.dur);
+      if (this.t >= leadT && prevT < leadT) {
+        this._startAction(this.receiver, 'spike', 0.68);
+        this.receiver.preJumped = true;
+        const oppTeam = this.teams[-this.receiverSide];
+        const blocker = Math.abs(oppTeam[0].pos.x - this.endPos.x) <= Math.abs(oppTeam[1].pos.x - this.endPos.x) ? oppTeam[0] : oppTeam[1];
+        blocker.targetX = THREE.MathUtils.clamp(this.endPos.x, cx - 3.6, cx + 3.6);
+        blocker.targetZ = cz + blocker.zSide * 1.15;
+        this._startAction(blocker, 'block', 0.58);
+      }
+    }
 
     if (this.t >= 1) {
       this.t -= 1;
-      // 接球方在击球点正反手挥拍把球打回过网
-      this.receiver.swingTimer = 0.42;
-      const oldS = this.shooter;
-      this.shooter = this.receiver;
-      this.receiver = oldS;
-      this.fromX = this.shooter.pos.x;
-      this.toX = cx + (Math.random() - 0.5) * 6.4;
-      this.bounceZ = cz + this.receiver.zSide * (5.2 + Math.random() * 1.4);
-      this.dur = 1.32 + Math.random() * 0.25;
+      this._advanceRally();
     }
 
-    // 真实两段抛物线：0~0.68 飞越中央球网落地弹起 -> 0.68~1.0 弹起飞入接球手击球区
-    const startZ = cz + this.shooter.zSide * 8.0;
-    const endZ = cz + this.receiver.zSide * 8.2;
-    const bx = THREE.MathUtils.lerp(this.fromX, this.toX, this.t);
-    let bz, by;
-    if (this.t < 0.68) {
-      const u = this.t / 0.68;
-      bz = THREE.MathUtils.lerp(startZ, this.bounceZ, u);
-      by = THREE.MathUtils.lerp(groundY + 1.15, groundY + 0.14, u) + Math.sin(u * Math.PI) * 1.55;
-    } else {
-      const u = (this.t - 0.68) / 0.32;
-      bz = THREE.MathUtils.lerp(this.bounceZ, endZ, u);
-      by = THREE.MathUtils.lerp(groundY + 0.14, groundY + 1.08, u) + Math.sin(u * Math.PI) * 0.36;
-    }
+    // 排球全程空中抛物线飞行（无落地弹跳）+ 自旋 + 动态投影
+    const u = THREE.MathUtils.clamp(this.t, 0, 1);
+    const bx = THREE.MathUtils.lerp(this.startPos.x, this.endPos.x, u);
+    const bz = THREE.MathUtils.lerp(this.startPos.z, this.endPos.z, u);
+    const by = THREE.MathUtils.lerp(this.startPos.y, this.endPos.y, u) + Math.sin(u * Math.PI) * this.arcH;
     this.ball.position.set(bx, by, bz);
+    this.ball.rotation.x += dt * this.spinSpeed;
+    this.ball.rotation.z += dt * (this.spinSpeed * 0.45);
     this.ballShadow.position.set(bx, groundY + 0.03, bz);
-    this.ballShadow.scale.setScalar(Math.max(0.4, 1 - (by - groundY) * 0.16));
+    this.ballShadow.scale.setScalar(Math.max(0.32, 1 - (by - groundY) * 0.14));
 
-    // 两名球员动态横向跑位 + 挥拍击球 + 回位准备姿势
-    for (const p of [this.pNorth, this.pSouth]) {
-      if (p.swingTimer > 0) p.swingTimer -= dt;
-      const targetX = p === this.receiver ? (this.toX - (p.zSide < 0 ? -0.35 : 0.35)) : cx + Math.sin(elapsed * 1.2 + p.zSide) * 0.6;
-      const dx = targetX - p.pos.x;
+    // 为 4 名球员分配跑位目标（接球手追落点、二传/攻手前插、防守方待位）
+    for (const p of this.players) {
+      if (p === this.receiver) {
+        p.targetX = this.endPos.x;
+        p.targetZ = this.endPos.z;
+      } else if (p.zSide === this.receiverSide && this.touch === 0) {
+        // 本方一传在途，队友提前压向网前二传位
+        p.targetX = cx + (p.slotIdx === 0 ? -1.4 : 1.4);
+        p.targetZ = cz + p.zSide * 2.55;
+      } else if (p.action === 'block' && p.actionTimer > 0) {
+        // 保持拦网位
+      } else if (p.zSide !== this.receiverSide && this.touch === 2) {
+        // 对方即将扣球，靠近球 X 的防守员提前上步网前准备拦网，另一人守后场
+        const oppTeam = this.teams[p.zSide];
+        const isBlocker = Math.abs(p.homeX - this.endPos.x) <= Math.abs(oppTeam[1 - p.slotIdx].homeX - this.endPos.x);
+        if (isBlocker) {
+          p.targetX = THREE.MathUtils.clamp(this.endPos.x, cx - 3.6, cx + 3.6);
+          p.targetZ = cz + p.zSide * 1.25;
+        } else {
+          p.targetX = cx - Math.sign(this.endPos.x - cx || 1) * 1.5;
+          p.targetZ = cz + p.zSide * 5.4;
+        }
+      } else {
+        p.targetX = p.homeX + Math.sin(elapsed * 1.35 + p.zSide * 2.1 + p.slotIdx) * 0.42;
+        p.targetZ = p.homeZ + Math.cos(elapsed * 1.15 + p.slotIdx * 1.9) * 0.30;
+      }
+      // 严守球网与边线净空
+      p.targetX = THREE.MathUtils.clamp(p.targetX, cx - 3.9, cx + 3.9);
+      p.targetZ = p.zSide < 0
+        ? THREE.MathUtils.clamp(p.targetZ, cz - 6.8, cz - 1.1)
+        : THREE.MathUtils.clamp(p.targetZ, cz + 1.1, cz + 6.8);
+    }
+
+    // 更新移动、朝向与 4 种排球专属姿态
+    for (const p of this.players) {
+      if (p.actionTimer > 0) {
+        p.actionTimer = Math.max(0, p.actionTimer - dt);
+        if (p.actionTimer === 0) p.action = null;
+      }
+      const dx = p.targetX - p.pos.x;
+      const dz = p.targetZ - p.pos.z;
+      const dist = Math.hypot(dx, dz);
       const limbs = p.mesh.userData.limbs;
       const netYaw = p.zSide < 0 ? 0 : Math.PI;
+      const ballYaw = Math.atan2(bx - p.pos.x, bz - p.pos.z);
+      const isAirAction = (p.action === 'spike' || p.action === 'block') && p.actionTimer > 0;
+      p.jumpY = 0;
 
-      if (Math.abs(dx) > 0.18) {
-        const move = Math.sign(dx) * Math.min(Math.abs(dx), 6.2 * dt);
-        p.pos.x += move;
-        p.phase += dt * 11.5;
-        applyStridePose(limbs, p.phase, 0.62, true);
-        p.yaw = smoothYaw(p.yaw, netYaw + Math.sign(dx) * 0.35 * (-p.zSide), dt * 12);
+      if (!isAirAction && dist > 0.16) {
+        const spd = p === this.receiver ? 5.6 : 3.9;
+        const step = Math.min(dist, spd * dt);
+        p.pos.x += (dx / dist) * step;
+        p.pos.z += (dz / dist) * step;
+        p.phase += dt * (p === this.receiver ? 11.2 : 8.6);
+        applyStridePose(limbs, p.phase, p === this.receiver ? 0.62 : 0.44, p === this.receiver);
+        p.yaw = smoothYaw(p.yaw, Math.atan2(dx, dz), dt * 11);
       } else {
+        // 排球低重心防御准备姿势（微蹲、双臂前伸、抬头盯球）
         resetNeutralPose(limbs);
-        limbs.legL.rotation.x = -0.18; limbs.shinL.rotation.x = 0.28;
-        limbs.legR.rotation.x = -0.18; limbs.shinR.rotation.x = 0.28;
-        limbs.armR.rotation.set(-0.75, 0, -0.35);
-        limbs.forearmR.rotation.x = -0.55;
-        p.yaw = smoothYaw(p.yaw, netYaw, dt * 10);
+        limbs.bodyRoot.position.y = -0.09;
+        limbs.upperBody.rotation.x = 0.22;
+        limbs.headGroup.rotation.x = -0.22;
+        limbs.legL.rotation.x = -0.32; limbs.shinL.rotation.x = 0.52;
+        limbs.legR.rotation.x = -0.32; limbs.shinR.rotation.x = 0.52;
+        limbs.armL.rotation.set(-0.55, -0.18, 0.20); limbs.forearmL.rotation.x = -0.62;
+        limbs.armR.rotation.set(-0.55, 0.18, -0.20); limbs.forearmR.rotation.x = -0.62;
+        p.yaw = smoothYaw(p.yaw, (p === this.receiver || p.action === 'block') ? netYaw : ballYaw, dt * 10);
       }
 
-      // 挥拍动作：扭腰 + 右臂横扫挥拍随挥
-      if (p.swingTimer > 0) {
-        const u = 1 - p.swingTimer / 0.42; // 0 -> 1
-        const sw = Math.sin(u * Math.PI);
-        limbs.upperBody.rotation.y = (u - 0.5) * 1.3;
-        limbs.armR.rotation.set(-1.35 * sw - 0.4, (u - 0.5) * 1.4, -0.45);
-        limbs.forearmR.rotation.x = -0.25;
-        limbs.armL.rotation.set(-0.5 * sw, 0, 0.45);
+      if (p.action && p.actionTimer > 0) {
+        const au = 1 - p.actionTimer / p.actionDur; // 0 -> 1
+        const pop = Math.sin(au * Math.PI);
+        if (p.action === 'bump') {
+          // 双手合掌直臂垫球：深蹲向上蹬伸
+          limbs.bodyRoot.position.y = -0.19 + pop * 0.14;
+          limbs.upperBody.rotation.set(0.42 - pop * 0.24, 0, 0);
+          limbs.headGroup.rotation.x = -0.30;
+          limbs.legL.rotation.x = -0.56 + pop * 0.34; limbs.shinL.rotation.x = 0.90 - pop * 0.52;
+          limbs.legR.rotation.x = -0.56 + pop * 0.34; limbs.shinR.rotation.x = 0.90 - pop * 0.52;
+          limbs.armL.rotation.set(-0.68 - pop * 0.62, -0.28, -0.16);
+          limbs.armR.rotation.set(-0.68 - pop * 0.62, 0.28, 0.16);
+          limbs.forearmL.rotation.set(-0.08, 0, 0);
+          limbs.forearmR.rotation.set(-0.08, 0, 0);
+        } else if (p.action === 'set') {
+          // 双手头上托球二传：微跃仰头推举
+          p.jumpY = pop * 0.16;
+          limbs.bodyRoot.position.y = -0.09 + pop * 0.09;
+          limbs.upperBody.rotation.set(-0.10 - pop * 0.08, 0, 0);
+          limbs.headGroup.rotation.x = -0.52;
+          limbs.legL.rotation.x = -0.28 + pop * 0.22; limbs.shinL.rotation.x = 0.46 - pop * 0.36;
+          limbs.legR.rotation.x = -0.28 + pop * 0.22; limbs.shinR.rotation.x = 0.46 - pop * 0.36;
+          limbs.armL.rotation.set(-2.32 - pop * 0.46, -0.22, 0.22);
+          limbs.armR.rotation.set(-2.32 - pop * 0.46, 0.22, -0.22);
+          limbs.forearmL.rotation.set(-0.58 + pop * 0.42, 0, 0);
+          limbs.forearmR.rotation.set(-0.58 + pop * 0.42, 0, 0);
+        } else if (p.action === 'spike') {
+          // 网前起跳扣杀：展腹引臂 -> 高点鞭打挥臂
+          p.jumpY = pop * 0.86;
+          limbs.bodyRoot.position.y = 0;
+          limbs.headGroup.rotation.x = -0.34;
+          limbs.legL.rotation.x = -0.32 * pop; limbs.shinL.rotation.x = 0.92 * pop;
+          limbs.legR.rotation.x = -0.32 * pop; limbs.shinR.rotation.x = 0.92 * pop;
+          if (au < 0.5) {
+            limbs.upperBody.rotation.set(-0.26, -0.34, 0);
+            limbs.armR.rotation.set(-2.92, 0.14, -0.22);
+            limbs.forearmR.rotation.set(-0.72, 0, 0);
+            limbs.armL.rotation.set(-2.12, 0, 0.18);
+            limbs.forearmL.rotation.set(-0.18, 0, 0);
+          } else {
+            const su = (au - 0.5) / 0.5;
+            limbs.upperBody.rotation.set(-0.26 + su * 0.56, -0.34 + su * 0.64, 0);
+            limbs.armR.rotation.set(-2.92 + su * 2.12, 0.14 - su * 0.34, -0.18);
+            limbs.forearmR.rotation.set(-0.72 + su * 0.62, 0, 0);
+            limbs.armL.rotation.set(-2.12 + su * 1.42, 0, 0.24);
+            limbs.forearmL.rotation.set(-0.22, 0, 0);
+          }
+          p.yaw = smoothYaw(p.yaw, netYaw, dt * 16);
+        } else if (p.action === 'block') {
+          // 网前起跳双臂垂直拦网
+          p.jumpY = pop * 0.72;
+          limbs.bodyRoot.position.y = 0;
+          limbs.upperBody.rotation.set(-0.06, 0, 0);
+          limbs.headGroup.rotation.x = -0.30;
+          limbs.legL.rotation.x = -0.14 * pop; limbs.shinL.rotation.x = 0.26 * pop;
+          limbs.legR.rotation.x = -0.14 * pop; limbs.shinR.rotation.x = 0.26 * pop;
+          limbs.armL.rotation.set(-2.92, -0.08, 0.08);
+          limbs.armR.rotation.set(-2.92, 0.08, -0.08);
+          limbs.forearmL.rotation.set(-0.06, 0, 0);
+          limbs.forearmR.rotation.set(-0.06, 0, 0);
+          p.yaw = smoothYaw(p.yaw, netYaw, dt * 16);
+        }
       }
-      p.mesh.position.copy(p.pos);
+
+      p.mesh.position.set(p.pos.x, groundY + p.jumpY, p.pos.z);
       p.mesh.rotation.y = p.yaw;
     }
   }
@@ -9242,6 +11649,8 @@ export class CampusNPCs {
 
     const soccerBallMat = new THREE.MeshStandardMaterial({ map: createSoccerBallTexture(), roughness: 0.48 });
     const bballMat = new THREE.MeshStandardMaterial({ map: createBasketballTexture(), roughness: 0.65 });
+    const vballTex = createVolleyballTexture();
+    const vballMat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: vballTex || null, roughness: 0.52 });
 
     // ① 大足球场互动比赛（6 球员 + 2 守门员 + 实时传射足球）——独立分场容器按距休眠，远距零 DrawCall
     this.bigSoccerGrp = new THREE.Group();
@@ -9300,16 +11709,28 @@ export class CampusNPCs {
     });
     this.bballGames = this.bballSlots.map((s) => s.sim);
 
-    // ④ 两片蓝绿网球场真实持拍底线对拉
-    this.tennisSlots = [
-      { cx: 23.5, cz: -38.6, cfg: { cx: 23.5, cz: -38.6, groundY: 0.15, phaseOffset: 0.15 } },
-      { cx: 35.3, cz: -72.8, cfg: { cx: 35.3, cz: -72.8, groundY: 0.15, phaseOffset: 0.62 } },
+    // ④ 两片排球场 2v2 真实三触球对打（球场本体保持不变，由原网球对拉改为排球垫/托/扣/拦）
+    this.volleyballSlots = [
+      { cx: 23.5, cz: -38.6, cfg: {
+        cx: 23.5, cz: -38.6, groundY: 0.15, phaseOffset: 0.15,
+        palette: {
+          north: { shirt: '#2b68c4', stripe: '#f4f6f8', pants: '#f0f3f7' },
+          south: { shirt: '#d9483b', stripe: '#f7f4ee', pants: '#1e2430' },
+        },
+      } },
+      { cx: 35.3, cz: -72.8, cfg: {
+        cx: 35.3, cz: -72.8, groundY: 0.15, phaseOffset: 0.62,
+        palette: {
+          north: { shirt: '#248f7a', stripe: '#f4f6f8', pants: '#1f2936' },
+          south: { shirt: '#e09c24', stripe: '#f7f5f0', pants: '#232733' },
+        },
+      } },
     ].map((slot) => {
       const grp = new THREE.Group();
       this.group.add(grp);
-      return { cx: slot.cx, cz: slot.cz, grp, sim: new TennisRallySim(grp, slot.cfg) };
+      return { cx: slot.cx, cz: slot.cz, grp, sim: new VolleyballRallySim(grp, vballMat, slot.cfg) };
     });
-    this.tennisGames = this.tennisSlots.map((s) => s.sim);
+    this.volleyballGames = this.volleyballSlots.map((s) => s.sim);
 
     // ⑤ 航空蓝跑道 4 名慢跑同学（真实 3.8~4.6 m/s 慢跑配速 + 步频步幅物理同步不打滑）
     this.runnersGrp = new THREE.Group();
@@ -9394,10 +11815,10 @@ export class CampusNPCs {
       if (b.grp.visible !== v) b.grp.visible = v;
       if (v) b.sim.update(dt, elapsed);
     }
-    for (const t of this.tennisSlots) {
-      const v = inRange(t.cx, t.cz, 82);
-      if (t.grp.visible !== v) t.grp.visible = v;
-      if (v) t.sim.update(dt, elapsed);
+    for (const vSlot of this.volleyballSlots) {
+      const vis = inRange(vSlot.cx, vSlot.cz, 82);
+      if (vSlot.grp.visible !== vis) vSlot.grp.visible = vis;
+      if (vis) vSlot.sim.update(dt, elapsed);
     }
 
     // 更新航空蓝跑道慢跑者

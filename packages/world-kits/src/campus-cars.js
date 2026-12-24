@@ -1,7 +1,9 @@
 import * as THREE from '../../../vendor/three/build/three.module.js';
+import { CAMPUS_3TO2_UNIFORMS } from './campus-foliage-3to2.js';
+import { PIXEL_SHADING_UNIFORMS } from '../../art-engine/src/pixel-shading.js';
 
 /**
- * campus-art-engine · 全校统一精致低模汽车资产库（精简 3 款换色模板）
+ * hibuaa · 全校统一精致低模汽车资产库（精简 3 款换色模板）
  * - 3 款经典双层低模车型（仅换车身烤漆色，无多余款式与天窗，与单车/电动车同模换色体系一致）：
  * 1) 'sedan'：流线三厢轿车（简洁纯色车顶、倾斜前后挡风、贯通式红尾灯）
  * 2) 'suv'  ：城市 SUV（带银色车顶行李架、粗壮轮眉、绿牌；原 mpv/商用车调用自动归一至本款）
@@ -14,7 +16,7 @@ export const CAMPUS_CAR_PALETTE = [
   0xf2f4f7, // 珍珠白
   0x2c3440, // 曜石炭黑（微提亮保留倒角层次）
   0xc8383c, // 釉面酒红
-  0x4a76a8, // 校园天青蓝
+  0x4a76a8, // 北航天青蓝
   0xd5dbe3, // 月光银灰
   0x4e8c68, // 森林墨绿
   0xe4b84e, // 银杏暖黄
@@ -23,8 +25,22 @@ export const CAMPUS_CAR_PALETTE = [
   0x6ca6c1, // 晴空浅蓝
 ];
 
-// 共享通用件材质（全校所有车辆复用同一单例）
+// 共享通用件材质（全校所有车辆复用同一单例；车窗在 ultra 档自动转为深邃通透暗镜面玻璃，普通/优质 100% 保持原貌）
 const MAT_GLASS   = new THREE.MeshStandardMaterial({ color: 0x5d94bc, emissive: 0x10263a, roughness: 0.74, metalness: 0.04, envMapIntensity: 0.12 });
+MAT_GLASS.customProgramCacheKey = () => 'campus_car_glass_ultra_v1';
+MAT_GLASS.onBeforeCompile = (shader) => {
+  shader.uniforms.uCarUltraPbr = PIXEL_SHADING_UNIFORMS.uUltraPbr;
+  shader.fragmentShader = shader.fragmentShader
+    .replace('#include <common>', '#include <common>\nuniform float uCarUltraPbr;')
+    .replace(
+      '#include <color_fragment>',
+      '#include <color_fragment>\nif (uCarUltraPbr > 0.5) { diffuseColor.rgb *= vec3(0.22, 0.28, 0.36); }'
+    )
+    .replace(
+      '#include <roughnessmap_fragment>',
+      '#include <roughnessmap_fragment>\nif (uCarUltraPbr > 0.5) { roughnessFactor = 0.14; }'
+    );
+};
 const MAT_TRIM    = new THREE.MeshStandardMaterial({ color: 0x262b33, roughness: 0.78, metalness: 0.14 });
 const MAT_TIRE    = new THREE.MeshStandardMaterial({ color: 0x20242a, roughness: 0.88, metalness: 0.06 });
 const MAT_RIM     = new THREE.MeshStandardMaterial({ color: 0xdce2ea, roughness: 0.28, metalness: 0.70 });
@@ -416,6 +432,7 @@ const CAR_GRID_CELL = 24;
 const _activeCarRecs = [];
 const _carGrid = new Map();
 const _returningCars = new Map();
+let _parkedCarShadowDirty = false;
 let _carRingGeo = null;
 const _carRingPool = [];
 const _carAnimPos = new THREE.Vector3();
@@ -423,8 +440,10 @@ const _carAnimScale = new THREE.Vector3();
 const _parkedCarGeoCache = new Map();
 let _parkedCarMats = null;
 let _carShadowMat = null;
+let _carSunShadowMat = null;
 let _carHeadlightMat = null;
 const _carShadowGeoCache = new Map();
+const _carSunShadowGeoCache = new Map();
 const _carBeamGeoCache = new Map();
 
 const _cTmpMat4 = new THREE.Matrix4();
@@ -599,10 +618,11 @@ function applyCarReturnFrame(st, u) {
   _carAnimPos.y += liftY;
   _carAnimScale.set(st.scale.x * sXZ, st.scale.y * sY, st.scale.z * sXZ);
   _cTmpMat4.compose(_carAnimPos, st.quat, _carAnimScale);
-  for (let i = 0; i < rec.meshes.length; i++) {
-    const im = rec.meshes[i];
-    im.setMatrixAt(rec.idx, _cTmpMat4);
-    im.instanceMatrix.needsUpdate = true;
+  const ents = rec.entries || rec.meshes.map((im) => ({ im, idx: rec.idx }));
+  for (let i = 0; i < ents.length; i++) {
+    const e = ents[i];
+    e.im.setMatrixAt(e.idx, _cTmpMat4);
+    e.im.instanceMatrix.needsUpdate = true;
   }
 }
 
@@ -611,20 +631,28 @@ export function resetCampusCarRegistry() {
   _carGrid.clear();
   for (const st of _returningCars.values()) releaseCarSettleRing(st.ring);
   _returningCars.clear();
+  _parkedCarShadowDirty = false;
 }
 
 /**
  * 在 batchAndFreezeStaticCampus 之前将全校所有静态停放汽车转为按车型 InstancedMesh（Zone_CampusCars）
  * 并建立空间索引，实现 0 额外 DrawCall + 单车独立显隐 + 关联静态车位碰撞体同步开关
  */
-export function finalizeCampusCarRegistry(campusRoot, allColliders = []) {
-  _activeCarRecs.length = 0;
-  _carGrid.clear();
-  if (!campusRoot) return { count: 0, group: null };
+export function finalizeCampusCarRegistry(campusRoot, allColliders = [], { appendToRoot = null } = {}) {
+  const isAppend = !!appendToRoot;
+  if (!isAppend) {
+    _activeCarRecs.length = 0;
+    _carGrid.clear();
+  }
+  if (!campusRoot) return { count: _activeCarRecs.length, group: isAppend ? appendToRoot.getObjectByName('Zone_CampusCars') : null, added: 0 };
 
   campusRoot.updateMatrixWorld(true);
-  const prevBatch = campusRoot.getObjectByName('Zone_CampusCars');
-  if (prevBatch && prevBatch.parent) prevBatch.parent.remove(prevBatch);
+  const hostRoot = isAppend ? appendToRoot : campusRoot;
+  let prevBatch = hostRoot.getObjectByName('Zone_CampusCars');
+  if (!isAppend && prevBatch && prevBatch.parent) {
+    prevBatch.parent.remove(prevBatch);
+    prevBatch = null;
+  }
 
   const found = [];
   const walk = (obj) => {
@@ -642,7 +670,7 @@ export function finalizeCampusCarRegistry(campusRoot, allColliders = []) {
   };
   walk(campusRoot);
 
-  if (found.length === 0) return { count: 0, group: null };
+  if (found.length === 0) return { count: _activeCarRecs.length, group: prevBatch || null, added: 0 };
 
   const byKind = new Map();
   for (let i = 0; i < found.length; i++) {
@@ -653,24 +681,29 @@ export function finalizeCampusCarRegistry(campusRoot, allColliders = []) {
     arr.push(cg);
   }
 
-  const carsRoot = new THREE.Group();
-  carsRoot.name = 'Zone_CampusCars';
-  carsRoot.userData.dynamic = true;
-  carsRoot.userData.noBuildingFade = true;
+  const createdCarsRoot = !prevBatch;
+  const carsRoot = prevBatch || new THREE.Group();
+  if (createdCarsRoot) {
+    carsRoot.name = 'Zone_CampusCars';
+    carsRoot.userData.dynamic = true;
+    carsRoot.userData.noBuildingFade = true;
+  }
 
   const mats = getParkedCarInstMats();
 
+  const CAR_DETAIL_CELL = 180;
   for (const [kind, list] of byKind.entries()) {
     const n = list.length;
     const geos = getParkedCarTemplateGeos(kind);
     const meta = getCarKindMeta(kind);
-    const layerDefs = [
+    // 车身烤漆与车窗保持单批全距常驻（~100 面/辆 + 阴影）；
+    // 细部配件层（后视镜/雨刷/格栅/灯罩/轮毂，~900 面/辆）按 110m 空间分格，92m 外由 campus-lod 无感隐身，零视觉落差立省 ~20 万面
+    const baseLayerDefs = [
       ['paint', geos.paint, mats.paint, true],
       ['glass', geos.glass, mats.glass, false],
-      ['detail', geos.detail, mats.detail, false],
     ];
-    const layerMeshes = [];
-    for (const [lname, geo, mat, castSh] of layerDefs) {
+    const baseLayerMeshes = [];
+    for (const [lname, geo, mat, castSh] of baseLayerDefs) {
       if (!geo) continue;
       const im = new THREE.InstancedMesh(geo, mat, n);
       im.name = `InstCars_${kind}_${lname}`;
@@ -679,7 +712,34 @@ export function finalizeCampusCarRegistry(campusRoot, allColliders = []) {
       im.userData.noBuildingFade = true;
       im.userData.dynamic = true;
       carsRoot.add(im);
-      layerMeshes.push({ lname, im });
+      baseLayerMeshes.push({ lname, im });
+    }
+
+    // 预分组细部层空间格
+    const detailCells = new Map();
+    const carDetailSlot = new Array(n);
+    if (geos.detail) {
+      for (let i = 0; i < n; i++) {
+        _cWorldPos.setFromMatrixPosition(list[i].matrixWorld);
+        const gx = Math.floor(_cWorldPos.x / CAR_DETAIL_CELL);
+        const gz = Math.floor(_cWorldPos.z / CAR_DETAIL_CELL);
+        const dKey = `${gx}_${gz}`;
+        let cell = detailCells.get(dKey);
+        if (!cell) { cell = { gx, gz, indices: [], im: null }; detailCells.set(dKey, cell); }
+        carDetailSlot[i] = { cell, localIdx: cell.indices.length };
+        cell.indices.push(i);
+      }
+      for (const cell of detailCells.values()) {
+        const im = new THREE.InstancedMesh(geos.detail, mats.detail, cell.indices.length);
+        im.name = `InstCars_${kind}_detail_c${cell.gx}_${cell.gz}`;
+        im.castShadow = false;
+        im.receiveShadow = true;
+        im.userData.noBuildingFade = true;
+        im.userData.dynamic = true;
+        im.userData._lodMaxDist = 92;
+        carsRoot.add(im);
+        cell.im = im;
+      }
     }
 
     for (let i = 0; i < n; i++) {
@@ -698,11 +758,19 @@ export function finalizeCampusCarRegistry(campusRoot, allColliders = []) {
       const origMatrix = new Float32Array(worldMat.elements);
 
       const meshes = [];
-      for (let li = 0; li < layerMeshes.length; li++) {
-        const { lname, im } = layerMeshes[li];
+      const entries = [];
+      for (let li = 0; li < baseLayerMeshes.length; li++) {
+        const { lname, im } = baseLayerMeshes[li];
         im.setMatrixAt(i, worldMat);
         if (lname === 'paint') im.setColorAt(i, _cCol);
         meshes.push(im);
+        entries.push({ im, idx: i });
+      }
+      const dSlot = carDetailSlot[i];
+      if (dSlot && dSlot.cell.im) {
+        dSlot.cell.im.setMatrixAt(dSlot.localIdx, worldMat);
+        meshes.push(dSlot.cell.im);
+        entries.push({ im: dSlot.cell.im, idx: dSlot.localIdx });
       }
 
       // 关联该车位可能自带的小尺寸静态包围盒（如 4 公寓门口停放车位碰撞盒），驾离时临时禁用、还车后恢复
@@ -734,6 +802,7 @@ export function finalizeCampusCarRegistry(campusRoot, allColliders = []) {
         halfWid: meta.wid * 0.5 * worldScale,
         halfLen: meta.len * 0.5 * worldScale,
         meshes,
+        entries,
         idx: i,
         origMatrix,
         hiddenMatrix,
@@ -753,16 +822,21 @@ export function finalizeCampusCarRegistry(campusRoot, allColliders = []) {
       if (cg.parent) cg.parent.remove(cg);
     }
 
-    for (let li = 0; li < layerMeshes.length; li++) {
-      const { im } = layerMeshes[li];
+    for (let li = 0; li < baseLayerMeshes.length; li++) {
+      const { im } = baseLayerMeshes[li];
       im.instanceMatrix.needsUpdate = true;
       if (im.instanceColor) im.instanceColor.needsUpdate = true;
       im.computeBoundingSphere();
     }
+    for (const cell of detailCells.values()) {
+      if (!cell.im) continue;
+      cell.im.instanceMatrix.needsUpdate = true;
+      cell.im.computeBoundingSphere();
+    }
   }
 
-  campusRoot.add(carsRoot);
-  return { count: _activeCarRecs.length, group: carsRoot };
+  if (createdCarsRoot) hostRoot.add(carsRoot);
+  return { count: _activeCarRecs.length, group: carsRoot, added: found.length, created: createdCarsRoot };
 }
 
 export function findNearestAvailableCar(x, y, z, maxSurfaceDist = 1.65) {
@@ -839,17 +913,21 @@ export function setParkedCarHidden(rec, hidden, opts = null) {
   }
 
   _cTmpMat4.fromArray(want ? rec.hiddenMatrix : rec.origMatrix);
-  for (let i = 0; i < rec.meshes.length; i++) {
-    const im = rec.meshes[i];
-    im.setMatrixAt(rec.idx, _cTmpMat4);
-    im.instanceMatrix.needsUpdate = true;
+  const ents = rec.entries || rec.meshes.map((im) => ({ im, idx: rec.idx }));
+  for (let i = 0; i < ents.length; i++) {
+    const e = ents[i];
+    e.im.setMatrixAt(e.idx, _cTmpMat4);
+    e.im.instanceMatrix.needsUpdate = true;
   }
   rec.hidden = want;
+  _parkedCarShadowDirty = true;
   return true;
 }
 
 export function updateCampusCarRespawns(dt, scene = null) {
-  if (_returningCars.size === 0) return;
+  let shadowChanged = _parkedCarShadowDirty;
+  _parkedCarShadowDirty = false;
+  if (_returningCars.size === 0) return shadowChanged;
   const step = Math.min(0.08, Math.max(0, dt || 0));
   for (const [rec, st] of _returningCars.entries()) {
     st.t += step;
@@ -863,13 +941,15 @@ export function updateCampusCarRespawns(dt, scene = null) {
     const u = Math.min(1, st.t / st.dur);
     if (u >= 1) {
       _cTmpMat4.fromArray(rec.origMatrix);
-      for (let i = 0; i < rec.meshes.length; i++) {
-        const im = rec.meshes[i];
-        im.setMatrixAt(rec.idx, _cTmpMat4);
-        im.instanceMatrix.needsUpdate = true;
+      const ents = rec.entries || rec.meshes.map((im) => ({ im, idx: rec.idx }));
+      for (let i = 0; i < ents.length; i++) {
+        const e = ents[i];
+        e.im.setMatrixAt(e.idx, _cTmpMat4);
+        e.im.instanceMatrix.needsUpdate = true;
       }
       releaseCarSettleRing(st.ring);
       _returningCars.delete(rec);
+      shadowChanged = true;
     } else {
       applyCarReturnFrame(st, u);
       if (st.ring) {
@@ -879,6 +959,7 @@ export function updateCampusCarRespawns(dt, scene = null) {
       }
     }
   }
+  return shadowChanged;
 }
 
 export function getCampusCarStats() {
@@ -919,6 +1000,171 @@ function getCarShadowMesh(kind) {
   const m = new THREE.Mesh(geo, _carShadowMat);
   m.position.set(0, 0.018, 0);
   m.renderOrder = -1;
+  m.userData.noBuildingFade = true;
+  return m;
+}
+
+function getCarSunShadowMaterial() {
+  if (_carSunShadowMat) return _carSunShadowMat;
+  const mat = new THREE.ShaderMaterial({
+    uniforms: {
+      uSunDir: CAMPUS_3TO2_UNIFORMS.uSunDir,
+      uDayFactor: CAMPUS_3TO2_UNIFORMS.uDayFactor,
+      uSunsetFactor: CAMPUS_3TO2_UNIFORMS.uSunsetFactor,
+    },
+    vertexShader: /* glsl */ `
+      #include <common>
+      #include <logdepthbuf_pars_vertex>
+      attribute float aLayerY;
+      uniform vec3 uSunDir;
+      varying float vHeight;
+      varying vec2 vWorldXZ;
+      void main() {
+        vec4 wPos = modelMatrix * vec4(position, 1.0);
+        float groundY = modelMatrix[3].y;
+        float h = max(0.0, wPos.y - groundY);
+        // 太阳越低影长自然拉长（限制最低仰角防黄昏影过长穿墙/穿路缘）
+        float sunY = max(0.46, uSunDir.y);
+        vec2 projXZ = wPos.xz - (uSunDir.xz / sunY) * h;
+        vec3 shadowW = vec3(projXZ.x, groundY + aLayerY, projXZ.y);
+        vHeight = h;
+        vWorldXZ = projXZ;
+        vec4 mvPosition = viewMatrix * vec4(shadowW, 1.0);
+        gl_Position = projectionMatrix * mvPosition;
+        #include <logdepthbuf_vertex>
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      #include <common>
+      #include <logdepthbuf_pars_fragment>
+      uniform float uDayFactor;
+      uniform float uSunsetFactor;
+      varying float vHeight;
+      varying vec2 vWorldXZ;
+      void main() {
+        #include <logdepthbuf_fragment>
+        if (vWorldXZ.x > 1080.0) discard;
+        // 按车身离地高度产生自然水彩浓淡变化（近底盘深青靛 → 车身清透青蓝 → 车顶柔透天青）
+        float hNorm = clamp(vHeight / 1.65, 0.0, 1.0);
+        float baseCore = 1.0 - smoothstep(0.0, 0.35, hNorm);
+        float tipFade  = smoothstep(0.62, 1.0, hNorm);
+
+        // 世界空间锁定的柔和双频水彩晕染色偏（行驶/静止 0 闪烁，与角色平面影同源水彩语言）
+        float wash = 0.5 + 0.5 * sin(vWorldXZ.x * 4.6 + vWorldXZ.y * 3.5) * cos(vWorldXZ.x * 3.1 - vWorldXZ.y * 5.2);
+
+        // 白天：清透冷青灰蓝水彩罩染（对齐校园太阳阴影比例，暗柏油/浅灰铺装与建筑阴影内均自然沉稳、不泛电光蓝）
+        // 黄昏：自然过渡冷紫靛水彩；夜晚：柔和收敛至轻淡月影
+        float sunsetMix = clamp(uSunsetFactor, 0.0, 1.0);
+        float strength  = mix(0.22, 1.0, smoothstep(0.18, 0.68, uDayFactor));
+
+        vec3 dayCore = vec3(0.28, 0.36, 0.56);
+        vec3 dayMid  = vec3(0.34, 0.43, 0.65);
+        vec3 dayWash = vec3(0.37, 0.47, 0.67);
+        vec3 dayTip  = vec3(0.42, 0.51, 0.71);
+
+        vec3 sunCore = vec3(0.26, 0.28, 0.56);
+        vec3 sunMid  = vec3(0.32, 0.34, 0.65);
+        vec3 sunWash = vec3(0.36, 0.35, 0.67);
+        vec3 sunTip  = vec3(0.40, 0.40, 0.72);
+
+        vec3 coreCol = mix(dayCore, sunCore, sunsetMix);
+        vec3 midCol  = mix(dayMid,  sunMid,  sunsetMix);
+        vec3 washCol = mix(dayWash, sunWash, sunsetMix);
+        vec3 tipCol  = mix(dayTip,  sunTip,  sunsetMix);
+
+        vec3 filterCol = mix(midCol, washCol, wash * 0.48);
+        filterCol = mix(filterCol, coreCol, baseCore * 0.65);
+        filterCol = mix(filterCol, tipCol, tipFade * 0.34);
+
+        vec3 finalMul = mix(vec3(1.0), filterCol, strength);
+        // 物理水彩罩染混合（out.rgb = dst.rgb * finalMul，且严格保留目标 alpha 零干扰 pixel-pass 描边）
+        gl_FragColor = vec4(finalMul, 1.0);
+      }
+    `,
+    side: THREE.FrontSide,
+    transparent: true,
+    depthTest: true,
+    depthWrite: true,
+    depthFunc: THREE.LessDepth,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+    blending: THREE.CustomBlending,
+    blendEquation: THREE.AddEquation,
+    blendSrc: THREE.ZeroFactor,
+    blendDst: THREE.SrcColorFactor,
+    blendEquationAlpha: THREE.AddEquation,
+    blendSrcAlpha: THREE.ZeroFactor,
+    blendDstAlpha: THREE.OneFactor,
+  });
+  mat.userData.isPlanarShadow = true;
+  mat.userData.noPixelShade = true;
+  mat.userData._noPixelShade = true;
+  _carSunShadowMat = mat;
+  return mat;
+}
+
+function getCarSunShadowGeo(kind) {
+  const k = normalizeCarKind(kind);
+  let geo = _carSunShadowGeoCache.get(k);
+  if (geo) return geo;
+
+  const s = SPECS[k];
+  // 两块严格凸体按单调递减微层高顺序合批（lowerBody 0.032m 先画 → cabinCore 0.028m 后画），
+  // 配合 FrontSide 剔除背光面 + depthWrite/LessDepth，1 DrawCall 且 0 自重叠双黑、0 Z-fighting
+  const parts = [
+    { src: extrudeSideProfile(s.lowerPts, s.wid, 0), layerY: 0.032 },
+    { src: extrudeSideProfile(s.cabinPts, s.cabinW, 0), layerY: 0.028 },
+  ];
+  let totalVerts = 0;
+  const prepared = [];
+  for (let i = 0; i < parts.length; i++) {
+    const raw = parts[i].src;
+    const g = raw.index ? raw.toNonIndexed() : raw;
+    if (g !== raw) raw.dispose();
+    const pos = g.getAttribute('position');
+    if (!pos || pos.count === 0) {
+      g.dispose();
+      continue;
+    }
+    prepared.push({ g, pos, layerY: parts[i].layerY });
+    totalVerts += pos.count;
+  }
+
+  const positions = new Float32Array(totalVerts * 3);
+  const layers = new Float32Array(totalVerts);
+  let vOff = 0;
+  for (let i = 0; i < prepared.length; i++) {
+    const { g, pos, layerY } = prepared[i];
+    const cnt = pos.count;
+    for (let j = 0; j < cnt; j++) {
+      const dst3 = (vOff + j) * 3;
+      positions[dst3] = pos.getX(j);
+      positions[dst3 + 1] = pos.getY(j);
+      positions[dst3 + 2] = pos.getZ(j);
+      layers[vOff + j] = layerY;
+    }
+    vOff += cnt;
+    g.dispose();
+  }
+
+  geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('aLayerY', new THREE.BufferAttribute(layers, 1));
+  geo.computeBoundingSphere();
+  if (geo.boundingSphere) geo.boundingSphere.radius += 4.8;
+  _carSunShadowGeoCache.set(k, geo);
+  return geo;
+}
+
+function getCarSunShadowMesh(kind) {
+  const m = new THREE.Mesh(getCarSunShadowGeo(kind), getCarSunShadowMaterial());
+  m.name = 'CarSunPlanarShadow';
+  m.castShadow = false;
+  m.receiveShadow = false;
+  m.renderOrder = 9;
+  m.userData.isPlanarShadow = true;
+  m.userData.noPixelShade = true;
   m.userData.noBuildingFade = true;
   return m;
 }
@@ -1069,7 +1315,7 @@ export function createDrivableCarMesh({ kind = 'sedan', colorHex = 0xf2f4f7, sca
 
   if (rigGeos.paint) {
     const m = new THREE.Mesh(rigGeos.paint, getCarPaintMat(rawHex));
-    m.castShadow = true;
+    m.castShadow = false;
     m.receiveShadow = true;
     m.userData.noBuildingFade = true;
     bodyPivot.add(m);
@@ -1102,7 +1348,7 @@ export function createDrivableCarMesh({ kind = 'sedan', colorHex = 0xf2f4f7, sca
       steerPivot.position.set(wa.x, wa.y, wa.z);
       steerPivot.userData.noBuildingFade = true;
       const wMesh = new THREE.Mesh(rigGeos.wheel, mats.detail);
-      wMesh.castShadow = true;
+      wMesh.castShadow = false;
       wMesh.receiveShadow = true;
       wMesh.userData.noBuildingFade = true;
       steerPivot.add(wMesh);
@@ -1113,8 +1359,9 @@ export function createDrivableCarMesh({ kind = 'sedan', colorHex = 0xf2f4f7, sca
   }
 
   const shadow = getCarShadowMesh(k);
+  const sunShadow = getCarSunShadowMesh(k);
   const beam = getCarHeadlightPoolMesh(k);
-  group.add(shadow, beam);
+  group.add(shadow, sunShadow, beam);
 
   let lastBraking = false;
 

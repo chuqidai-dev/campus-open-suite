@@ -214,6 +214,8 @@ const SKY_FRAGMENT_SHADER = /* glsl */ `
   uniform vec3 uFogColor;
   uniform vec3 uTimeMood; // (day, sunset, night)
   uniform float uTime;
+  uniform float uUltraMode;
+  uniform float uOvercast;
 
   varying vec3 vRayDir;
 
@@ -371,8 +373,9 @@ const SKY_FRAGMENT_SHADER = /* glsl */ `
       vec3 skyDay = mix(dayHor, dayMid, gradMid);
       skyDay = mix(skyDay, dayHigh, gradTop);
       skyDay = mix(skyDay, dayZen, gradZen * 0.78);
-      float daySunGlow = safePow(max(sunDot, 0.0), 5.0) * 0.16 + safePow(max(sunDot, 0.0), 26.0) * 0.22;
-      skyDay += vec3(1.00, 0.94, 0.80) * daySunGlow * smoothstep(0.0, 0.08, y);
+      float daySunGlow = safePow(max(sunDot, 0.0), 5.0) * (0.16 + 0.08 * uUltraMode) + safePow(max(sunDot, 0.0), 26.0) * (0.22 + 0.24 * uUltraMode);
+      float daySunCore = smoothstep(0.9985, 0.9996, max(sunDot, 0.0)) * 0.95 * uUltraMode;
+      skyDay += (vec3(1.00, 0.94, 0.80) * daySunGlow + vec3(1.45, 1.36, 1.12) * daySunCore) * smoothstep(0.0, 0.08, y);
       skyCol += skyDay * uTimeMood.x;
     }
     if (uTimeMood.y > 0.01) {
@@ -385,9 +388,9 @@ const SKY_FRAGMENT_SHADER = /* glsl */ `
       skySet = mix(skySet, setHigh, smoothstep(0.100, 0.320, y));
       skySet = mix(skySet, setZen, gradZen * 0.80);
       float setOrbDot = max(dot(rd, sunsetOrbDir), 0.0);
-      float setHalo = safePow(setOrbDot, 5.0) * 0.24 + safePow(setOrbDot, 36.0) * 0.38;
-      float setCore = smoothstep(0.9982, 0.9995, setOrbDot) * 0.62;
-      skySet += (vec3(1.08, 0.52, 0.20) * setHalo + vec3(1.28, 0.88, 0.50) * setCore) * smoothstep(0.008, 0.045, y);
+      float setHalo = safePow(setOrbDot, 4.5) * (0.24 + 0.16 * uUltraMode) + safePow(setOrbDot, 28.0) * (0.38 + 0.42 * uUltraMode);
+      float setCore = smoothstep(0.9978, 0.9994, setOrbDot) * (0.62 + 1.18 * uUltraMode);
+      skySet += (vec3(1.16, 0.62, 0.26) * setHalo + vec3(1.52, 1.12, 0.66) * setCore) * smoothstep(0.006, 0.042, y);
       skyCol += skySet * uTimeMood.y;
     }
     if (uTimeMood.z > 0.01) {
@@ -539,6 +542,13 @@ const SKY_FRAGMENT_SHADER = /* glsl */ `
     }
 
     // 紧贴地平线极薄空气薄雾，确保远景建筑/树冠雾化与天际 100% 无断层衔接
+    if (uOvercast > 0.005) {
+      float ovLum = dot(skyCol, vec3(0.299, 0.587, 0.114));
+      vec3 ovMuted = mix(skyCol, vec3(ovLum) * vec3(0.95, 0.98, 1.03), uOvercast * 0.56);
+      vec3 ovWash = mix(uFogColor * vec3(0.97, 0.99, 1.02), uFogColor * vec3(0.84, 0.89, 0.95), smoothstep(0.05, 0.65, y));
+      float ovMix = uOvercast * (0.46 + 0.18 * smoothstep(0.0, 0.35, y)) * (1.0 - uTimeMood.z * 0.45);
+      skyCol = mix(ovMuted, ovWash, ovMix);
+    }
     float horVeil = 1.0 - smoothstep(0.0, 0.034, y);
     skyCol = mix(skyCol, uFogColor, horVeil * 0.85);
 
@@ -571,6 +581,8 @@ export class CampusGhibliSky {
         uFogColor: { value: new THREE.Color(0xd4eeff) },
         uTimeMood: { value: new THREE.Vector3(1, 0, 0) },
         uTime: { value: 0 },
+        uUltraMode: { value: 0 },
+        uOvercast: { value: 0 },
       },
       vertexShader: SKY_VERTEX_SHADER,
       fragmentShader: SKY_FRAGMENT_SHADER,
@@ -627,6 +639,18 @@ export class CampusGhibliSky {
     if (preset === 'sunset') m.set(0, 1, 0);
     else if (preset === 'night') m.set(0, 0, 1);
     else m.set(1, 0, 0);
+  }
+
+  setUltraMode(on = false) {
+    if (this.material?.uniforms?.uUltraMode) {
+      this.material.uniforms.uUltraMode.value = on ? 1.0 : 0.0;
+    }
+  }
+
+  setOvercast(amount = 0) {
+    if (this.material?.uniforms?.uOvercast) {
+      this.material.uniforms.uOvercast.value = THREE.MathUtils.clamp(Number(amount) || 0, 0, 1);
+    }
   }
 
   setVisible(visible) {

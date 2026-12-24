@@ -335,7 +335,7 @@ function drawFootballPitchMarkings(ctx, cx, cy, pitchW, pitchL, m, lineW) {
 
 /**
  * 1) 标准 400m 塑胶田径场 + 足球场（单层无缝椭圆合成 DataTexture + 3D 梯形足球门/白球网/角旗）
- *    - 支持 'red'（砖红经典跑道，经典田径场配色）与 'blue'（天空蓝跑道）
+ *    - 支持 'red'（砖红经典跑道，如杭州国际校园）与 'blue'（北航航空蓝跑道，如学院路）
  *    - 零分离悬浮白线盒、0mm 压跑道、0mm 共面闪烁！
  */
 export function addStandardTrackStadium(parent, {
@@ -1261,6 +1261,166 @@ export function addSportsChainlinkSegment(parent, {
       p.userData._sportsKit = true;
       grp.add(p);
     }
+  }
+
+  parent.add(grp);
+  return grp;
+}
+
+/**
+ * 7) 标准大学棒垒球场（纯 DataTexture 绿茵扇形外场 + 红土警戒道 + 红土内场钻石 + 白边线/四垒包/投手丘 + 3D 本垒护网！）
+ *    默认本垒在西南角 (-hw+inset, +hd-inset)、外场朝东北方向展开（1:1 呼应清华紫荆棒球场真实朝向，可用 rotY 任意旋转）
+ */
+export function addStandardBaseballField(parent, {
+  cx = 0, cz = 0,
+  padW = 98, padD = 104,
+  rotY = 0,
+  y = 0.145,
+  thick = 0.055,
+  disposable = true,
+  name = 'StandardBaseballField',
+} = {}) {
+  const grp = new THREE.Group();
+  grp.name = name;
+  grp.position.set(cx, 0, cz);
+  grp.rotation.y = rotY;
+  grp.userData.noBuildingFade = true;
+  grp.userData._sportsKit = true;
+
+  const PPM = 8;
+  const tex = makeSportsDataTexture(padW * PPM, padD * PPM, (ctx, cw, ch) => {
+    const m = (v) => v * PPM;
+    // 1) 底层深绿修剪条纹草坪
+    ctx.fillStyle = '#4a7a34';
+    ctx.fillRect(0, 0, cw, ch);
+    ctx.fillStyle = 'rgba(255,255,255,0.045)';
+    const stripePx = m(6.0);
+    for (let sx = 0; sx < cw; sx += stripePx * 2) {
+      ctx.fillRect(sx, 0, stripePx, ch);
+    }
+
+    // 本垒坐标（贴 SW 内退 15m，外场向 NE 展开：+X 为右外场/一垒侧，-Z 为左外场/三垒侧）
+    const hx = m(15.5);
+    const hz = ch - m(15.5);
+    const outR = m(Math.min(padW, padD) - 19.5);
+    const warnW = m(4.2);
+    const infR = m(30.5);
+    const baseD = m(25.0);
+
+    // 2) 外场扇形红土警戒道（圆弧 + 两侧边道）
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(hx, hz);
+    ctx.arc(hx, hz, outR, -Math.PI * 0.5, 0, false);
+    ctx.closePath();
+    ctx.fillStyle = '#9c4e36';
+    ctx.fill();
+
+    // 3) 外场扇形鲜亮球场绿茵（内缩警戒道）
+    ctx.beginPath();
+    ctx.moveTo(hx, hz);
+    ctx.arc(hx, hz, outR - warnW, -Math.PI * 0.5, 0, false);
+    ctx.closePath();
+    ctx.fillStyle = '#538a3b';
+    ctx.fill();
+    ctx.clip();
+    ctx.fillStyle = 'rgba(255,255,255,0.06)';
+    for (let sx = 0; sx < cw + ch; sx += stripePx * 2) {
+      ctx.beginPath();
+      ctx.moveTo(sx, 0);
+      ctx.lineTo(sx + stripePx, 0);
+      ctx.lineTo(sx + stripePx - ch, ch);
+      ctx.lineTo(sx - ch, ch);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // 4) 内场经典红土弧 + 本垒半圆打击区
+    ctx.fillStyle = '#a85a3d';
+    ctx.beginPath();
+    ctx.moveTo(hx, hz);
+    ctx.arc(hx, hz, infR, -Math.PI * 0.5, 0, false);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(hx, hz, m(7.8), 0, Math.PI * 2);
+    ctx.fill();
+
+    // 5) 内场中心绿草菱形（让开四条红土跑垒通道）
+    ctx.fillStyle = '#568f3d';
+    ctx.beginPath();
+    ctx.moveTo(hx + m(4.2), hz - m(4.2));
+    ctx.lineTo(hx + baseD - m(3.2), hz - m(3.2));
+    ctx.lineTo(hx + baseD - m(3.2), hz - baseD + m(3.2));
+    ctx.lineTo(hx + m(3.2), hz - baseD + m(3.2));
+    ctx.closePath();
+    ctx.fill();
+
+    // 6) 投手丘（内场中心红土圆丘 + 白投手板）
+    const px = hx + baseD * 0.5;
+    const pz = hz - baseD * 0.5;
+    ctx.fillStyle = '#b46546';
+    ctx.beginPath();
+    ctx.arc(px, pz, m(2.8), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(px - m(0.5), pz - m(0.2), m(1.0), m(0.4));
+
+    // 7) 边线（Foul Lines）与四个白色垒包
+    ctx.strokeStyle = 'rgba(248,250,252,0.92)';
+    ctx.lineWidth = Math.max(1.8, m(0.18));
+    ctx.beginPath();
+    ctx.moveTo(hx, hz);
+    ctx.lineTo(hx + outR, hz);
+    ctx.moveTo(hx, hz);
+    ctx.lineTo(hx, hz - outR);
+    ctx.stroke();
+
+    ctx.fillStyle = '#f8fafc';
+    const bSz = m(1.1);
+    for (const [bx, bz] of [
+      [hx, hz],
+      [hx + baseD, hz],
+      [hx + baseD, hz - baseD],
+      [hx, hz - baseD],
+    ]) {
+      ctx.fillRect(bx - bSz * 0.5, bz - bSz * 0.5, bSz, bSz);
+    }
+
+    applyMicroGranule(ctx, cw, ch, 8, 7791);
+  }, { srgb: true, linear: true });
+
+  const sideMat = makeMat({ color: 0x456e30, roughness: 0.92 }, disposable);
+  const topMat = makeMat({ map: tex, roughness: 0.88, metalness: 0.0 }, disposable);
+  topMat.userData._noUvCheck = true;
+
+  const slab = new THREE.Mesh(new THREE.BoxGeometry(padW, thick, padD), [sideMat, sideMat, topMat, sideMat, sideMat, sideMat]);
+  slab.position.y = y - thick * 0.5;
+  slab.receiveShadow = true;
+  slab.userData.noBuildingFade = true;
+  slab.userData._sportsKit = true;
+  grp.add(slab);
+
+  // 本垒后侧简洁 3D 弧形护网立柱（SW 角 5 根深灰钢柱+横梁，清晰可辨棒垒球场特色）
+  const hw = padW * 0.5, hd = padD * 0.5;
+  const hxW = -hw + 15.5, hzW = hd - 15.5;
+  const postMat = cachedSportsMat('bb:post', { color: 0x3b4856, roughness: 0.52, metalness: 0.3 }, disposable);
+  const backPts = [];
+  for (let i = 0; i <= 4; i++) {
+    const a = Math.PI * 0.45 + (i / 4) * (Math.PI * 0.60);
+    backPts.push([hxW + Math.cos(a) * 10.5, hzW + Math.sin(a) * 10.5]);
+  }
+  for (const [bx, bz] of backPts) {
+    const p = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.09, 4.2, 6), postMat);
+    p.position.set(bx, y + 2.1, bz);
+    p.castShadow = true;
+    p.userData.noBuildingFade = true;
+    p.userData._sportsKit = true;
+    grp.add(p);
+  }
+  for (let i = 0; i < backPts.length - 1; i++) {
+    grp.add(createRod([backPts[i][0], y + 4.1, backPts[i][1]], [backPts[i + 1][0], y + 4.1, backPts[i + 1][1]], 0.06, postMat, false));
   }
 
   parent.add(grp);

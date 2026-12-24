@@ -1,4 +1,12 @@
 import * as THREE from '../../../vendor/three/build/three.module.js';
+import {
+  FACE_CANVAS_W,
+  FACE_CANVAS_H,
+  FACE_DNA_PRESETS,
+  createDefaultFaceParams,
+  normalizeFaceDNA,
+  renderParametricPixelFace,
+} from './pixel-face-rig.js';
 
 /**
  * 北航 3D 立方体小人 · 2× 高密精细像素皮肤图集系统 (128×128 NearestFilter)
@@ -96,22 +104,64 @@ export const SKIN_TILES = {
   back_accent:     [80, 104, 16, 16],
 };
 
+// 统一物理像素单位 table（基准 PX_CM = ~1.50 cm/px，与 20×12 像素脸部与 27×27 头壳严格 1:1 等大！全部 <= 原 2× 图块尺寸，零重叠零改图集！）
+export const UNIFIED_TILE_OUT_PX = {
+  head_front:  [27, 27], // 41.0 × 41.6 cm -> 1.52 × 1.54 cm
+  head_right:  [27, 27],
+  head_back:   [27, 27],
+  head_left:   [27, 27],
+  head_top:    [27, 27],
+  head_bottom: [27, 27],
+  hair_strand: [27, 27],
+  hair_shade:  [27, 27],
+  torso_front: [23, 29], // 35.20 × 43.45 cm -> 1.53 × 1.50 cm（奇数宽严格居中对称轴 x=11）
+  torso_back:  [23, 29],
+  torso_side:  [14, 29], // 20.90 × 43.45 cm -> 1.49 × 1.50 cm
+  torso_top:   [23, 14], // 35.20 × 20.90 cm -> 1.53 × 1.49 cm
+  torso_bot:   [23, 14],
+  hem_front:   [23,  8], // 35.20 × 12.65 cm -> 1.53 × 1.58 cm
+  hem_back:    [23,  8],
+  hem_side:    [14,  8], // 20.90 × 12.65 cm -> 1.49 × 1.58 cm
+  arm_up_f:    [7,  18], // 10.73 × 26.40 cm -> 1.53 × 1.47 cm
+  arm_up_s:    [9,  18], // 13.20 × 26.40 cm -> 1.47 × 1.47 cm
+  bare_up_f:   [7,  18],
+  bare_up_s:   [9,  18],
+  arm_lo_f:    [7,  12], // 10.73 × 17.60 cm -> 1.53 × 1.47 cm
+  arm_lo_s:    [9,  12], // 13.20 × 17.60 cm -> 1.47 × 1.47 cm
+  bare_lo_f:   [7,  12],
+  bare_lo_s:   [9,  12],
+  hand_f:      [7,   8], // 10.45 × 11.55 cm -> 1.49 × 1.44 cm
+  hand_s:      [8,   8], // 12.65 × 11.55 cm -> 1.58 × 1.44 cm
+  hand_bot:    [7,   8],
+  arm_top:     [7,   9], // 10.73 × 13.20 cm -> 1.53 × 1.47 cm
+  thigh_f:     [11, 21], // 16.50 × 31.90 cm -> 1.50 × 1.52 cm
+  thigh_s:     [12, 21], // 17.60 × 31.90 cm -> 1.47 × 1.52 cm
+  shin_f:      [11,  9], // 16.50 × 13.75 cm -> 1.50 × 1.53 cm
+  shin_s:      [12,  9], // 17.60 × 13.75 cm -> 1.47 × 1.53 cm
+  cuff_f:      [11,  9],
+  cuff_s:      [12,  9],
+};
+
 /**
- * 为标准 THREE.BoxGeometry 的 6 个面精准绑定图集子块 UV（100% 正向零倒置、零边缘渗色）
+ * 为标准 THREE.BoxGeometry 的 6 个面精准绑定图集子块 UV（100% 正向零倒置、零边缘渗色、全身统一 ~1.50cm 像素单位！）
  * faces: { px, nx, py, ny, pz, nz } -> 对应 +X(角色左), -X(角色右), +Y(顶), -Y(底), +Z(正面), -Z(背面)
 */
 export function makeSkinBoxGeo(w, h, d, faces) {
   const geo = new THREE.BoxGeometry(w, h, d);
   const uv = geo.attributes.uv;
   const order = [faces.px, faces.nx, faces.py, faces.ny, faces.pz, faces.nz];
-  const S = SKIN_ATLAS_SIZE;
-  const eps = 0.04; // 杜绝相邻图块亚像素边界渗色
+  const S = SKIN_ATLAS_SIZE * 2; // 256px 物理输出图集坐标
+  const eps = 0.08; // 杜绝相邻图块亚像素边界渗色
   for (let f = 0; f < 6; f++) {
     const spec = order[f];
     const tileName = typeof spec === 'string' ? spec : spec.tile;
     const flipX = typeof spec === 'object' && !!spec.flipX;
     const rect = SKIN_TILES[tileName] || SKIN_TILES.white_clean;
-    const [rx, ry, rw, rh] = rect;
+    const uni = UNIFIED_TILE_OUT_PX[tileName];
+    const rx = rect[0] * 2;
+    const ry = rect[1] * 2;
+    const rw = uni ? uni[0] : rect[2] * 2;
+    const rh = uni ? uni[1] : rect[3] * 2;
     const u0 = (rx + eps) / S;
     const u1 = (rx + rw - eps) / S;
     const vTop = 1 - (ry + eps) / S;
@@ -457,13 +507,21 @@ function paintSkinAtlas(ctx, cfg) {
     const [ox, oy] = SKIN_TILES[tileKey];
     px(ctx, ox, oy, 0, 0, 16, 16, skin);
     px(ctx, ox, oy, 0, 14, 16, 2, skinSh);
-    // 头发包覆侧面（发丝竖条层次）
+    // 头发包覆侧面（严丝合缝衔接 head_front 额角发际线，补齐前发鬓角彻底消除太阳穴秃块，并保留 earX 完整耳窗！）
+    const isHatSide = ['cap', 'bucket', 'beanie', 'beret', 'grad_cap'].includes(headwearStyle);
+    const frontEdgeLen = hs === 'crew' ? 6 : (isHatSide ? (fem ? 12 : 8) : (fem ? 13 : 9));
     for (let x = 0; x < 16; x++) {
-      const lx = flip ? 15 - x : x; // lx=0 朝脸前，lx=15 朝脑后
-      const hairLen = lx < 3 ? 4 : lx < 5 ? (fem ? 11 : 7) : lx < 10 ? (fem ? 13 : 9) : 13;
+      const lx = flip ? 15 - x : x; // lx=0 朝脸前额角，lx=15 朝脑后
+      let hairLen;
+      if (lx <= 2) hairLen = frontEdgeLen;
+      else if (lx === 3) hairLen = hs === 'crew' ? 6 : (fem ? 12 : 8);
+      else if (lx === 4) hairLen = hs === 'crew' ? 6 : (fem ? 10 : 8);
+      else if (lx <= 9)  hairLen = 8; // 耳朵窗口 (y=8..11) 紧贴发际线清晰露出
+      else hairLen = 13;
       const col = x % 3 === 0 ? hairSh : x % 4 === 1 ? hairMid : hair;
       px(ctx, ox, oy, x, 0, 1, hairLen, col);
       if (hairLen > 4) dot(ctx, ox, oy, x, 2, hairHi);
+      if (lx <= 2 && hairLen >= 9) dot(ctx, ox, oy, x, hairLen - 1, hairSh);
     }
     // 可爱像素耳朵（在侧面中后方露出一角）
     const earX = flip ? 7 : 6;
@@ -567,15 +625,11 @@ function paintSkinAtlas(ctx, cfg) {
       px(ctx, bx, by, 6, 10, 4, 5, stripe);
       px(ctx, bx, by, 7, 11, 2, 3, shirt);
     } else if (topStyle === 'varsity') {
-      // 北航蓝白棒球服：罗纹条纹领 + 前襟白按扣 + 校徽绣标 + 斜袋边 + 条纹下摆
+      // 经典学院蓝白棒球服：罗纹条纹领 + 前襟白按扣 + 斜袋边 + 条纹下摆
       px(ctx, fx, fy, 4, 0, 8, 2, stripe);
       px(ctx, fx, fy, 5, 0, 6, 1, shirtDeep);
       px(ctx, fx, fy, 7, 2, 2, 16, shirtSh);
       for (const y of [4, 8, 12, 15]) dot(ctx, fx, fy, 8, y, stripe); // 金属按扣
-      // 左胸北航「B」像素小校徽
-      px(ctx, fx, fy, 10, 4, 3, 4, stripe);
-      dot(ctx, fx, fy, 11, 5, shirt);
-      dot(ctx, fx, fy, 11, 6, shirt);
       // 斜插口袋白边
       px(ctx, fx, fy, 2, 13, 3, 1, stripe);
       px(ctx, fx, fy, 11, 13, 3, 1, stripe);
@@ -951,10 +1005,14 @@ function paintSkinAtlas(ctx, cfg) {
     for (const [key, isSide] of [['thigh_f', false], ['thigh_s', true]]) {
       const [ox, oy] = SKIN_TILES[key];
       if (isSkirt) {
+        // 大腿综合安全裤贴图：y=0..8（3.26U，站立严藏于 3.60U 裙摆内，奔跑/跳跃掀裙时完整呈现深色打底安全裤！）
         px(ctx, ox, oy, 0, 0, 8, 16, skin);
-        px(ctx, ox, oy, 0, 0, 8, 3, skinSh); // 裙底柔影
-        px(ctx, ox, oy, 0, 0, 1, 16, skinSh);
-        px(ctx, ox, oy, 7, 0, 1, 16, skinSh);
+        px(ctx, ox, oy, 0, 0, 8, 9, '#1f2432');
+        px(ctx, ox, oy, 1, 0, 6, 8, pantsDeep);
+        px(ctx, ox, oy, 0, 8, 8, 1, '#141824'); // 安全裤裤脚压线
+        px(ctx, ox, oy, 0, 9, 8, 1, skinSh);    // 裤脚下柔影
+        px(ctx, ox, oy, 0, 9, 1, 7, skinSh);
+        px(ctx, ox, oy, 7, 9, 1, 7, skinSh);
       } else {
         px(ctx, ox, oy, 0, 0, 8, 16, pants);
         px(ctx, ox, oy, 0, 0, 1, 16, pantsSh);
@@ -1154,7 +1212,7 @@ function paintSkinAtlas(ctx, cfg) {
     for (let y = 0; y < 8; y += 2) for (let x = (y % 4) / 2; x < 8; x += 2) dot(ctx, ox, oy, x, y, '#dfd7c6');
   }
 
-  // 5d) 双肩书包（主包拉链 + 校徽布章 + 独立 3D 前兜拉链 + 侧水壶网袋）
+  // 5d) 双肩书包（主包拉链 + 极简缝线 + 独立 3D 前兜拉链 + 侧水壶网袋）
   {
     const [ox, oy] = SKIN_TILES.pack_front;
     px(ctx, ox, oy, 0, 0, 14, 16, pack);
@@ -1162,8 +1220,7 @@ function paintSkinAtlas(ctx, cfg) {
     px(ctx, ox, oy, 13, 0, 1, 16, packSh);
     px(ctx, ox, oy, 0, 15, 14, 1, packSh);
     px(ctx, ox, oy, 2, 2, 10, 1, '#cfd6e0'); // 主包顶拉链
-    px(ctx, ox, oy, 5, 4, 4, 3, '#e8e0cc');  // 校园布章
-    px(ctx, ox, oy, 6, 5, 2, 1, '#2d68c4');
+    px(ctx, ox, oy, 5, 4, 4, 1, packHi);    // 极简提花缝线（无校徽）
   }
   {
     const [ox, oy] = SKIN_TILES.pack_pocket;
@@ -1368,7 +1425,1193 @@ export function buildSkinSignature(cfg) {
     cfg.sleeveless ? 1 : 0,
     cfg.shortSleeve ? 1 : 0,
     cfg.ambientNpc ? 1 : 0,
+    cfg._hasExprOverlay ? 1 : 0,
+    cfg.bangStyle || '',
+    cfg.facePreset || '',
   ].join('|');
+}
+
+// 统一 ~1.50cm×1.50cm 物理像素密度输出：原生 27×27 纯方格头发/刘海/圆角耳 + 23×29 精修重绘全套服装（零 EPX 糊边、零跨块渗色，完全兼容旧 UV 与 DIY）
+export const SKIN_ATLAS_OUT_SIZE = SKIN_ATLAS_SIZE * 2;
+let _SCRATCH_128_CV = null;
+let _SCRATCH_128_CTX = null;
+const _SCRATCH_TILE_POOL = [];
+
+function ensureScratch128() {
+  if (!_SCRATCH_128_CV) {
+    _SCRATCH_128_CV = document.createElement('canvas');
+    _SCRATCH_128_CV.width = SKIN_ATLAS_SIZE;
+    _SCRATCH_128_CV.height = SKIN_ATLAS_SIZE;
+    _SCRATCH_128_CTX = _SCRATCH_128_CV.getContext('2d', { willReadFrequently: true });
+  }
+  return { cv: _SCRATCH_128_CV, ctx: _SCRATCH_128_CTX };
+}
+
+function acquireScratchTile(w, h) {
+  let entry = _SCRATCH_TILE_POOL.find((e) => !e.busy);
+  if (!entry) {
+    const cv = document.createElement('canvas');
+    cv.width = w;
+    cv.height = h;
+    entry = { cv, ctx: cv.getContext('2d'), busy: false };
+    _SCRATCH_TILE_POOL.push(entry);
+  }
+  entry.busy = true;
+  if (entry.cv.width !== w) entry.cv.width = w;
+  if (entry.cv.height !== h) entry.cv.height = h;
+  entry.ctx.imageSmoothingEnabled = false;
+  entry.ctx.clearRect(0, 0, w, h);
+  return entry;
+}
+
+function warmSkinTone(hex, mul) {
+  const [r, g, b] = parseRgb(hex);
+  return rgbStr(r * mul, g * (mul * 0.99), b * (mul * 0.97));
+}
+
+function makeNativeTilePainter(oCtx, tileKey, w, h) {
+  const entry = acquireScratchTile(w, h);
+  const { cv, ctx } = entry;
+  const p = (x, y, col, rw = 1, rh = 1) => {
+    const rx = Math.round(x);
+    const ry = Math.round(y);
+    const ww = Math.round(rw);
+    const hh = Math.round(rh);
+    if (ww <= 0 || hh <= 0) return;
+    ctx.fillStyle = col;
+    ctx.fillRect(rx, ry, ww, hh);
+  };
+  const commit = () => {
+    try {
+      const rect = SKIN_TILES[tileKey];
+      if (!rect) return;
+      const rx = rect[0] * 2;
+      const ry = rect[1] * 2;
+      const slotW = rect[2] * 2;
+      const slotH = rect[3] * 2;
+      const uni = UNIFIED_TILE_OUT_PX[tileKey];
+      oCtx.imageSmoothingEnabled = false;
+      oCtx.clearRect(rx, ry, slotW, slotH);
+      if (uni) {
+        const [uw, uh] = uni;
+        oCtx.drawImage(cv, 0, 0, w, h, rx, ry, uw, uh);
+        if (uw < slotW) oCtx.drawImage(cv, w - 1, 0, 1, h, rx + uw, ry, 1, uh);
+        if (uh < slotH) oCtx.drawImage(cv, 0, h - 1, w, 1, rx, ry + uh, uw, 1);
+        if (uw < slotW && uh < slotH) oCtx.drawImage(cv, w - 1, h - 1, 1, 1, rx + uw, ry + uh, 1, 1);
+      } else {
+        oCtx.drawImage(cv, 0, 0, w, h, rx, ry, slotW, slotH);
+      }
+    } finally {
+      entry.busy = false;
+    }
+  };
+  return { p, commit, w, h };
+}
+
+function resolveNativeBangPreset(hs, fem, isHat, explicitBang) {
+  if (explicitBang) return explicitBang;
+  if (isHat) return fem ? 'hat_fem' : 'hat_boy';
+  if (hs === 'crew') return 'boy_crew';
+  if (hs === 'pompadour') return 'boy_pomp';
+  if (hs === 'bob' || hs === 'bob_band' || hs === 'bob_clip') return 'air_bob';
+  if (hs === 'long') return 'korean_side';
+  if (hs === 'pigtails' || hs === 'ponytail') return 'idol_wispy';
+  if (hs === 'bun') return 'bun_doll';
+  if (hs === 'spiky') return 'boy_comma';
+  return fem ? 'air_bob' : 'boy_layered';
+}
+
+let _NPC_FACE_CV = null;
+let _NPC_FACE_CTX = null;
+const _NPC_FACE_NEUTRAL = createDefaultFaceParams();
+const _NPC_FACE_POOL_M = ['default_cute', 'sunny_student', 'cool_senior', 'retro_dot'];
+const _NPC_FACE_POOL_F = ['default_cute', 'gentle_sister', 'sunny_student', 'retro_dot'];
+
+function hashNpcFaceSeed(cfg) {
+  const s = `${cfg?.hdCharId ?? 0}|${cfg?.hairStyle || ''}|${cfg?.hairColor || ''}|${cfg?.shirtColor || ''}|${cfg?.pantsColor || ''}|${cfg?.topStyle || ''}|${cfg?.glasses ? 1 : 0}`;
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h;
+}
+
+function paintModernNpcFaceInto27(F, cfg, pal) {
+  if (typeof document === 'undefined') return false;
+  if (!_NPC_FACE_CV) {
+    _NPC_FACE_CV = document.createElement('canvas');
+    _NPC_FACE_CV.width = FACE_CANVAS_W;
+    _NPC_FACE_CV.height = FACE_CANVAS_H;
+    _NPC_FACE_CTX = _NPC_FACE_CV.getContext('2d', { willReadFrequently: true });
+  }
+  if (!_NPC_FACE_CTX) return false;
+
+  const { skin, hair, faceCol, fem, useSoftEye, irisTop, irisBot } = pal;
+  const seed = hashNpcFaceSeed(cfg);
+  const pool = fem ? _NPC_FACE_POOL_F : _NPC_FACE_POOL_M;
+  const presetKey = (cfg?.facePreset && FACE_DNA_PRESETS[cfg.facePreset])
+    ? cfg.facePreset
+    : pool[seed % pool.length];
+  const baseDna = cfg?.faceDNA
+    ? normalizeFaceDNA(cfg.faceDNA)
+    : normalizeFaceDNA(FACE_DNA_PRESETS[presetKey]?.dna || FACE_DNA_PRESETS.default_cute.dna);
+
+  const wantGlasses = Boolean((cfg?.glasses && cfg?.ambientNpc) || (cfg?.faceStyle && cfg.faceStyle !== 'none' && cfg.faceStyle !== 'cheek_bandaid'));
+  const dna = { ...baseDna, customized: Boolean(baseDna.customized || wantGlasses) };
+  if (wantGlasses && (!dna.glassesStyle || dna.glassesStyle === 'none')) {
+    dna.glassesStyle = cfg?.faceStyle === 'glasses_round'
+      ? 'round'
+      : cfg?.faceStyle === 'sunglasses'
+        ? 'sunglasses'
+        : ((seed >> 4) % 3 === 0 ? 'round' : 'square');
+    dna.glassesColor = faceCol || '#262b34';
+    dna.glassesLensAlpha = dna.glassesStyle === 'sunglasses' ? 0.78 : 0.14;
+  }
+
+  const bio = {
+    skinHex: skin,
+    irisTop,
+    irisBot,
+    browHex: tone(hair, 0.78),
+    eyeH: useSoftEye ? 16 : 12,
+  };
+  renderParametricPixelFace(_NPC_FACE_CTX, _NPC_FACE_NEUTRAL, bio, false, dna);
+
+  // 将原生 20×12 (~1.5cm/px) 五官严格居中无拉伸合成到 27×27 head_front（左眼 x=5..9，右眼 x=17..21，中轴 x=13 自动衔接镜桥/嘴/鼻）
+  const data = _NPC_FACE_CTX.getImageData(0, 0, FACE_CANVAS_W, FACE_CANVAS_H).data;
+  const dy = 13;
+  const putPx = (dx, yOut, r, g, b, a) => {
+    if (a < 28 || dx < 0 || dx >= 27 || yOut < 0 || yOut >= 27) return;
+    F.p(dx, yOut, a >= 245 ? rgbStr(r, g, b) : `rgba(${r},${g},${b},${(a / 255).toFixed(3)})`, 1, 1);
+  };
+  for (let sy = 0; sy < FACE_CANVAS_H; sy++) {
+    const yOut = dy + sy;
+    for (let sx = 0; sx < 10; sx++) {
+      const i = (sy * FACE_CANVAS_W + sx) * 4;
+      putPx(3 + sx, yOut, data[i], data[i + 1], data[i + 2], data[i + 3]);
+    }
+    for (let sx = 10; sx < 20; sx++) {
+      const i = (sy * FACE_CANVAS_W + sx) * 4;
+      putPx(14 + (sx - 10), yOut, data[i], data[i + 1], data[i + 2], data[i + 3]);
+    }
+    const iL = (sy * FACE_CANVAS_W + 9) * 4;
+    const iR = (sy * FACE_CANVAS_W + 10) * 4;
+    if (data[iL + 3] >= 28 && data[iR + 3] >= 28) {
+      putPx(13, yOut,
+        Math.round((data[iL] + data[iR]) * 0.5),
+        Math.round((data[iL + 1] + data[iR + 1]) * 0.5),
+        Math.round((data[iL + 2] + data[iR + 2]) * 0.5),
+        Math.max(data[iL + 3], data[iR + 3]));
+    }
+  }
+  return true;
+}
+
+function paintNative1p5HeadAndHair(oCtx, cfg, pal) {
+  const {
+    skin, hair, headband, faceCol, hs, fem, isHat, headwearStyle, faceStyle,
+    useKunioEye, useSoftEye, irisTop, irisBot, blush,
+  } = pal;
+
+  const hHi2 = tone(hair, 1.40);
+  const hHi  = tone(hair, 1.24);
+  const hMid = tone(hair, 1.11);
+  const hSh  = tone(hair, 0.80);
+  const hDp  = tone(hair, 0.65);
+
+  const skinHi   = warmSkinTone(skin, 1.05);
+  const skinEdge = tone(skin, 0.88);
+  const skinDeep = tone(skin, 0.72);
+  const tipSh    = mixCol(skin, '#966248', 0.17);
+
+  // 1) 3D 头发块（hair_strand / hair_shade / head_top / head_back / head_bottom）严格 27×27 纯像素
+  // hair_shade 仅做 6% 轻微层次压暗（原 20% 叠加水彩背光导致后发明显偏深发灰），确保前后发色高度一致！
+  const hBackBase = tone(hair, 0.94);
+  for (const [key, isShade] of [['hair_strand', false], ['hair_shade', true]]) {
+    const T = makeNativeTilePainter(oCtx, key, 27, 27);
+    const base = isShade ? hBackBase : hair;
+    const dark = isShade ? hSh : hSh;
+    const mid  = isShade ? hair : hMid;
+    const hi   = isShade ? hMid : hHi;
+    T.p(0, 0, base, 27, 27);
+    for (const [x, w] of [[0, 4], [5, 5], [11, 4], [16, 6], [23, 4]]) {
+      T.p(x, 0, base, w, 27);
+      T.p(x + Math.floor(w / 2), 2, mid, Math.max(1, w - 3), 20);
+    }
+    for (const sx of [4, 10, 15, 22]) T.p(sx, 0, dark, 1, 27);
+    for (const [hx, hw, hy] of [[1, 3, 6], [6, 3, 7], [12, 2, 6], [17, 4, 7], [24, 2, 6]]) {
+      T.p(hx, hy, hi, hw, 2);
+    }
+    T.p(0, 25, hSh, 27, 2);
+    T.commit();
+  }
+  {
+    const T = makeNativeTilePainter(oCtx, 'head_top', 27, 27);
+    T.p(0, 0, hair, 27, 27);
+    for (const sx of [5, 11, 16, 22]) T.p(sx, 0, hSh, 1, 27);
+    T.p(4, 7, hMid, 19, 5);
+    T.p(6, 8, hHi, 5, 2); T.p(13, 9, hHi, 4, 2); T.p(19, 8, hHi, 3, 2);
+    T.p(12, 13, hDp, 3, 2);
+    T.commit();
+  }
+  {
+    const T = makeNativeTilePainter(oCtx, 'head_back', 27, 27);
+    const bl = fem ? 24 : 21;
+    T.p(0, 0, skinEdge, 27, 27);
+    T.p(0, 0, hair, 27, bl);
+    for (const sx of [4, 10, 16, 22]) T.p(sx, 0, hSh, 1, bl);
+    for (const [hx, hw, hy] of [[1, 2, 5], [6, 3, 6], [12, 3, 5], [18, 3, 6], [24, 2, 5]]) {
+      T.p(hx, hy, hHi, hw, 2);
+    }
+    T.p(0, bl - 2, hSh, 27, 2);
+    T.commit();
+  }
+  {
+    const T = makeNativeTilePainter(oCtx, 'head_bottom', 27, 27);
+    T.p(0, 0, skinEdge, 27, 27);
+    T.p(7, 7, skinDeep, 13, 13);
+    T.commit();
+  }
+
+  // 2) head_front (27×27)：宽发束自然收尖 + 断续弧形发丝光 + 贴发 1px 淡暖影 + 修颜渐收鬓角
+  {
+    const F = makeNativeTilePainter(oCtx, 'head_front', 27, 27);
+    F.p(0, 0, skin, 27, 27);
+    F.p(5, 13, skinHi, 17, 11);
+    F.p(0, 25, skinEdge, 27, 2);
+
+    // 全部 NPC / 关闭动态表情的静态预览：统一使用当前 FaceDNA (~1.5cm/px 20×12) 精绘五官直接烘焙，0 额外 DrawCall！
+    if (!cfg?._hasExprOverlay) {
+      const bakedModern = !useKunioEye && paintModernNpcFaceInto27(F, cfg, pal);
+      if (!bakedModern) {
+        const eyeY = 16;
+        const eyeH = useSoftEye ? 6 : 5;
+        const irisM = mixCol(irisTop, irisBot, 0.5);
+        F.p(5, eyeY, '#f8fafd', 2, eyeH);
+        F.p(7, eyeY, irisTop, 3, 2);
+        F.p(7, eyeY + 2, irisM, 3, eyeH - 3);
+        F.p(7, eyeY + eyeH - 1, irisBot, 3, 1);
+        F.p(20, eyeY, '#f8fafd', 2, eyeH);
+        F.p(17, eyeY, irisTop, 3, 2);
+        F.p(17, eyeY + 2, irisM, 3, eyeH - 3);
+        F.p(17, eyeY + eyeH - 1, irisBot, 3, 1);
+        if (useKunioEye) {
+          F.p(5, 13, '#1c1a20', 5, 1);
+          F.p(17, 13, '#1c1a20', 5, 1);
+        }
+        F.p(4, 22, blush, 3, 1);
+        F.p(20, 22, blush, 3, 1);
+        if (cfg?.glasses && cfg?.ambientNpc) {
+          for (const gx of [4, 16]) {
+            F.p(gx, 15, faceCol, 7, 1);
+            F.p(gx, 22, faceCol, 7, 1);
+            F.p(gx, 16, faceCol, 1, 6);
+            F.p(gx + 6, 16, faceCol, 1, 6);
+          }
+          F.p(11, 18, faceCol, 5, 1);
+        }
+      }
+    }
+
+    const mask = new Uint8Array(27 * 27);
+    const setH = (x, y, col, w = 1, h = 1) => {
+      const rx = Math.round(x);
+      const ry = Math.round(y);
+      const rw = Math.round(w);
+      const rh = Math.round(h);
+      for (let yy = ry; yy < ry + rh; yy++) {
+        for (let xx = rx; xx < rx + rw; xx++) {
+          if (xx >= 0 && xx < 27 && yy >= 0 && yy < 27) {
+            mask[yy * 27 + xx] = 1;
+            F.p(xx, yy, col, 1, 1);
+          }
+        }
+      }
+    };
+
+    const drawLock = ({ x0, w, y0 = 0, tipY, lean = 0, toneBase = hair, sheenY = 6, creaseSide = 'L', softTip = true }) => {
+      const h = tipY - y0;
+      for (let y = y0; y <= tipY; y++) {
+        const t = (y - y0) / Math.max(1, h);
+        let curW = w;
+        if (softTip) {
+          if (y === tipY) curW = Math.max(2, w - 2);
+          else if (y === tipY - 1 && w >= 5) curW = w - 1;
+        }
+        const shift = lean * Math.pow(t, 1.35);
+        const cx = x0 + w * 0.5 + shift;
+        const lx = Math.round(cx - curW * 0.5);
+        for (let dx = 0; dx < curW; dx++) {
+          const xx = lx + dx;
+          let col = toneBase;
+          if (y <= 1) col = hDp;
+          else if (y === 2) col = hSh;
+          if (y >= 3 && y < tipY - 1) {
+            if (creaseSide === 'L' && dx === 0 && curW >= 4) col = hSh;
+            if (creaseSide === 'R' && dx === curW - 1 && curW >= 4) col = hSh;
+          }
+          setH(xx, y, col);
+        }
+        if (sheenY > 0 && (y === sheenY || y === sheenY + 1) && curW >= 3) {
+          const hlx = lx + 1;
+          const hlw = Math.max(1, curW - 2);
+          setH(hlx, y, y === sheenY ? hHi : hMid, hlw, 1);
+          if (y === sheenY && hlw >= 3) setH(hlx + Math.floor(hlw / 2), y, hHi2, 1, 1);
+        }
+      }
+    };
+
+    const drawSideLocks = (len, innerCurve = true) => {
+      for (let y = 0; y < len; y++) {
+        const w = !innerCurve ? (y < len - 2 ? 3 : 2)
+          : (y < 10 ? 4 : y < len - 3 ? 3 : y < len - 1 ? 2 : 1);
+        setH(0, y, hair, w, 1);
+        setH(27 - w, y, hair, w, 1);
+        if (w >= 2 && y >= 11 && y <= 17) {
+          setH(1, y, hMid);
+          setH(25, y, hMid);
+        }
+        if (y === 6 || y === 7) {
+          setH(1, y, y === 6 ? hHi : hMid, Math.min(2, w - 1), 1);
+          setH(25 - Math.min(1, w - 2), y, y === 6 ? hHi : hMid, Math.min(2, w - 1), 1);
+        }
+      }
+    };
+
+    const fillCrown = (depth = 9) => {
+      for (let y = 0; y < depth; y++) {
+        const col = y <= 1 ? hDp : (y === 2 ? hSh : hair);
+        setH(0, y, col, 27, 1);
+      }
+    };
+
+    const bangPreset = resolveNativeBangPreset(hs, fem, isHat, cfg?.bangStyle);
+
+    if (bangPreset === 'hat_fem' || bangPreset === 'hat_boy') {
+      fillCrown(7);
+      drawSideLocks(fem ? 21 : 14, fem);
+      drawLock({ x0: 2,  w: 7, tipY: 11, lean:  0.4, toneBase: hair, sheenY: 5, creaseSide: 'R' });
+      drawLock({ x0: 10, w: 7, tipY: 12, lean:  0.0, toneBase: hMid, sheenY: 5, creaseSide: 'L' });
+      drawLock({ x0: 18, w: 7, tipY: 11, lean: -0.4, toneBase: hair, sheenY: 5, creaseSide: 'L' });
+    } else if (bangPreset === 'boy_crew') {
+      fillCrown(7);
+      drawSideLocks(11, false);
+      drawLock({ x0: 3,  w: 7, tipY: 9, lean:  0.3, toneBase: hair, sheenY: 4, creaseSide: 'R' });
+      drawLock({ x0: 10, w: 7, tipY: 8, lean:  0.0, toneBase: hMid, sheenY: 4, creaseSide: 'L' });
+      drawLock({ x0: 17, w: 7, tipY: 9, lean: -0.3, toneBase: hair, sheenY: 4, creaseSide: 'L' });
+    } else if (bangPreset === 'boy_pomp') {
+      fillCrown(6);
+      drawSideLocks(14, false);
+      setH(3, 5, hair, 21, 2);
+      setH(6, 2, hHi, 15, 2);
+      setH(3, 7, hSh, 3, 1);
+      setH(21, 7, hSh, 3, 1);
+    } else if (bangPreset === 'korean_side') {
+      fillCrown(9);
+      drawSideLocks(24, true);
+      drawLock({ x0: 2,  w: 6, tipY: 13, lean: -0.6, toneBase: hair, sheenY: 6, creaseSide: 'R' });
+      drawLock({ x0: 8,  w: 7, tipY: 12, lean:  1.2, toneBase: hair, sheenY: 5, creaseSide: 'L' });
+      drawLock({ x0: 13, w: 7, tipY: 14, lean:  1.4, toneBase: hMid, sheenY: 6, creaseSide: 'L' });
+      drawLock({ x0: 19, w: 6, tipY: 15, lean:  0.6, toneBase: hair, sheenY: 6, creaseSide: 'L' });
+      setH(7, 2, hDp, 1, 6);
+    } else if (bangPreset === 'curtain_soft') {
+      fillCrown(8);
+      drawSideLocks(24, true);
+      drawLock({ x0: 2,  w: 6, tipY: 15, lean: -0.5, toneBase: hair, sheenY: 6, creaseSide: 'R' });
+      drawLock({ x0: 6,  w: 6, tipY: 13, lean: -1.6, toneBase: hMid, sheenY: 5, creaseSide: 'R' });
+      drawLock({ x0: 15, w: 6, tipY: 13, lean:  1.6, toneBase: hMid, sheenY: 5, creaseSide: 'L' });
+      drawLock({ x0: 19, w: 6, tipY: 15, lean:  0.5, toneBase: hair, sheenY: 6, creaseSide: 'L' });
+      setH(13, 1, hDp, 1, 6);
+    } else if (bangPreset === 'idol_wispy') {
+      fillCrown(10);
+      drawSideLocks(24, true);
+      drawLock({ x0: 2,  w: 6, tipY: 15, lean:  0.5, toneBase: hair, sheenY: 6, creaseSide: 'R' });
+      drawLock({ x0: 8,  w: 6, tipY: 13, lean:  0.8, toneBase: hair, sheenY: 6, creaseSide: 'R' });
+      drawLock({ x0: 13, w: 7, tipY: 14, lean:  0.6, toneBase: hMid, sheenY: 6, creaseSide: 'L' });
+      drawLock({ x0: 19, w: 6, tipY: 15, lean: -0.4, toneBase: hair, sheenY: 6, creaseSide: 'L' });
+    } else if (bangPreset === 'bun_doll') {
+      fillCrown(10);
+      drawSideLocks(23, true);
+      drawLock({ x0: 2,  w: 7, tipY: 13, lean:  0.3, toneBase: hair, sheenY: 5, creaseSide: 'R' });
+      drawLock({ x0: 10, w: 7, tipY: 13, lean:  0.0, toneBase: hMid, sheenY: 5, creaseSide: 'L' });
+      drawLock({ x0: 18, w: 7, tipY: 13, lean: -0.3, toneBase: hair, sheenY: 5, creaseSide: 'L' });
+      setH(3, 13, hair, 2, 2); setH(22, 13, hair, 2, 2);
+    } else if (bangPreset === 'boy_sidepart') {
+      fillCrown(9);
+      drawSideLocks(15, false);
+      drawLock({ x0: 2,  w: 6, tipY: 12, lean: -0.6, toneBase: hair, sheenY: 5, creaseSide: 'R' });
+      drawLock({ x0: 8,  w: 6, tipY: 12, lean:  1.2, toneBase: hMid, sheenY: 5, creaseSide: 'L' });
+      drawLock({ x0: 13, w: 7, tipY: 14, lean:  1.4, toneBase: hair, sheenY: 6, creaseSide: 'L' });
+      drawLock({ x0: 19, w: 6, tipY: 14, lean:  0.4, toneBase: hair, sheenY: 6, creaseSide: 'L' });
+      setH(7, 2, hDp, 1, 6);
+    } else if (bangPreset === 'boy_comma') {
+      fillCrown(8);
+      drawSideLocks(16, true);
+      drawLock({ x0: 2,  w: 6, tipY: 14, lean:  0.4, toneBase: hair, sheenY: 6, creaseSide: 'R' });
+      drawLock({ x0: 6,  w: 6, tipY: 13, lean: -1.2, toneBase: hMid, sheenY: 5, creaseSide: 'R' });
+      drawLock({ x0: 14, w: 7, tipY: 14, lean:  1.4, toneBase: hair, sheenY: 6, creaseSide: 'L' });
+      drawLock({ x0: 20, w: 5, tipY: 14, lean:  0.4, toneBase: hair, sheenY: 6, creaseSide: 'L' });
+      setH(13, 1, hDp, 1, 6);
+    } else if (bangPreset === 'boy_layered') {
+      fillCrown(10);
+      drawSideLocks(16, true);
+      drawLock({ x0: 2,  w: 7, tipY: 14, lean:  0.6, toneBase: hair, sheenY: 6, creaseSide: 'R' });
+      drawLock({ x0: 9,  w: 7, tipY: 13, lean:  0.8, toneBase: hMid, sheenY: 5, creaseSide: 'L' });
+      drawLock({ x0: 15, w: 7, tipY: 14, lean: -0.6, toneBase: hair, sheenY: 6, creaseSide: 'L' });
+      drawLock({ x0: 20, w: 5, tipY: 14, lean: -0.4, toneBase: hair, sheenY: 6, creaseSide: 'L' });
+    } else {
+      // air_bob 默认女款
+      fillCrown(11);
+      drawSideLocks(24, true);
+      drawLock({ x0: 2,  w: 7, tipY: 14, lean:  0.4, toneBase: hair, sheenY: 6, creaseSide: 'R' });
+      drawLock({ x0: 10, w: 7, tipY: 14, lean:  0.0, toneBase: hMid, sheenY: 6, creaseSide: 'L' });
+      drawLock({ x0: 18, w: 7, tipY: 14, lean: -0.4, toneBase: hair, sheenY: 6, creaseSide: 'L' });
+      setH(3, 13, hair, 2, 3); setH(22, 13, hair, 2, 3);
+      setH(3, 16, hair, 1, 1); setH(23, 16, hair, 1, 1);
+    }
+
+    // 紧贴每缕发梢正下方 1px 淡暖桃影（和谐立体、绝不发黑）
+    for (let x = 2; x <= 24; x++) {
+      for (let y = 6; y <= 17; y++) {
+        if (mask[y * 27 + x] === 1 && y + 1 < 27 && mask[(y + 1) * 27 + x] === 0) {
+          F.p(x, y + 1, tipSh, 1, 1);
+        }
+      }
+    }
+
+    // 独立头饰额前呼应细节（运动发带 / 发卡）与创可贴
+    if (headwearStyle === 'sport_band') {
+      F.p(0, 2, headband, 27, 3);
+      F.p(0, 3, '#f4f6f8', 27, 1);
+    } else if (headwearStyle === 'hair_clip') {
+      F.p(18, 7, headband, 5, 2);
+      F.p(20, 7, '#fff6cc', 2, 1);
+    }
+    if (faceStyle === 'cheek_bandaid') {
+      const ba = faceCol || '#e8e0d0';
+      F.p(17, 21, ba, 6, 3);
+      F.p(19, 21, '#f8f5ee', 2, 3);
+      F.p(17, 23, tone(ba, 0.78), 1, 1);
+      F.p(22, 23, tone(ba, 0.78), 1, 1);
+    }
+
+    F.commit();
+  }
+
+  // 3) head_right & head_left (27×27)：0mm 额角鬓角衔接 + 完整圆角 5×7 手绘像素耳朵
+  const frontEdgeLen = hs === 'crew' ? 11 : (isHat ? (fem ? 21 : 14) : (fem ? 23 : 15));
+  for (const [key, flip] of [['head_right', false], ['head_left', true]]) {
+    const T = makeNativeTilePainter(oCtx, key, 27, 27);
+    T.p(0, 0, skin, 27, 27);
+    T.p(0, 24, skinEdge, 27, 3);
+    for (let x = 0; x < 27; x++) {
+      const lx = flip ? 26 - x : x;
+      let hLen;
+      if (lx <= 3) hLen = frontEdgeLen;
+      else if (lx <= 6) hLen = hs === 'crew' ? 11 : (fem ? 18 : 14);
+      else if (lx <= 17) hLen = 13; // 完整耳窗 (y=13..20)
+      else hLen = 22;
+      T.p(x, 0, hair, 1, hLen);
+      T.p(x, 0, hDp, 1, 2);
+      if (hLen < 24) T.p(x, hLen, tipSh, 1, 1);
+      if (hLen > 7 && (lx % 6 === 2 || lx % 6 === 3)) T.p(x, 6, hHi, 1, 2);
+      if (lx === 4 || lx === 11 || lx === 19) T.p(x, 2, hSh, 1, Math.max(0, hLen - 3));
+    }
+    const earX = flip ? 11 : 10;
+    T.p(earX, 14, skin, 5, 5);
+    T.p(earX + 1, 13, skin, 3, 7);
+    T.p(earX + 1, 13, skinHi, 2, 1);
+    T.p(earX + 2, 15, skinDeep, 2, 3);
+    T.p(earX + 1, 19, skinEdge, 3, 1);
+    if (cfg?.glasses) {
+      const tStart = flip ? 16 : 0;
+      T.p(tStart, 14, '#262b34', 11, 2);
+    }
+    T.commit();
+  }
+}
+
+function paintNative1p5Clothing(oCtx, cfg, pal) {
+  const {
+    id, isSportNpc, topStyle, bottomStyle, shoeStyle, neckStyle, backStyle,
+    skin, shirt, sleeve, stripe, pants, shoe, collar, scarf, pack,
+  } = pal;
+
+  const shirtHi   = tone(shirt, 1.12);
+  const shirtSoft = tone(shirt, 1.05);
+  const shirtSh   = tone(shirt, 0.87);
+  const shirtDeep = tone(shirt, 0.72);
+  const shirtAO   = tone(shirt, 0.60);
+  const collarSh  = tone(collar, 0.84);
+  const collarHi  = tone(collar, 1.10);
+  const stripeSh  = tone(stripe, 0.84);
+  const sleeveHi  = tone(sleeve, 1.11);
+  const sleeveSh  = tone(sleeve, 0.86);
+  const sleeveDeep = tone(sleeve, 0.72);
+  const pantsHi   = tone(pants, 1.14);
+  const pantsSh   = tone(pants, 0.84);
+  const pantsDeep = tone(pants, 0.68);
+  const shoeHi    = tone(shoe, 1.16);
+  const shoeSh    = tone(shoe, 0.76);
+  const skinSh    = tone(skin, 0.84);
+  const skinHi    = tone(skin, 1.09);
+  const skinDeep  = tone(skin, 0.70);
+  const packHi    = tone(pack, 1.22);
+  const packSh    = tone(pack, 0.74);
+
+  const isSkirt    = Boolean(cfg?.skirt);
+  const isShorts   = Boolean(cfg?.shorts);
+  const isLongCoat = Boolean(cfg?.longCoat);
+
+  // 1) 躯干：严格奇数宽 23×29（正中心对称轴 x=11）+ 侧片 14×29 + 顶底 23×14
+  const F = makeNativeTilePainter(oCtx, 'torso_front', 23, 29);
+  const B = makeNativeTilePainter(oCtx, 'torso_back', 23, 29);
+  const S = makeNativeTilePainter(oCtx, 'torso_side', 14, 29);
+
+  const paintTorsoBase = (T) => {
+    const w = T.w;
+    const h = T.h;
+    T.p(0, 0, shirt, w, h);
+    T.p(1, 0, shirtHi, w - 2, 2);
+    T.p(0, 0, shirtDeep, 1, h);
+    T.p(w - 1, 0, shirtDeep, 1, h);
+    T.p(1, 2, shirtSh, 1, h - 2);
+    T.p(w - 2, 2, shirtSh, 1, h - 2);
+    T.p(3, 3, shirtSoft, w - 6, 8);
+    T.p(1, 1, shirtAO, 1, 5);
+    T.p(w - 2, 1, shirtAO, 1, 5);
+    T.p(1, h - 2, shirtSh, w - 2, 2);
+    T.p(0, h - 1, shirtDeep, w, 1);
+  };
+  paintTorsoBase(F);
+  paintTorsoBase(B);
+  paintTorsoBase(S);
+
+  if (isSportNpc) {
+    F.p(7, 0, skin, 9, 3);
+    F.p(7, 0, skinSh, 9, 1);
+    F.p(6, 0, stripe, 1, 3); F.p(16, 0, stripe, 1, 3);
+    F.p(7, 3, stripe, 9, 1);
+    if (cfg?.stripeColor) {
+      for (const T of [F, B, S]) T.p(0, 9, stripe, T.w, 4);
+    }
+    B.p(8, 13, stripe, 7, 7); B.p(10, 15, shirt, 3, 3);
+  } else if (topStyle === 'sailor') {
+    const sCollar = cfg?.collarColor || '#203254';
+    const sBow    = cfg?.stripeColor || '#d43a44';
+    for (let r = 0; r < 11; r++) {
+      const rw = Math.max(3, Math.round(19 - r * 1.45));
+      const x0 = Math.floor((23 - rw) / 2);
+      F.p(x0 - 1, r + 1, shirtSh, rw + 2, 1);
+      F.p(x0, r, sCollar, rw, 1);
+    }
+    for (let r = 0; r < 6; r++) {
+      const w = Math.max(1, 7 - r);
+      F.p(Math.floor((23 - w) / 2), r, '#f6f8fc', w, 1);
+    }
+    F.p(9, 0, skinSh, 5, 1);
+    for (let r = 1; r < 10; r++) {
+      const rw = Math.max(3, Math.round(19 - r * 1.45));
+      const x0 = Math.floor((23 - rw) / 2);
+      F.p(x0 + 1, r, '#ffffff');
+      F.p(x0 + rw - 2, r, '#ffffff');
+      if (r < 9) {
+        F.p(x0 + 2, r, tone(sCollar, 1.15));
+        F.p(x0 + rw - 3, r, tone(sCollar, 1.15));
+      }
+    }
+    const bowD = tone(sBow, 0.78);
+    const bowHi = tone(sBow, 1.24);
+    F.p(8, 7, sBow, 7, 2); F.p(8, 9, bowD, 2, 1); F.p(13, 9, bowD, 2, 1);
+    F.p(10, 7, bowHi, 3, 2);
+    F.p(10, 9, sBow, 1, 5); F.p(12, 9, sBow, 1, 5);
+    F.p(9, 12, sBow, 1, 4); F.p(13, 12, sBow, 1, 4);
+    F.p(9, 15, bowD); F.p(13, 15, bowD);
+    F.p(4, 24, shirtSh, 15, 1);
+    B.p(2, 1, shirtSh, 19, 13);
+    B.p(3, 0, sCollar, 17, 13);
+    B.p(4, 1, '#ffffff', 15, 1);
+    B.p(4, 11, '#ffffff', 15, 1);
+    B.p(4, 1, '#ffffff', 1, 11);
+    B.p(18, 1, '#ffffff', 1, 11);
+    B.p(6, 9, tone(sCollar, 1.18), 11, 1);
+    for (const T of [F, B, S]) {
+      T.p(0, 26, sCollar, T.w, 3);
+      T.p(0, 25, '#ffffff', T.w, 1);
+    }
+  } else if (topStyle === 'varsity') {
+    F.p(6, 0, stripe, 11, 3); F.p(7, 0, shirtDeep, 9, 1);
+    F.p(6, 2, shirtAO, 11, 1);
+    F.p(8, 0, stripe, 7, 1);
+    F.p(5, 1, stripe, 1, 2); F.p(17, 1, stripe, 1, 2);
+    F.p(10, 3, shirtSh, 3, 23);
+    F.p(11, 3, shirtDeep, 1, 23);
+    for (const y of [6, 11, 16, 21]) {
+      F.p(11, y, '#ffffff');
+      F.p(10, y + 1, shirtDeep);
+    }
+    F.p(15, 7, stripe, 3, 4); F.p(16, 8, shirt, 1, 2);
+    for (const [px0, dir] of [[3, 1], [19, -1]]) {
+      for (let i = 0; i < 4; i++) {
+        F.p(px0 + dir * i, 17 + i, stripe);
+        F.p(px0 + dir * i, 18 + i, shirtDeep);
+      }
+    }
+    for (const T of [F, B, S]) {
+      T.p(0, 25, shirtDeep, T.w, 4);
+      T.p(0, 26, stripe, T.w, 1);
+      T.p(0, 28, shirtAO, T.w, 1);
+      for (let x = 1; x < T.w; x += 2) T.p(x, 25, shirtSh, 1, 1);
+    }
+    B.p(5, 7, stripe, 13, 2);
+    B.p(7, 10, stripe, 9, 1);
+    B.p(9, 13, stripe, 5, 6);
+    B.p(10, 14, shirt, 3, 4);
+  } else if (topStyle === 'hoodie' || topStyle === 'study_hoodie') {
+    const acc = topStyle === 'study_hoodie' ? '#ecc434' : stripe;
+    F.p(5, 0, shirtDeep, 13, 4);
+    F.p(7, 0, skinSh, 9, 2);
+    F.p(6, 3, shirtAO, 11, 1);
+    F.p(8, 4, acc, 1, 7); F.p(8, 11, '#f2d068');
+    F.p(14, 4, acc, 1, 7); F.p(14, 11, '#f2d068');
+    if (topStyle === 'study_hoodie') {
+      F.p(9, 7, '#d85c48', 5, 5);
+      F.p(10, 6, '#58b468', 3, 1);
+      F.p(10, 8, '#fff2b0', 1, 1);
+      for (const T of [F, B, S]) T.p(0, 26, acc, T.w, 1);
+      B.p(9, 13, acc, 5, 5); B.p(10, 14, shirt, 3, 3);
+    }
+    F.p(4, 17, shirtSh, 15, 7);
+    F.p(6, 17, shirtSoft, 11, 6);
+    F.p(5, 17, shirtDeep, 1, 2); F.p(17, 17, shirtDeep, 1, 2);
+    F.p(4, 19, shirtDeep, 1, 4); F.p(18, 19, shirtDeep, 1, 4);
+    F.p(4, 23, shirtAO, 15, 1);
+    F.p(6, 16, shirtHi, 11, 1);
+    for (const T of [F, B, S]) {
+      T.p(0, 25, shirtSh, T.w, 4);
+      for (let x = 0; x < T.w; x += 2) T.p(x, 25, shirtDeep, 1, 4);
+    }
+    B.p(4, 0, shirtSh, 15, 9);
+    B.p(6, 1, shirtHi, 11, 6);
+    B.p(5, 9, shirtAO, 13, 1);
+    B.p(4, 8, shirtDeep, 15, 1);
+  } else if (topStyle === 'cargo_jacket') {
+    F.p(8, 0, stripe, 7, 5);
+    F.p(9, 0, skinSh, 5, 1);
+    F.p(10, 5, shirtDeep, 3, 24);
+    F.p(11, 5, shirtAO, 1, 24);
+    for (const y of [8, 13, 18, 23]) F.p(11, y, '#d8c89e');
+    F.p(1, 15, shirtDeep, 21, 1);
+    B.p(1, 15, shirtDeep, 21, 1);
+    for (const [px0, py0] of [[2, 7], [15, 7], [2, 18], [15, 18]]) {
+      F.p(px0, py0, shirtSh, 6, 6);
+      F.p(px0, py0, shirtHi, 6, 2);
+      F.p(px0, py0 + 2, shirtAO, 6, 1);
+      F.p(px0 + 2, py0 + 1, '#c8b88e', 2, 1);
+    }
+    B.p(3, 4, shirtSh, 17, 1);
+  } else if (topStyle === 'pilot_jacket' || topStyle === 'aero_flight_suit') {
+    const drawShearling = (T) => {
+      T.p(4, 0, collar, 15, 5);
+      for (let x = 4; x < 19; x += 2) {
+        T.p(x, 0, collarHi); T.p(x + 1, 2, collarSh); T.p(x, 4, collarSh);
+      }
+      T.p(5, 5, shirtAO, 13, 1);
+    };
+    drawShearling(F); drawShearling(B);
+    F.p(8, 0, collarSh, 7, 1);
+    F.p(10, 5, shirtDeep, 3, 20);
+    F.p(11, 5, shirtAO, 1, 20);
+    for (let y = 6; y < 24; y += 2) F.p(11, y, '#ecc468');
+    F.p(15, 8, topStyle === 'aero_flight_suit' ? '#ecc434' : '#c89248', 5, 3);
+    F.p(16, 9, '#f8f2e0', 3, 1);
+    if (topStyle === 'aero_flight_suit') {
+      F.p(3, 8, '#f2f4f8', 5, 2);
+      F.p(5, 7, '#ecc434');
+      for (const T of [F, B, S]) T.p(0, 24, '#ecc434', T.w, 2);
+      B.p(5, 9, '#ecc434', 13, 2);
+      B.p(8, 13, '#f2f4f8', 7, 4);
+    }
+    for (const px0 of [2, 16]) {
+      F.p(px0, 18, shirtSh, 5, 5);
+      F.p(px0, 18, shirtHi, 5, 1);
+      F.p(px0 + 2, 19, '#e6c068');
+    }
+    for (const T of [F, B, S]) T.p(0, 26, shirtAO, T.w, 3);
+  } else if (topStyle === 'track_zip') {
+    F.p(7, 0, stripe, 9, 3);
+    for (const T of [F, B, S]) {
+      T.p(0, 9, stripe, T.w, 4);
+      T.p(0, 10, '#f8fafc', T.w, 2);
+    }
+    F.p(10, 3, shirtDeep, 3, 26);
+    F.p(11, 5, '#f8fafc', 1, 2);
+  } else if (topStyle === 'lab_coat') {
+    F.p(7, 0, '#e8edf4', 9, 9);
+    F.p(8, 0, skinSh, 7, 1);
+    F.p(10, 2, '#1f3e70', 3, 2);
+    F.p(11, 2, '#3a66a8');
+    F.p(10, 4, '#224478', 3, 8);
+    F.p(11, 12, '#18325a');
+    for (let r = 0; r < 9; r++) {
+      const dx = Math.floor(r * 0.45);
+      F.p(5 + dx, r, '#cbd4e0', 1, 1);
+      F.p(17 - dx, r, '#cbd4e0', 1, 1);
+      F.p(6 + dx, r, '#ffffff', 1, 1);
+      F.p(16 - dx, r, '#ffffff', 1, 1);
+    }
+    F.p(10, 12, shirtSh, 2, 17);
+    for (const y of [15, 20, 25]) F.p(11, y, '#6a7484');
+    F.p(15, 11, '#cbd4e0', 5, 5);
+    F.p(15, 12, '#f8fafc', 5, 4);
+    F.p(16, 9, '#2d68c4', 1, 3);
+    F.p(18, 9, '#d93842', 1, 3);
+    F.p(2, 20, shirtSh, 5, 5); F.p(16, 20, shirtSh, 5, 5);
+    F.p(2, 20, '#ffffff', 5, 1); F.p(16, 20, '#ffffff', 5, 1);
+    B.p(4, 18, shirtSh, 15, 2);
+    B.p(5, 18, '#f8fafc', 13, 1);
+  } else if (topStyle === 'plaid_shirt') {
+    const pStripe = cfg?.stripeColor || tone(shirt, 0.48);
+    const darkCross = tone(shirt, 0.52);
+    const paintPlaid = (T) => {
+      T.p(0, 0, shirt, T.w, T.h);
+      for (let y = 0; y < T.h; y += 5) T.p(0, y, pStripe, T.w, 1);
+      for (let y = 2; y < T.h; y += 5) T.p(0, y, shirtDeep, T.w, 1);
+      for (let x = 0; x < T.w; x += 5) {
+        T.p(x, 0, pStripe, 1, T.h);
+        for (let y = 0; y < T.h; y += 5) T.p(x, y, darkCross, 1, 1);
+      }
+      for (let x = 2; x < T.w; x += 5) T.p(x, 0, shirtSh, 1, T.h);
+      T.p(0, 0, shirtDeep, 1, T.h); T.p(T.w - 1, 0, shirtDeep, 1, T.h);
+    };
+    paintPlaid(F); paintPlaid(B); paintPlaid(S);
+    F.p(8, 0, '#f8fafc', 7, 5);
+    F.p(9, 0, skinSh, 5, 1);
+    F.p(7, 0, shirtDeep, 1, 29); F.p(15, 0, shirtDeep, 1, 29);
+    F.p(11, 5, shirtDeep, 1, 24);
+    for (const y of [8, 13, 18, 23]) F.p(11, y, '#f4f0e8');
+  } else if (topStyle === 'windbreaker') {
+    for (const T of [F, B, S]) {
+      T.p(0, 0, shirtDeep, T.w, 9);
+      T.p(2, 1, shirtSh, T.w - 4, 2);
+      T.p(0, 9, stripe, T.w, 3);
+      T.p(0, 12, shirtAO, T.w, 1);
+    }
+    F.p(10, 0, '#1a2230', 3, 29);
+    F.p(11, 2, '#f8fafc', 1, 2);
+    F.p(15, 15, '#1a2230', 5, 1);
+    F.p(15, 14, shirtHi, 5, 1);
+    F.p(3, 19, '#1a2230', 4, 1);
+  } else if (topStyle === 'denim_jacket') {
+    F.p(8, 0, stripe, 7, 29);
+    F.p(9, 0, skinSh, 5, 2);
+    F.p(9, 3, tone(stripe, 0.78), 1, 5); F.p(13, 3, tone(stripe, 0.78), 1, 5);
+    F.p(6, 0, shirtDeep, 2, 29); F.p(15, 0, shirtDeep, 2, 29);
+    for (const y of [5, 11, 17, 23]) {
+      F.p(6, y, '#e6be68'); F.p(16, y, '#e6be68');
+    }
+    for (const px0 of [1, 18]) {
+      F.p(px0, 7, shirtSh, 4, 6);
+      F.p(px0, 7, shirtHi, 4, 2);
+      F.p(px0 + 1, 8, '#e6be68');
+    }
+    B.p(0, 6, shirtDeep, 23, 1);
+    B.p(6, 6, shirtDeep, 1, 23); B.p(16, 6, shirtDeep, 1, 23);
+  } else if (topStyle === 'cable_sweater') {
+    F.p(6, 0, shirtDeep, 11, 3);
+    F.p(7, 0, skinSh, 9, 1);
+    for (let x = 7; x < 16; x += 2) F.p(x, 1, shirtHi, 1, 2);
+    const drawBraid = (T, cx, y0, y1) => {
+      for (let y = y0; y < y1; y++) {
+        const phase = y % 6;
+        T.p(cx - 1, y, shirtSh, 1, 1);
+        T.p(cx + 2, y, shirtSh, 1, 1);
+        if (phase === 0 || phase === 3) {
+          T.p(cx, y, shirtHi, 2, 1);
+        } else if (phase === 1 || phase === 4) {
+          T.p(cx, y, shirtHi); T.p(cx + 1, y, shirtSoft);
+        } else {
+          T.p(cx, y, shirtSoft); T.p(cx + 1, y, shirtDeep);
+        }
+      }
+    };
+    for (const cx of [3, 10, 17]) {
+      drawBraid(F, cx, 4, 24);
+      drawBraid(B, cx, 3, 24);
+    }
+    for (const cx of [7, 14]) {
+      for (let y = 5; y < 23; y += 3) {
+        F.p(cx, y, shirtSh); F.p(cx, y + 1, shirtHi);
+        B.p(cx, y, shirtSh); B.p(cx, y + 1, shirtHi);
+      }
+    }
+    drawBraid(S, 6, 4, 24);
+    for (const T of [F, B, S]) {
+      T.p(0, 24, shirtSh, T.w, 5);
+      for (let x = 0; x < T.w; x += 2) T.p(x, 24, shirtDeep, 1, 5);
+      T.p(0, 24, shirtAO, T.w, 1);
+    }
+  } else if (topStyle === 'lilac_knit') {
+    F.p(7, 0, stripe, 9, 4);
+    F.p(8, 0, skinSh, 7, 1);
+    F.p(10, 4, shirtSh, 3, 21);
+    for (const y of [7, 12, 17, 22]) {
+      F.p(11, y, '#fffef8');
+      F.p(11, y + 1, shirtSh);
+    }
+    for (const px0 of [2, 16]) {
+      F.p(px0, 18, shirtSh, 5, 5);
+      F.p(px0, 18, stripe, 5, 1);
+    }
+    for (const T of [F, B, S]) {
+      T.p(0, 25, stripe, T.w, 4);
+      for (let x = 0; x < T.w; x += 2) T.p(x, 25, stripeSh, 1, 4);
+    }
+  } else if (topStyle === 'cardigan') {
+    const cCol = cfg?.collarColor || '#faf6ee';
+    F.p(5, 0, cCol, 13, 3);
+    F.p(6, 0, skinSh, 11, 1);
+    F.p(4, 1, '#ffffff', 6, 3); F.p(5, 4, '#ffffff', 4, 1);
+    F.p(13, 1, '#ffffff', 6, 3); F.p(14, 4, '#ffffff', 4, 1);
+    F.p(4, 4, shirtSh, 6, 1); F.p(13, 4, shirtSh, 6, 1);
+    F.p(9, 3, cCol, 5, 22);
+    F.p(11, 4, tone(cCol, 0.90), 1, 21);
+    for (const y of [7, 12, 17, 22]) {
+      F.p(10, y, '#6e4022', 2, 2);
+      F.p(10, y, '#965c36', 1, 1);
+    }
+    for (const x of [3, 6, 16, 19]) F.p(x, 5, shirtSh, 1, 20);
+    for (const px0 of [2, 16]) {
+      F.p(px0, 17, shirtSh, 5, 6);
+      F.p(px0 + 1, 18, shirt, 3, 4);
+      F.p(px0, 17, shirtHi, 5, 1);
+      F.p(px0, 23, shirtDeep, 5, 1);
+    }
+    for (const T of [F, B, S]) {
+      T.p(0, 26, shirtSh, T.w, 3);
+      for (let x = 0; x < T.w; x += 2) T.p(x, 26, shirtDeep, 1, 3);
+    }
+    B.p(5, 0, '#ffffff', 13, 3);
+    B.p(6, 3, tone(cCol, 0.90), 11, 1);
+    B.p(6, 4, shirtSh, 11, 1);
+  } else if (topStyle === 'campus_tee') {
+    F.p(7, 0, skin, 9, 3);
+    F.p(7, 0, skinSh, 9, 1);
+    F.p(6, 0, stripe, 1, 3); F.p(16, 0, stripe, 1, 3);
+    F.p(7, 3, stripe, 9, 1);
+    F.p(15, 7, stripe, 4, 4);
+    F.p(16, 8, shirt, 2, 2);
+    B.p(7, 0, stripe, 9, 2);
+  } else {
+    // 运动背心
+    F.p(6, 0, skin, 11, 5);
+    F.p(7, 4, skinSh, 9, 1);
+    F.p(5, 0, '#d8dce4', 1, 6); F.p(17, 0, '#d8dce4', 1, 6);
+    F.p(6, 5, '#d8dce4', 11, 1);
+    F.p(0, 0, '#d8dce4', 2, 10); F.p(21, 0, '#d8dce4', 2, 10);
+    B.p(7, 0, skinSh, 9, 3);
+    B.p(6, 3, '#d8dce4', 11, 1);
+  }
+
+  // 动态背包肩带 / 斜挎带 / 校园卡挂绳
+  if (backStyle === 'backpack' || backStyle === 'drawstring' || backStyle === 'jetpack') {
+    const strapCol = backStyle === 'drawstring' ? '#f2f4f6' : pack;
+    const strapHi = backStyle === 'drawstring' ? '#ffffff' : packHi;
+    F.p(3, 0, strapCol, 3, 21);
+    F.p(17, 0, strapCol, 3, 21);
+    F.p(4, 13, strapHi, 1, 2);
+    F.p(18, 13, strapHi, 1, 2);
+  } else if (backStyle === 'messenger') {
+    for (let i = 0; i < 21; i++) {
+      const sx0 = Math.min(20, 3 + Math.floor(i * 0.85));
+      F.p(sx0, i, packSh, 3, 2);
+    }
+  }
+  if (neckStyle === 'campus_lanyard') {
+    for (let r = 0; r < 10; r++) {
+      F.p(6 + Math.floor(r * 0.5), r, scarf, 1, 1);
+      F.p(16 - Math.floor(r * 0.5), r, scarf, 1, 1);
+    }
+  }
+
+  F.commit();
+  B.commit();
+  S.commit();
+
+  // 躯干顶/底 (23×14)
+  for (const [k, col] of [['torso_top', shirtHi], ['torso_bot', shirtDeep]]) {
+    const T = makeNativeTilePainter(oCtx, k, 23, 14);
+    T.p(0, 0, col, 23, 14);
+    T.commit();
+  }
+
+  // 2) 裤腰/下摆 (23×8 / 14×8)
+  const hemBase = isLongCoat ? shirt : pants;
+  const hemSh = tone(hemBase, 0.80);
+  const hemDeep = tone(hemBase, 0.64);
+  for (const [k, w] of [['hem_front', 23], ['hem_back', 23], ['hem_side', 14]]) {
+    const H = makeNativeTilePainter(oCtx, k, w, 8);
+    H.p(0, 0, hemBase, w, 8);
+    H.p(0, 0, isShorts ? '#d8dee8' : hemDeep, w, 2);
+    H.p(0, 6, hemSh, w, 2);
+    if (k === 'hem_front' && !isLongCoat && !isSkirt && !isShorts) {
+      H.p(9, 0, '#c8b482', 5, 2);
+      H.p(10, 0, hemDeep, 3, 2);
+      H.p(11, 2, hemDeep, 1, 5);
+    } else if (k === 'hem_front' && isLongCoat) {
+      H.p(10, 0, shirtSh, 2, 8);
+      H.p(11, 3, '#6a7484');
+    }
+    H.commit();
+  }
+
+  // 3) 百褶短裙 (23×16 写入完整 skirt_side 槽位，严格匹配 360° 连续百褶裙网格 UV)
+  {
+    const Sk = makeNativeTilePainter(oCtx, 'skirt_side', 23, 16);
+    Sk.p(0, 0, pants, 23, 16);
+    Sk.p(0, 0, pantsDeep, 23, 2);
+    for (let x = 0; x < 23; x += 4) {
+      Sk.p(x, 2, pantsDeep, 1, 14);
+      Sk.p(x + 1, 2, pantsHi, 2, 14);
+    }
+    if (bottomStyle === 'sailor_skirt') {
+      Sk.p(0, 12, '#f8fafc', 23, 1);
+      Sk.p(0, 14, pantsDeep, 23, 2);
+    } else if (bottomStyle === 'plaid_skirt') {
+      Sk.p(0, 5, '#ece4d2', 23, 1);
+      Sk.p(0, 11, '#ecc434', 23, 1);
+      for (let x = 2; x < 23; x += 8) Sk.p(x, 2, '#ece4d2', 1, 14);
+      Sk.p(0, 15, pantsDeep, 23, 1);
+    } else {
+      Sk.p(0, 14, pantsSh, 23, 2);
+    }
+    Sk.commit();
+  }
+
+  // 4) 长褂下摆 (14×18 写入 coat_tail)
+  {
+    const Ct = makeNativeTilePainter(oCtx, 'coat_tail', 14, 18);
+    Ct.p(0, 0, shirt, 14, 18);
+    Ct.p(0, 0, shirtSh, 1, 18);
+    Ct.p(13, 0, shirtSh, 1, 18);
+    Ct.p(3, 5, shirtSh, 8, 7);
+    Ct.p(4, 6, shirtHi, 6, 5);
+    Ct.p(0, 17, shirtDeep, 14, 1);
+    Ct.commit();
+  }
+
+  // 5) 双节袖子、裸臂与手
+  const paintArm = (key, w, h, hasCuff) => {
+    const A = makeNativeTilePainter(oCtx, key, w, h);
+    A.p(0, 0, sleeve, w, h);
+    if (topStyle === 'plaid_shirt' || cfg?.plaid) {
+      const pStripe = cfg?.stripeColor || tone(shirt, 0.48);
+      for (let y = 0; y < h; y += 5) A.p(0, y, pStripe, w, 1);
+      for (let x = 0; x < w; x += 4) A.p(x, 0, sleeveDeep, 1, h);
+    } else {
+      A.p(0, 0, sleeveSh, 1, h);
+      A.p(w - 1, 0, sleeveDeep, 1, h);
+      A.p(2, 1, sleeveHi, Math.max(2, w - 4), 4);
+      if (topStyle === 'windbreaker' || topStyle === 'track_zip') A.p(0, 9, stripe, w, 3);
+    }
+    if (hasCuff) {
+      const sCollar = topStyle === 'sailor' ? (cfg?.collarColor || '#203254') : collar;
+      const cuff = topStyle === 'varsity' ? shirt : topStyle === 'sailor' ? sCollar : topStyle === 'lilac_knit' ? stripe : sleeveDeep;
+      A.p(0, h - 3, cuff, w, 3);
+      if (topStyle === 'varsity' || topStyle === 'sailor') A.p(0, h - 2, '#ffffff', w, 1);
+    }
+    A.commit();
+  };
+  paintArm('arm_up_f', 7, 18, false);
+  paintArm('arm_up_s', 9, 18, false);
+  paintArm('arm_lo_f', 7, 12, true);
+  paintArm('arm_lo_s', 9, 12, true);
+  {
+    const At = makeNativeTilePainter(oCtx, 'arm_top', 7, 9);
+    At.p(0, 0, sleeveHi, 7, 9);
+    At.p(0, 7, sleeve, 7, 2);
+    At.commit();
+  }
+  for (const [key, w, h, wrist] of [
+    ['bare_up_f', 7, 18, false],
+    ['bare_up_s', 9, 18, false],
+    ['bare_lo_f', 7, 12, true],
+    ['bare_lo_s', 9, 12, true],
+  ]) {
+    const Ba = makeNativeTilePainter(oCtx, key, w, h);
+    Ba.p(0, 0, skin, w, h);
+    Ba.p(0, 0, skinSh, 1, h);
+    Ba.p(w - 1, 0, skinSh, 1, h);
+    Ba.p(2, 2, skinHi, Math.max(2, w - 4), h - 4);
+    if (wrist && id === 13) Ba.p(0, h - 3, '#f2f4f8', w, 2);
+    Ba.commit();
+  }
+  for (const [key, w, h] of [['hand_f', 7, 8], ['hand_s', 8, 8], ['hand_bot', 7, 8]]) {
+    const Hn = makeNativeTilePainter(oCtx, key, w, h);
+    Hn.p(0, 0, skin, w, h);
+    Hn.p(0, 0, skinSh, w, 1);
+    Hn.p(0, h - 2, skinSh, w, 2);
+    Hn.p(2, h - 1, skinDeep);
+    Hn.p(4, h - 1, skinDeep);
+    Hn.commit();
+  }
+
+  // 6) 大腿 (11×21 / 12×21)、小腿与袜/靴筒 (11×9 / 12×9)
+  const bareLower = isSkirt || isShorts;
+  for (const [key, w, isSide] of [['thigh_f', 11, false], ['thigh_s', 12, true]]) {
+    const Lg = makeNativeTilePainter(oCtx, key, w, 21);
+    if (isSkirt) {
+      Lg.p(0, 0, skin, w, 21);
+      Lg.p(0, 0, '#1f2432', w, 11);
+      Lg.p(1, 0, pantsDeep, w - 2, 10);
+      Lg.p(0, 11, skinSh, w, 2);
+      Lg.p(0, 11, skinSh, 1, 10);
+      Lg.p(w - 1, 11, skinSh, 1, 10);
+    } else {
+      Lg.p(0, 0, pants, w, 21);
+      Lg.p(0, 0, pantsSh, 1, 21);
+      Lg.p(w - 1, 0, pantsDeep, 1, 21);
+      Lg.p(3, 2, pantsHi, w - 6, 13);
+      if (isSide && bottomStyle === 'cargo_pants') {
+        Lg.p(2, 7, pantsSh, w - 4, 8);
+        Lg.p(2, 7, pantsHi, w - 4, 2);
+      } else if (isSide && bottomStyle === 'sport_shorts') {
+        Lg.p(4, 0, '#d8dee8', 3, 21);
+      } else if (bottomStyle === 'jeans') {
+        for (let y = 2; y < 19; y += 3) {
+          Lg.p(3 + (y % 2), y, pantsHi);
+          Lg.p(w - 4, y, pantsSh);
+        }
+      }
+      if (isShorts) Lg.p(0, 18, pantsDeep, w, 3);
+    }
+    Lg.commit();
+  }
+  for (const [key, w] of [['shin_f', 11], ['shin_s', 12]]) {
+    const Sh = makeNativeTilePainter(oCtx, key, w, 9);
+    if (bareLower) {
+      Sh.p(0, 0, skin, w, 9);
+      Sh.p(0, 0, skinSh, 1, 9);
+      Sh.p(w - 1, 0, skinSh, 1, 9);
+      Sh.p(3, 1, skinHi, w - 6, 2);
+    } else {
+      Sh.p(0, 0, pants, w, 9);
+      Sh.p(0, 0, pantsSh, 1, 9);
+      Sh.p(w - 1, 0, pantsDeep, 1, 9);
+      Sh.p(3, 2, pantsHi, w - 6, 2);
+      Sh.p(3, 4, pantsSh, w - 6, 1);
+    }
+    Sh.commit();
+  }
+  for (const [key, w] of [['cuff_f', 11], ['cuff_s', 12]]) {
+    const Cf = makeNativeTilePainter(oCtx, key, w, 9);
+    if (shoeStyle === 'boots' || shoeStyle === 'aero_boots') {
+      Cf.p(0, 0, isSkirt ? '#f4f6f8' : (isShorts ? skin : pantsSh), w, 4);
+      Cf.p(0, 4, shoe, w, 5);
+      Cf.p(0, 4, shoeStyle === 'aero_boots' ? '#ecc434' : shoeHi, w, 1);
+      Cf.p(0, 8, shoeSh, w, 1);
+    } else if (isSkirt) {
+      Cf.p(0, 0, '#f4f6f8', w, 9);
+      Cf.p(0, 1, bottomStyle === 'sailor_skirt' ? '#263858' : bottomStyle === 'plaid_skirt' ? '#7a2838' : '#3a4a68', w, 1);
+      Cf.p(0, 3, bottomStyle === 'sailor_skirt' ? '#263858' : '#b8c0cc', w, 1);
+      Cf.p(0, 0, '#d8dee6', 1, 9);
+      Cf.p(w - 1, 0, '#c8d0dc', 1, 9);
+    } else if (isShorts) {
+      Cf.p(0, 0, skin, w, 5);
+      Cf.p(0, 5, '#f4f6f8', w, 4);
+      Cf.p(0, 5, '#c83846', w, 1);
+    } else {
+      Cf.p(0, 0, pantsSh, w, 9);
+      Cf.p(0, 6, pantsDeep, w, 2);
+      Cf.p(1, 6, pantsHi, w - 2, 1);
+    }
+    Cf.commit();
+  }
+}
+
+function refineAtlas2xEPXInto(srcCv, dstCv, cfg) {
+  const sw = SKIN_ATLAS_SIZE;
+  const sh = SKIN_ATLAS_SIZE;
+  const dw = SKIN_ATLAS_OUT_SIZE;
+  const dh = SKIN_ATLAS_OUT_SIZE;
+  if (dstCv.width !== dw) dstCv.width = dw;
+  if (dstCv.height !== dh) dstCv.height = dh;
+
+  const oCtx = dstCv.getContext('2d', cfg?.skinReadback ? { willReadFrequently: true } : undefined);
+  if (!oCtx) return oCtx;
+  oCtx.imageSmoothingEnabled = false;
+  oCtx.clearRect(0, 0, dw, dh);
+
+  // (1) 先将 128×128 基底（帽饰/鞋靴/书包/围巾/领口/配件）无损平铺至 256×256，保留全部原配饰细节
+  oCtx.drawImage(srcCv, 0, 0, sw, sh, 0, 0, dw, dh);
+
+  // 解析与 paintSkinAtlas 100% 同源的配色与款式参数
+  const id = Number(cfg?.hdCharId) || 0;
+  const isSportNpc = !cfg?.topStyle && Boolean(cfg?.shortSleeve) && id === 0 && !cfg?.plaid && !cfg?.longCoat;
+  const fem = isFeminineOutfit(cfg || {});
+  const hs = cfg?.hairStyle || 'short';
+  const topStyle = cfg?.topStyle || LEGACY_TOP_STYLES[id] || 'varsity';
+  const bottomStyle = cfg?.bottomStyle || (
+    cfg?.skirt ? ((id === 4 || id === 5) ? 'sailor_skirt' : 'pleated_skirt')
+      : cfg?.shorts ? 'sport_shorts'
+        : id === 2 ? 'cargo_pants' : 'straight_pants'
+  );
+  const shoeStyle = cfg?.shoeStyle || 'sneakers';
+  const headwearStyle = cfg?.headwearStyle || (
+    (hs === 'cap' || hs === 'bucket' || hs === 'beanie') ? hs
+      : hs === 'bob_band' ? 'sport_band'
+        : hs === 'bob_clip' ? 'hair_clip'
+          : cfg?.showHeadband ? 'kunio_band' : 'none'
+  );
+  const faceStyle = cfg?.faceStyle || (cfg?.glasses ? 'glasses_square' : 'none');
+  const neckStyle = cfg?.neckStyle || (cfg?.scarfColor ? 'scarf' : 'none');
+  const backStyle = cfg?.backStyle || (cfg?.backpack ? 'backpack' : 'none');
+  const eyeStyle = cfg?.eyeStyle || 'auto';
+  const isHat = ['cap', 'bucket', 'beanie', 'beret', 'grad_cap'].includes(headwearStyle);
+
+  const skin = cfg?.skinColor || '#f6cca5';
+  const useKunioEye = eyeStyle === 'kunio' || (eyeStyle === 'auto' && id === 13 && !cfg?.wardrobe);
+  const useSoftEye = eyeStyle === 'soft' || (eyeStyle === 'auto' && !useKunioEye && fem);
+  const blush = mixCol(skin, '#e8787c', useSoftEye ? 0.34 : 0.18);
+  const irisTop =
+    id === 1 || id === 12 ? '#341e16'
+    : id === 4 || id === 11 ? '#1e2440'
+    : id === 9 || id === 10 ? '#2e2018'
+    : id === 2 || id === 6 ? '#202634'
+    : '#1d1c22';
+  const irisBot =
+    id === 1 || id === 12 ? '#5a3626'
+    : id === 4 || id === 11 ? '#3b4876'
+    : id === 9 || id === 10 ? '#503828'
+    : id === 2 || id === 6 ? '#3a465e'
+    : '#353848';
+
+  const shirt = cfg?.shirtColor || cfg?.topColor || '#2d68c4';
+  const pal = {
+    id, isSportNpc, fem, hs, isHat, topStyle, bottomStyle, shoeStyle, headwearStyle, faceStyle, neckStyle, backStyle,
+    useKunioEye, useSoftEye, irisTop, irisBot, blush,
+    skin,
+    hair: cfg?.hairColor || '#261e1b',
+    shirt,
+    sleeve: isSportNpc ? shirt : (cfg?.sleeveColor || shirt),
+    stripe: cfg?.stripeColor || '#f2f4f8',
+    pants: cfg?.pantsColor || cfg?.bottomColor || '#2b3a54',
+    shoe: cfg?.shoeColor || '#2d68c4',
+    collar: cfg?.collarColor || '#f2e6cf',
+    scarf: cfg?.neckColor || cfg?.scarfColor || '#c49054',
+    headband: cfg?.headwearColor || cfg?.headbandColor || '#d93842',
+    faceCol: cfg?.faceColor || '#242934',
+    pack: cfg?.packColor || '#3b4859',
+  };
+
+  // (2) 原生 27×27 纯方格像素头部、刘海、发块与圆角耳朵（零 EPX、零模糊、严丝合缝）
+  paintNative1p5HeadAndHair(oCtx, cfg, pal);
+
+  // (3) 原生 ~1.5cm 全套 16 款衣服、袖子、腿袜与百褶裙精修重绘（不改款式、奇数 23×29 严格对称）
+  paintNative1p5Clothing(oCtx, cfg, pal);
+
+  return oCtx;
 }
 
 export function createOrGetPixelSkinTexture(cfg) {
@@ -1381,12 +2624,14 @@ export function createOrGetPixelSkinTexture(cfg) {
     oldTex?.dispose?.();
     _SKIN_CACHE.delete(firstKey);
   }
+  const scr = ensureScratch128();
+  if (!scr.ctx) return null;
+  paintSkinAtlas(scr.ctx, cfg);
+
   const cv = document.createElement('canvas');
-  cv.width = SKIN_ATLAS_SIZE;
-  cv.height = SKIN_ATLAS_SIZE;
-  const ctx = cv.getContext('2d');
-  if (!ctx) return null;
-  paintSkinAtlas(ctx, cfg);
+  cv.width = SKIN_ATLAS_OUT_SIZE;
+  cv.height = SKIN_ATLAS_OUT_SIZE;
+  refineAtlas2xEPXInto(scr.cv, cv, cfg);
 
   const tex = new THREE.CanvasTexture(cv);
   tex.magFilter = THREE.NearestFilter;
@@ -1403,12 +2648,14 @@ export function createOrGetPixelSkinTexture(cfg) {
 */
 export function createMutablePixelSkinTexture(cfg) {
   if (typeof document === 'undefined') return null;
+  const scr = ensureScratch128();
+  if (!scr.ctx) return null;
+  paintSkinAtlas(scr.ctx, cfg);
+
   const cv = document.createElement('canvas');
-  cv.width = SKIN_ATLAS_SIZE;
-  cv.height = SKIN_ATLAS_SIZE;
-  const ctx = cv.getContext('2d');
-  if (!ctx) return null;
-  paintSkinAtlas(ctx, cfg);
+  cv.width = SKIN_ATLAS_OUT_SIZE;
+  cv.height = SKIN_ATLAS_OUT_SIZE;
+  const ctx = refineAtlas2xEPXInto(scr.cv, cv, cfg);
 
   const tex = new THREE.CanvasTexture(cv);
   tex.magFilter = THREE.NearestFilter;
@@ -1423,7 +2670,10 @@ export function createMutablePixelSkinTexture(cfg) {
 }
 
 export function updateMutablePixelSkinTexture(tex, cfg) {
-  if (!tex || !tex.userData?._ctx) return;
-  paintSkinAtlas(tex.userData._ctx, cfg);
+  if (!tex || !tex.userData?._canvas) return;
+  const scr = ensureScratch128();
+  if (!scr.ctx) return;
+  paintSkinAtlas(scr.ctx, cfg);
+  refineAtlas2xEPXInto(scr.cv, tex.userData._canvas, cfg);
   tex.needsUpdate = true;
 }

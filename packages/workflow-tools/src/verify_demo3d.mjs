@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { REPO_ROOT, IS_MONOREPO } from './_env.mjs';
+import { scanComplianceViolations } from './compliance_rules.mjs';
 
 const argv = process.argv.slice(2);
 const fileArg = (argv.find((a) => a.startsWith('--file=')) || '').slice('--file='.length);
@@ -66,6 +67,7 @@ for (const fp of targets) {
   let m;
   while ((m = impRe.exec(stripped)) !== null) {
     const spec = m[1];
+    if (spec.includes('${')) continue; // skip template-literal code generators
     const hasExt = /\.(m?js|cjs|json|css)$/i.test(spec);
     const cands = hasExt
       ? [path.resolve(dir, spec)]
@@ -164,6 +166,42 @@ for (const fp of targets) {
       if (roofHits.length > 0) {
         flickerErr++;
         issues.push(`TEMPLATE_ROOFTOP_EQUIPMENT [${rel}]: Rooftop equipment clutter [${roofHits.slice(0, 6).join(', ')}] is forbidden under the Clean Roofline Hard Lock! Keep roofs purely architectural (deck/tiles, eaves, parapets, skylights, or green roof terraces).`);
+      }
+      // 3H) Enterable Space Zero Floor Portal Pad Lock: use smooth proximity auto-doors (campus-auto-door.js) instead of black/glowing mats
+      const portalPadRe = /\b(?:matPortalPad|matPortalUp|matPortalDn|matPortalGlow|addPortalPadVisual|addOutdoorMat|addExitGlowPad|portalStrip|portalMarkersGrp|portalGlowMat|portalGlow|makeSubtleFloorRoomTex|floorPortalPad|entryPortalPad)\b/g;
+      const padHits = [...new Set(stripped.match(portalPadRe) || [])];
+      if (padHits.length > 0) {
+        flickerErr++;
+        issues.push(`TEMPLATE_PORTAL_FLOOR_PAD [${rel}]: Enterable floor portal pads [${padHits.slice(0, 6).join(', ')}] are forbidden; use proximity auto-opening doors (campus-auto-door.js)!`);
+      }
+      // 3I) Shared Aquatic Plant Template Lock
+      if (!/campus-aquatic-plants\.js$|campus-prefab-kit\.js$|campus-waterfront-kit\.js$/i.test(rel)) {
+        const handmadeAqRe = /\b(?:function\s+(createLilyPadGeometry|buildStylizedLotus|buildReed|buildLotus|buildCattail|createReedGeo|createLotusGeo)|(?:const|let|var)\s+(lilyPadGeo|lotusPadGeo|lotusPetalGeo|reedStalkGeo|reedPlumeGeo|cattailGeo|cattailHeadGeo|reedConeGeo)\s*=)/g;
+        let am;
+        while ((am = handmadeAqRe.exec(stripped)) !== null) {
+          flickerErr++;
+          issues.push(`TEMPLATE_HANDMADE_AQUATIC [${rel}]: Hand-built aquatic plant "${am[1] || am[2]}" is forbidden; reuse shared campus-aquatic-plants.js!`);
+        }
+      }
+      // 3J) Unified Interior Warm-Beige Wall Cap Lock (no dark/black wall caps in interiors)
+      if (/interior/i.test(rel) && !/interior-kit/i.test(rel)) {
+        const capRe = /\b(?:matWallCap|wallCap)\s*[:=][^;\n]{0,160}?0x([0-9a-fA-F]{6})\b/g;
+        let cm;
+        while ((cm = capRe.exec(stripped)) !== null) {
+          const hex = parseInt(cm[1], 16);
+          const luma = (0.2126 * ((hex >> 16) & 255) + 0.7152 * ((hex >> 8) & 255) + 0.0722 * (hex & 255)) / 255;
+          if (luma < 0.62) {
+            flickerErr++;
+            issues.push(`TEMPLATE_INTERIOR_DARK_WALL_CAP [${rel}]: Dark interior wallCap 0x${cm[1]} (luma=${luma.toFixed(2)}) is forbidden; use warm beige 0xe4ddd0 or shared interior-kit/interior-materials.js!`);
+          }
+        }
+      }
+      // 3K) Automatic Privacy, IP & Compliance Desensitization Lock (Gate 2C)
+      const compViolations = scanComplianceViolations(txt, rel, { checkComments: true });
+      if (compViolations.length > 0) {
+        const uniq = [...new Set(compViolations.map((v) => `${v.tag}:${v.sample}`))];
+        flickerErr++;
+        issues.push(`TEMPLATE_COMPLIANCE_SENSITIVE [${rel}]: Compliance desensitization violations [${uniq.slice(0, 6).join(', ')}] — remove logos/QR/calligraphy fonts/commercial brands/real phones/CCTV/fire-hydrants/utility-houses/real-room-numbers & photo-filename comments!`);
       }
     }
   }

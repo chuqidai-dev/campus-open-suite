@@ -1,7 +1,7 @@
 {
   "name": "@campus-suite/world-kits",
-  "version": "1.0.0",
-  "description": "Three-layer procedural 3D campus modeling kits: architecture, organic water, gardens, sports fields, prefabs, zero-flicker CozyTrees, shared bikes & cars.",
+  "version": "1.5.0",
+  "description": "Procedural & declarative 3D campus modeling kits: Site Compiler v2, 2D boolean ruler paths, 1:1 interior-kit & proximity auto-doors, 6-archetype waterfronts & water shader, CozyTrees v2 (Layer-7 shadow proxies), universal flora, aquatic plants, shared bikes & LOD cars.",
   "type": "module",
   "main": "./src/index.js",
   "license": "SEE LICENSE IN ../../LICENSE"

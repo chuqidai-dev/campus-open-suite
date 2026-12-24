@@ -1,7 +1,7 @@
 {
   "name": "@campus-suite/workflow-tools",
-  "version": "1.0.0",
-  "description": "Cross-platform zero-hardcoded Workflow v3.3 AI modeling CLI, shift-left fast-gates, 6-facade anti-laziness & review sign-off gates, auto 4-facade verify_shot, chrome_lock, hygiene_scan, and 11-case automated selftest.",
+  "version": "1.5.0",
+  "description": "Cross-platform zero-hardcoded Workflow v5.0 CLI: build_campus_base, auto_align_basemaps, compliance_rules (Gate 2C), archetype-aware fidelity-gate, 0.125m micro-XRay, worktree_mgr, verify_shot, hygiene_scan, and 43-case selftest.",
   "type": "module",
   "main": "./src/campus_cli.mjs",
   "license": "SEE LICENSE IN ../../LICENSE"

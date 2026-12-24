@@ -1,0 +1,10 @@
+{
+  "id": "starter-campus-quiz",
+  "name": "校园趣味问答挑战（插卡范本）",
+  "category": "quiz",
+  "entry": "./index.js",
+  "exportName": "createPlugin",
+  "author": "Campus Open Suite",
+  "version": "1.0.0",
+  "description": "零核心侵入的最小可运行校园玩法插件范本：演示 defineCommunityPlugin 契约挂载、读取桥接上下文、无外链 FF-Flat 面板与安全销毁。"
+}

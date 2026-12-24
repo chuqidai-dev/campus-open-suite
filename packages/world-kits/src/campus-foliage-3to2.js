@@ -1,6 +1,4 @@
 import * as THREE from '../../../vendor/three/build/three.module.js';
-import { CAMPUS_3TO2_UNIFORMS, syncCampus3to2Uniforms } from '../../art-engine/src/campus-uniforms.js';
-export { CAMPUS_3TO2_UNIFORMS, syncCampus3to2Uniforms };
 import {
   createCampusPixelCanopyGeometry,
   CAMPUS_LAWN_MAT,
@@ -13,9 +11,11 @@ import {
   CAMPUS_RED_BRICK_MAT,
 } from './campus-materials.js';
 import { buildUnifiedCampusLawnCurbs } from './campus-lawn-curbs.js';
+import { CAMPUS_3TO2_UNIFORMS } from '../../art-engine/src/campus-uniforms.js';
+export { CAMPUS_3TO2_UNIFORMS };
 
 /**
- * campus-art-engine · 统一草坪 / 绿篱 / 铺装 / 树皮着色与地面光栅系统（精简版）
+ * hibuaa · 统一草坪 / 绿篱 / 铺装 / 树皮着色与地面光栅系统（精简版）
  *
  * 职责：
  * 1. 注入全校草坪（低频三档色斑 + 路缘踩秃图 + 树影手绘草线）、绿篱、树皮与石板铺装着色器；
@@ -28,6 +28,37 @@ export function takeCampusGroundRaster() {
   const r = CAMPUS_GROUND_RASTER;
   CAMPUS_GROUND_RASTER = null;
   return r;
+}
+
+/**
+ * 全校精雕植被区单一真源（由 campus-foliage-3to2.js 与 campus-vegetation.js 共用，禁止两处重复手抄坐标）：
+ * - 此外，任意片区 Group 只需设置 `group.userData.curatedFoliage = true`（或 `noAutoScatter = true` / `noAutoScatterBox = [x0,z0,x1,z1]`），
+ *   地面光栅与全校自动撒点/增密器即在场景遍历时自动读取其世界包围盒并豁免，彻底根治老撒点脚本反向污染新精雕区。
+ */
+export const CAMPUS_CURATED_FOLIAGE_ZONES = [
+  [-152, -478, 118, -340], // 绿园（卫星+360°全景精雕园区）
+  [ 228, -482, 488, -278], // 老主楼群 / 晨读园 / 静园 / 1~4号楼
+  [ 278, -112, 490,   94], // 新主楼广场与庭院
+  [-152, -336, 116, -120], // 南侧学生公寓精雕庭院群
+  [ 118, -395, 260, -255], // 图书馆求是广场
+];
+
+export function syncCampus3to2Uniforms({ styleMix, sunPos, sunColor, timePreset, time, focusDist, snowAmount, playgroundFlood }) {
+  if (typeof styleMix === 'number') CAMPUS_3TO2_UNIFORMS.uStyleMix.value = styleMix;
+  if (typeof time === 'number') CAMPUS_3TO2_UNIFORMS.uTime.value = time;
+  if (typeof focusDist === 'number' && Number.isFinite(focusDist)) CAMPUS_3TO2_UNIFORMS.uCamFocusDist.value = focusDist;
+  if (typeof snowAmount === 'number' && Number.isFinite(snowAmount)) CAMPUS_3TO2_UNIFORMS.uSnowAmount.value = THREE.MathUtils.clamp(snowAmount, 0, 1);
+  if (typeof playgroundFlood === 'number' && Number.isFinite(playgroundFlood)) CAMPUS_3TO2_UNIFORMS.uPlaygroundFlood.value = THREE.MathUtils.clamp(playgroundFlood, 0, 1.5);
+  if (Array.isArray(sunPos) && sunPos.length === 3) {
+    CAMPUS_3TO2_UNIFORMS.uSunDir.value.set(sunPos[0], sunPos[1], sunPos[2]).normalize();
+  }
+  if (sunColor != null) {
+    CAMPUS_3TO2_UNIFORMS.uSunTint.value.setHex(sunColor);
+  }
+  if (timePreset) {
+    CAMPUS_3TO2_UNIFORMS.uDayFactor.value = timePreset === 'night' ? 0.0 : (timePreset === 'sunset' ? 0.82 : 1.0);
+    CAMPUS_3TO2_UNIFORMS.uSunsetFactor.value = timePreset === 'sunset' ? 1.0 : 0.0;
+  }
 }
 
 // ==================================================
@@ -139,26 +170,31 @@ float c32StrokeAA(vec2 fracPos, float jx, float jy, float lenY, float halfW, flo
 uniform sampler2D uLawnWear;
 uniform vec4 uLawnWearBounds;
 vec3 c32LawnLit(vec3 albedo, vec2 xz) {
-  float pA = c32Noise2(xz * 0.055);
-  float pB = c32Noise2(xz * 0.13 + vec2(17.0, 3.0));
-  float pv = pA * 0.65 + pB * 0.35;
-  vec3 cool = albedo * vec3(0.86, 0.97, 0.90);
-  vec3 mid  = albedo * vec3(0.95, 0.99, 0.82);
-  vec3 warm = albedo * vec3(1.04, 1.03, 0.74) + vec3(0.010, 0.008, 0.0);
-  vec3 c = mix(cool, mid, smoothstep(0.385, 0.415, pv));
-  c = mix(c, warm, smoothstep(0.585, 0.615, pv));
+  // 轻量化 2 次域扭曲水彩草坪光斑（与原版同级 2 次噪声开销，落点严控在 #56954f ~ #67ac59 ~ #77b760！）
+  float pA = c32Noise2(xz * 0.085 + vec2(3.1, 11.7));
+  float pB = c32Noise2(vec2(xz.x * 0.22 + pA * 0.85, xz.y * 0.22 - pA * 0.65) + vec2(17.0, 3.0));
+  float pv = clamp(pA * 0.58 + pB * 0.42, 0.0, 1.0);
+  // 精准补偿 ACESFilmic 曝光：让成图严格落点在 #56954f ~ #67ac59 ~ #77b760（同时保留明显呼吸感与浅嫩小草清晰层次！）
+  vec3 texDelta = clamp(albedo / vec3(0.140, 0.415, 0.105), 0.90, 1.12);
+  vec3 cool = vec3(0.068, 0.248, 0.074) * texDelta;
+  vec3 mid  = vec3(0.106, 0.344, 0.096) * texDelta;
+  vec3 warm = vec3(0.172, 0.442, 0.118) * texDelta;
+  vec3 c = mix(cool, mid, smoothstep(0.16, 0.52, pv));
+  c = mix(c, warm, smoothstep(0.46, 0.84, pv));
   vec2 wuv = (xz - uLawnWearBounds.xy) * uLawnWearBounds.zw;
   if (wuv.x > 0.0 && wuv.y > 0.0 && wuv.x < 1.0 && wuv.y < 1.0) {
     float wear = texture2D(uLawnWear, wuv).r;
     float n = c32Noise2(xz * 1.3 + vec2(5.0, 9.0));
-    float wearAmt = smoothstep(1.02, 1.10, wear * 0.9 + n * 0.5);
-    c = mix(c, albedo * vec3(1.10, 1.00, 0.64) + vec3(0.020, 0.012, 0.0), wearAmt);
+    float wearAmt = smoothstep(0.98, 1.14, wear * 0.9 + n * 0.5);
+    c = mix(c, vec3(0.215, 0.395, 0.135), wearAmt * 0.60);
   }
   return c;
 }
 `;
 
-// 1) 大块/条形修剪绿篱统一水彩手绘着色
+// 1) 全校修剪绿篱/灌木统一水彩微像素手绘着色（campus_t3_hedge_v16 · 风格硬锁版）：
+// - 顶面：清爽翡翠水彩柔底 + 大小不一利落 L∞ 方形小色块（0.34m 叶簇块 + 0.18m 暖青柠/深翠/暗青像素碎叶 + 稀疏微像素嫩芽花点），fwidth 奈奎斯特抗闪！
+// - 侧壁：与 Campus_CozyTrees 同源的平头画笔竖向锯齿垂挂帘幕（c32SmoothCol1D）+ 侧面小色块 + 暗腹利落竖向叶笔触（c32StrokeAA），彻底告别糊状水波！
 const UNIFIED_SHRUB_FRAGMENT_BLOCK = /* glsl */ `
 vec3 outgoingLight = totalDiffuse + totalSpecular + totalEmissiveRadiance;
 if ( uStyleMix > 0.01 ) {
@@ -172,25 +208,81 @@ if ( uStyleMix > 0.01 ) {
   float castVis = rawNdl > 0.08 ? clamp( directLuma / max( 0.002, expectedDirect ), 0.0, 1.0 ) : 0.0;
   float inLit = smoothstep( 0.20, 0.58, castVis ) * smoothstep( -0.10, 0.30, rawNdl );
 
-  // 吉卜力水彩常青绿篱色阶：纯粹清润翡翠主亮顶(H_HI) + 手绘绿叶过渡(H_LIT) + 透气天青暗体(H_SHD)（彻底去除违和浅色大波纹！）
-  const vec3 H_HI   = vec3( 0.215, 0.520, 0.172 ); // 饱满清爽吉卜力翡翠主亮顶（与黄绿草坪清爽分离、与图 1/树冠完全同源）
-  const vec3 H_LIT  = vec3( 0.095, 0.340, 0.168 ); // 清雅手绘翠绿垂挂锯齿过渡带 / 清晰竖向手绘叶线
-  const vec3 H_SHD  = vec3( 0.038, 0.185, 0.180 ); // 透气吉卜力天青水彩暗体（与图 1 灌木、乔木暗腹及草坪树影同源）
-  const vec3 H_DEEP = vec3( 0.024, 0.128, 0.148 ); // 沉稳森青贴地基脚影
+  // 吉卜力水彩微像素常青绿篱色阶（与 CAMPUS_LAWN_MAT 草坪像素点 & Campus_CozyTrees 树冠 100% 同语系）
+  const vec3 H_SUN     = vec3( 0.355, 0.655, 0.188 ); // 向阳嫩梢亮青柠小色块
+  const vec3 H_HI      = vec3( 0.215, 0.520, 0.172 ); // 清爽水彩翡翠主亮顶
+  const vec3 H_EMERALD = vec3( 0.135, 0.425, 0.176 ); // 中翡翠叶团过渡块
+  const vec3 H_LIT     = vec3( 0.092, 0.335, 0.168 ); // 利落深翠绿垂挂锯齿带 / 叶隙块 / 竖笔触
+  const vec3 H_SHD     = vec3( 0.038, 0.185, 0.180 ); // 透气天青水彩暗体
+  const vec3 H_DEEP    = vec3( 0.024, 0.128, 0.148 ); // 沉稳森青基脚影
+  const vec3 H_BUD1    = vec3( 0.880, 0.865, 0.430 ); // 稀疏微像素淡黄嫩芽/小花点
+  const vec3 H_BUD2    = vec3( 0.940, 0.935, 0.720 ); // 稀疏微像素奶白花点
 
   vec2 rotXZ = vec2( vWPos3to2.x * 0.866 - vWPos3to2.z * 0.5, vWPos3to2.x * 0.5 + vWPos3to2.z * 0.866 );
-  float pv = c32Noise2( rotXZ * 0.36 ) * 0.62 + c32Noise2( rotXZ * 0.82 + vec2( 13.7, 5.3 ) ) * 0.38;
+  float pv = c32Noise2( rotXZ * 0.42 ) * 0.65 + c32Noise2( rotXZ * 0.95 + vec2( 13.7, 5.3 ) ) * 0.35;
   float hWpp = max( length( dFdx( vWPos3to2 ) ), length( dFdy( vWPos3to2 ) ) );
-  float hBrushFade = 1.0 - smoothstep( 0.080, 0.190, hWpp );
-  float hStrokeAA = clamp( 0.055 + hWpp * 0.90, 0.055, 0.22 );
+  float hBrushFade = 1.0 - smoothstep( 0.095, 0.220, hWpp );
 
   vec3 toonCol;
   if ( wn.y > 0.55 ) {
-    // 顶面：清爽翡翠顶 + 粗犷厚涂大色块笔触微韵（0 闪烁）
-    const vec3 H_EMERALD = vec3( 0.118, 0.432, 0.178 );
-    float topDab = c32Noise2( rotXZ * 1.45 + vec2( 4.2, 8.9 ) );
-    vec3 topLit = mix( H_HI, H_EMERALD, smoothstep( 0.58 - hStrokeAA, 0.58 + hStrokeAA, pv * 0.55 + topDab * 0.45 ) * 0.36 * hBrushFade );
-    vec3 topShd = mix( H_DEEP, H_SHD, 0.45 + 0.55 * pv );
+    // 顶面：柔和翡翠水彩底 + 双尺度利落 L∞ 方形小色块（0.34m 叶簇色块 + 0.18m 精细像素叶块 + 稀疏微亮小花点，fwidth 抗闪！）
+    vec3 topLit = mix( H_HI, H_EMERALD, ( pv - 0.5 ) * 0.26 );
+    vec3 topShd = mix( H_DEEP, H_SHD, 0.50 + 0.42 * pv );
+
+    // ① 中尺度 0.36m 稀疏方形/矩形叶簇小色块（保留 ~85% 清爽水彩翡翠留白，克制错落向阳亮青柠与深翠叶隙）
+    vec2 g2 = vWPos3to2.xz / 0.36;
+    float fw2 = max( fwidth( g2.x ), fwidth( g2.y ) );
+    float fade2 = 1.0 - smoothstep( 0.24, 0.52, fw2 );
+    if ( fade2 > 0.01 ) {
+      vec2 c2 = floor( g2 );
+      vec2 f2 = fract( g2 );
+      float r2 = c32Hash2( c2 + vec2( 3.7, 11.3 ) );
+      if ( r2 < 0.11 ) {
+        float r2s = c32Hash2( c2 + vec2( 21.4, 7.9 ) );
+        vec2 ctr2 = vec2( 0.36 + 0.28 * c32Hash2( c2 + vec2( 5.1, 17.3 ) ), 0.36 + 0.28 * c32Hash2( c2 + vec2( 14.9, 2.7 ) ) );
+        vec2 half2 = r2s < 0.40 ? vec2( 0.35, 0.35 ) : ( r2s < 0.70 ? vec2( 0.42, 0.25 ) : vec2( 0.25, 0.42 ) );
+        vec2 d2 = abs( f2 - ctr2 ) / half2;
+        float e2 = clamp( fw2 * 0.90, 0.04, 0.18 );
+        float m2 = ( 1.0 - smoothstep( 1.0 - e2, 1.0 + e2, max( d2.x, d2.y ) ) ) * fade2;
+        if ( r2 < 0.055 ) {
+          topLit = mix( topLit, H_EMERALD, m2 * 0.62 );
+          topShd = mix( topShd, H_DEEP, m2 * 0.55 );
+        } else {
+          topLit = mix( topLit, H_SUN, m2 * 0.52 );
+          topShd = mix( topShd, H_LIT, m2 * 0.45 );
+        }
+      }
+    }
+
+    // ② 精细 0.22m 克制稀疏像素小色块（与草坪 1:1 疏朗节奏：零星嫩梢/叶隙 + 约 1% 淡黄/奶白小花点，清爽不杂乱！）
+    vec2 g1 = vWPos3to2.xz / 0.22;
+    float fw1 = max( fwidth( g1.x ), fwidth( g1.y ) );
+    float fade1 = 1.0 - smoothstep( 0.20, 0.44, fw1 );
+    if ( fade1 > 0.01 ) {
+      vec2 c1 = floor( g1 );
+      vec2 f1 = fract( g1 );
+      float r1 = c32Hash2( c1 + vec2( 19.1, 7.3 ) );
+      if ( r1 < 0.090 ) {
+        vec2 ctr1 = vec2( 0.38 + 0.24 * c32Hash2( c1 + vec2( 9.3, 27.1 ) ), 0.38 + 0.24 * c32Hash2( c1 + vec2( 31.7, 4.3 ) ) );
+        float sz1 = r1 > 0.080 ? 0.22 : ( 0.28 + 0.08 * c32Hash2( c1 + vec2( 12.1, 16.5 ) ) );
+        vec2 d1 = abs( f1 - ctr1 );
+        float e1 = clamp( fw1 * 0.85, 0.035, 0.14 );
+        float m1 = ( 1.0 - smoothstep( sz1 - e1, sz1 + e1, max( d1.x, d1.y ) ) ) * fade1;
+        if ( r1 < 0.038 ) {
+          topLit = mix( topLit, H_LIT, m1 * 0.72 );
+          topShd = mix( topShd, H_DEEP, m1 * 0.62 );
+        } else if ( r1 < 0.080 ) {
+          topLit = mix( topLit, H_SUN, m1 * 0.74 );
+          topShd = mix( topShd, H_LIT, m1 * 0.55 );
+        } else {
+          vec3 budLit = r1 < 0.086 ? H_BUD1 : H_BUD2;
+          vec3 budShd = mix( H_SHD, budLit, 0.40 );
+          topLit = mix( topLit, budLit, m1 * 0.86 );
+          topShd = mix( topShd, budShd, m1 * 0.55 );
+        }
+      }
+    }
+
     toonCol = mix( topShd, topLit, smoothstep( 0.26, 0.54, castVis ) );
     if ( uSnowAmount > 0.01 && vWPos3to2.x < 1050.0 ) {
       float hSnow = smoothstep( 0.10, 0.48, pv * 0.68 + 0.36 ) * uSnowAmount * 0.97;
@@ -198,29 +290,61 @@ if ( uStyleMix > 0.01 ) {
       toonCol = mix( toonCol, snCol, hSnow );
     }
   } else {
-    // 竖直侧壁：粗犷宽大垂挂水彩檐带 + 暗部粗竖笔触（还原参考图厚涂大笔触，绝无 1px 细针噪点！）
+    // 竖直侧壁：与 Campus_CozyTrees 同源的平头画笔竖向锯齿帘幕（利落台阶落差）+ 侧面小色块 + 暗腹竖笔触（0 糊波、0 闪烁！）
     float hFrac = clamp( vUv3to2.y, 0.0, 1.0 );
-    float drapeRib = c32Noise2( rotXZ * 2.05 + vec2( 3.1, 7.7 ) ) * 0.64 + c32Noise2( rotXZ * 3.15 + vec2( 9.4, 1.8 ) ) * 0.36;
-    float softWave = ( drapeRib - 0.5 ) * 0.36 * hBrushFade;
-    float hAA = clamp( 0.036 + hWpp * 0.58, 0.036, 0.15 );
+    float sHoriz = ( abs( wn.x ) > abs( wn.z ) ) ? vWPos3to2.z : vWPos3to2.x;
+    float sU1 = sHoriz / 0.24;
+    float sDu1 = max( fwidth( sU1 ), 0.004 );
+    float col1 = c32SmoothCol1D( sU1, 13.7, sDu1 );
+    float col2 = c32SmoothCol1D( sHoriz / 0.48 + 3.1, 29.3, sDu1 * 0.5 );
+    float sawDrape = ( col1 * 0.22 + col2 * 0.16 ) * hBrushFade;
+    float hAA = clamp( 0.024 + hWpp * 0.52, 0.024, 0.14 );
 
-    float litTopMask = smoothstep( 0.70 - hAA, 0.70 + hAA, hFrac + softWave );
-    float litMidMask = smoothstep( 0.40 - hAA, 0.40 + hAA, hFrac + softWave * 0.92 );
-    float sideBar = smoothstep( 0.58 - hStrokeAA * 0.8, 0.58 + hStrokeAA * 0.8, c32Noise3( vec3( rotXZ.x * 2.65, vWPos3to2.y * 0.45, rotXZ.y * 2.65 ) + vec3( 5.7, 2.3, 8.1 ) ) )
-                  * smoothstep( 0.06, 0.22, hFrac ) * ( 1.0 - smoothstep( 0.58, 0.78, hFrac ) ) * hBrushFade;
+    float litTopMask = smoothstep( 0.70 - hAA, 0.70 + hAA, hFrac + sawDrape );
+    float litMidMask = smoothstep( 0.38 - hAA, 0.38 + hAA, hFrac + sawDrape * 0.92 );
 
-    vec3 sideLitBase = mix( H_DEEP, mix( H_SHD, H_LIT, 0.34 ), smoothstep( 0.0, 0.38, hFrac ) );
-    sideLitBase = mix( sideLitBase, H_LIT, sideBar * 0.84 );
+    // 侧面稀疏利落小色块与暗腹竖向叶笔触（克制留白、旋转镜头零漂移、远景平滑归零零闪烁）
+    vec2 svG = vec2( sHoriz / 0.24, vWPos3to2.y / 0.28 );
+    float svDx = fwidth( svG.x );
+    float svDy = fwidth( svG.y );
+    float sideStroke = 0.0;
+    float sideChipLit = 0.0;
+    float sideChipDark = 0.0;
+    if ( svDx < 0.36 && svDy < 0.48 ) {
+      vec2 svC = floor( svG );
+      vec2 svF = fract( svG );
+      float svH = c32Hash2( svC + vec2( 17.3, 9.1 ) );
+      float svJx = 0.32 + 0.36 * c32Hash2( svC + vec2( 4.1, 23.7 ) );
+      float svJy = 0.12 + 0.22 * c32Hash2( svC + vec2( 11.7, 3.9 ) );
+      if ( svH < 0.12 ) {
+        // 暗腹与中带稀疏竖向平头叶笔触
+        sideStroke = c32StrokeAA( svF, svJx, svJy, 0.50, 0.20, svDx, svDy ) * smoothstep( 0.05, 0.18, hFrac );
+      } else if ( svH < 0.18 ) {
+        // 上中带零星向阳亮青柠小色块
+        float mC = c32StrokeAA( svF, svJx, svJy + 0.08, 0.34, 0.24, svDx, svDy );
+        sideChipLit = mC * smoothstep( 0.40, 0.66, hFrac );
+      } else if ( svH < 0.22 ) {
+        // 上中带零星深翠叶隙小色块
+        float mD = c32StrokeAA( svF, svJx, svJy + 0.06, 0.36, 0.23, svDx, svDy );
+        sideChipDark = mD * smoothstep( 0.32, 0.58, hFrac );
+      }
+    }
+
+    vec3 sideLitBase = mix( H_DEEP, mix( H_SHD, H_LIT, 0.26 ), smoothstep( 0.0, 0.36, hFrac ) );
+    sideLitBase = mix( sideLitBase, H_LIT, sideStroke * 0.88 );
     vec3 sideLit = mix( sideLitBase, H_LIT, litMidMask );
     sideLit = mix( sideLit, H_HI, litTopMask );
+    sideLit = mix( sideLit, H_SUN, sideChipLit * 0.82 );
+    sideLit = mix( sideLit, H_SHD, sideChipDark * 0.52 * ( 1.0 - litTopMask * 0.45 ) );
 
-    float shdTopMask = smoothstep( 0.70 - hAA, 0.70 + hAA, hFrac + softWave );
+    float shdTopMask = smoothstep( 0.70 - hAA, 0.70 + hAA, hFrac + sawDrape );
     vec3 sideShd = mix( H_DEEP, H_SHD, smoothstep( 0.0, 0.34, hFrac ) );
-    sideShd = mix( sideShd, H_LIT, max( shdTopMask * 0.90, sideBar * 0.76 ) );
+    sideShd = mix( sideShd, H_LIT, max( shdTopMask * 0.90, max( sideStroke * 0.82, sideChipLit * 0.58 ) ) );
+    sideShd = mix( sideShd, H_DEEP, sideChipDark * 0.48 );
 
     toonCol = mix( sideShd, sideLit, inLit );
     if ( uSnowAmount > 0.01 && vWPos3to2.x < 1050.0 ) {
-      float lipM = smoothstep( 0.62 - hAA, 0.76 + hAA, hFrac + softWave * 0.65 ) * uSnowAmount * 0.95;
+      float lipM = smoothstep( 0.62 - hAA, 0.76 + hAA, hFrac + sawDrape * 0.65 ) * uSnowAmount * 0.95;
       vec3 snLip = mix( vec3( 0.75, 0.77, 0.97 ), vec3( 1.00, 0.985, 0.935 ), inLit );
       toonCol = mix( toonCol, snLip, lipM );
     }
@@ -353,7 +477,7 @@ if ( uStyleMix > 0.01 ) {
 `;
 }
 
-// 2) 招牌水彩树干着色（与全校梅紫棕 / 浅灰褐法桐树干完全统一）
+// 2) 清雅暖木水彩树干着色（与 Campus_CozyTrees 严格同源：克制冷暖微晕 + 极细不规则竖向手绘木纹 + 柔和接地暖土压影）
 const BARK_FRAGMENT_BLOCK = /* glsl */ `
 vec3 outgoingLight = totalDiffuse + totalSpecular + totalEmissiveRadiance;
 if ( uStyleMix > 0.01 ) {
@@ -361,13 +485,67 @@ if ( uStyleMix > 0.01 ) {
   vec3 albedo = max( diffuseColor.rgb, vec3( 0.015 ) );
   float bLum = dot( albedo, vec3( 0.299, 0.587, 0.114 ) );
   float isPale = smoothstep( 0.18, 0.30, bLum );
-  vec3 bLit = mix( vec3( 0.165, 0.118, 0.142 ), vec3( 0.375, 0.345, 0.298 ), isPale );
-  vec3 bShd = mix( vec3( 0.074, 0.056, 0.092 ), vec3( 0.182, 0.172, 0.178 ), isPale );
+
+  // 克制冷暖微晕暖木水彩（仅 2 次 2D 噪声，无突兀湿边花斑与绿苔染）
+  float treeSeed = c32Hash2( floor( vWPos3to2.xz * 0.42 + vec2( 0.5 ) ) );
+  float diag = vWPos3to2.x * 0.72 + vWPos3to2.z * 0.69;
+  float pool1 = c32Noise2( vec2( diag * 0.62 + treeSeed * 9.0, vWPos3to2.y * 0.48 ) );
+  float pool2 = c32Noise2( vec2( diag * 1.35 + pool1 * 0.50, vWPos3to2.y * 0.92 - pool1 * 0.30 ) + vec2( 11.1, 4.7 ) );
+  float wash = clamp( pool1 * 0.65 + pool2 * 0.35, 0.0, 1.0 );
+
+  vec3 dLitWarm = vec3( 0.472, 0.294, 0.166 );
+  vec3 dLitCool = vec3( 0.344, 0.216, 0.140 );
+  vec3 dShdWarm = vec3( 0.190, 0.118, 0.086 );
+  vec3 dShdCool = vec3( 0.134, 0.090, 0.082 );
+
+  vec3 pLitWarm = vec3( 0.544, 0.464, 0.360 );
+  vec3 pLitCool = vec3( 0.432, 0.386, 0.318 );
+  vec3 pShdWarm = vec3( 0.254, 0.220, 0.190 );
+  vec3 pShdCool = vec3( 0.190, 0.176, 0.172 );
+
+  vec3 bLit = mix( mix( dLitCool, dLitWarm, smoothstep( 0.18, 0.82, wash ) ),
+                   mix( pLitCool, pLitWarm, smoothstep( 0.18, 0.82, wash ) ), isPale );
+  vec3 bShd = mix( mix( dShdCool, dShdWarm, smoothstep( 0.18, 0.82, pool2 ) ),
+                   mix( pShdCool, pShdWarm, smoothstep( 0.18, 0.82, pool2 ) ), isPale );
+
   float ndl = dot( wn, uSunDir );
-  float lit = smoothstep( 0.06, 0.22, ndl );
+  float lit = smoothstep( -0.32, 0.54, ndl + ( pool1 - 0.5 ) * 0.18 );
   vec3 barkCol = mix( bShd, bLit, lit );
 
-  vec3 sunMod = mix( vec3( 0.175, 0.235, 0.395 ), mix( vec3( 1.0 ), uSunTint * 1.03, 0.38 ), uDayFactor );
+  // 极细不规则竖向手绘装饰木纹（沿圆柱法线方位角无缝 26 列，无 dFdx 导数块，随距平滑淡出零闪烁）
+  float bCamD = length( cameraPosition - vWPos3to2 );
+  float sideMask = 1.0 - smoothstep( 0.60, 0.86, abs( wn.y ) );
+  float lineVis = ( 1.0 - smoothstep( 16.0, 44.0, bCamD ) ) * sideMask;
+  if ( lineVis > 0.01 ) {
+    float ang01 = atan( wn.z, wn.x ) * 0.15915494309 + 0.5;
+    float uA = ang01 * 26.0;
+    float cA = mod( floor( uA ), 26.0 );
+    float fA = fract( uA );
+    float cHA = c32Hash2( vec2( cA + treeSeed * 37.0, 3.17 ) );
+    float yCA = vWPos3to2.y * ( 0.78 + cHA * 0.96 ) + cHA * 17.3;
+    float sA = floor( yCA );
+    float syA = fract( yCA );
+    float sHA1 = c32Hash2( vec2( cA + treeSeed * 53.0, sA + 11.7 ) );
+    float sHA2 = c32Hash2( vec2( cA * 1.7 + 7.3, sA * 2.3 + treeSeed * 19.0 ) );
+    float ctrA = 0.20 + sHA2 * 0.60 + sin( vWPos3to2.y * 2.3 + sHA1 * 6.28 ) * 0.030;
+    float hwA = 0.038 + fract( sHA1 * 7.3 ) * 0.022;
+    float aaA = max( 0.030, bCamD * 0.0044 );
+    float xMA = 1.0 - smoothstep( hwA, hwA + aaA, abs( fA - ctrA ) );
+    float y0A = 0.06 + fract( sHA2 * 5.1 ) * 0.24;
+    float y1A = min( 0.94, y0A + 0.24 + fract( sHA1 * 3.7 ) * 0.46 );
+    float yMA = smoothstep( y0A, y0A + 0.09, syA ) * ( 1.0 - smoothstep( y1A - 0.09, y1A, syA ) );
+    float darkLine = step( 0.48, sHA1 ) * xMA * yMA * lineVis;
+    barkCol = mix( barkCol, barkCol * vec3( 0.74, 0.70, 0.68 ), darkLine * mix( 0.42, 0.58, lit ) );
+  }
+
+  float hBase = smoothstep( 0.0, 0.36, vWPos3to2.y );
+  float hTop  = smoothstep( 2.4, 5.2, vWPos3to2.y );
+  vec3 earthFoot = mix( vec3( 0.165, 0.118, 0.088 ), vec3( 0.245, 0.215, 0.185 ), isPale );
+  barkCol = mix( mix( barkCol * 0.87, earthFoot, 0.10 ), barkCol, hBase );
+  barkCol *= mix( 1.0, 0.90, hTop * 0.45 );
+  barkCol *= mix( vec3( 0.96, 0.97, 1.01 ), vec3( 1.05, 1.01, 0.96 ), treeSeed );
+
+  vec3 sunMod = mix( vec3( 0.175, 0.235, 0.395 ), mix( vec3( 1.0 ), uSunTint * 1.04, 0.40 ), uDayFactor );
   outgoingLight = mix( outgoingLight, barkCol * sunMod, uStyleMix );
 }
 `;
@@ -472,69 +650,27 @@ if ( uStyleMix > 0.01 ) {
   float shadowVis = clamp( directLuma / max( 0.002, expectedDirect ), 0.0, 1.0 );
 
   vec3 litGrass = c32LawnLit(albedo, vWPos3to2.xz);
-  // 草坪阴影补色艺术规律：近处通透碧青天蓝稍淡 → 远处深邃靛青宝蓝；黄昏化作托哈德风碧青靛紫补色，与暖金阳光形成绘画级冷暖对比！
+  // 吉卜力×皮克敏柔和林荫草色（实测对齐参考图 #57954f 温润深草绿，彻底消除刺眼青蓝硬影块！）
   float lwFar = smoothstep( -26.0, 48.0, vViewPosition.z - uCamFocusDist );
-  float lwDrift = c32Noise2( vWPos3to2.xz * 0.042 + vec2( 11.3, 4.7 ) );
-  vec3 shdGDayNear = albedo * mix( vec3( 0.26, 0.54, 0.96 ), vec3( 0.30, 0.50, 1.02 ), lwDrift ) + vec3( 0.014, 0.048, 0.105 );
-  vec3 shdGDayFar  = albedo * mix( vec3( 0.17, 0.38, 0.78 ), vec3( 0.21, 0.35, 0.84 ), lwDrift ) + vec3( 0.009, 0.028, 0.078 );
-  vec3 shdGSunNear = albedo * mix( vec3( 0.20, 0.46, 0.98 ), vec3( 0.28, 0.40, 1.05 ), lwDrift ) + vec3( 0.018, 0.040, 0.112 );
-  vec3 shdGSunFar  = albedo * mix( vec3( 0.12, 0.30, 0.78 ), vec3( 0.19, 0.26, 0.86 ), lwDrift ) + vec3( 0.012, 0.022, 0.082 );
+  float lwDrift = c32Noise2( vWPos3to2.xz * 0.055 + vec2( 11.3, 4.7 ) );
+  vec3 shdGDayNear = litGrass * mix( vec3( 0.66, 0.71, 0.79 ), vec3( 0.62, 0.69, 0.83 ), lwDrift ) + vec3( 0.002, 0.008, 0.010 );
+  vec3 shdGDayFar  = litGrass * mix( vec3( 0.55, 0.61, 0.73 ), vec3( 0.51, 0.59, 0.77 ), lwDrift ) + vec3( 0.002, 0.006, 0.010 );
+  vec3 shdGSunNear = litGrass * mix( vec3( 0.54, 0.58, 0.84 ), vec3( 0.60, 0.54, 0.88 ), lwDrift ) + vec3( 0.012, 0.018, 0.042 );
+  vec3 shdGSunFar  = litGrass * mix( vec3( 0.42, 0.46, 0.74 ), vec3( 0.46, 0.42, 0.78 ), lwDrift ) + vec3( 0.008, 0.014, 0.036 );
   vec3 shadowGrass = mix( mix( shdGDayNear, shdGDayFar, lwFar ), mix( shdGSunNear, shdGSunFar, lwFar ), uSunsetFactor );
-  vec3 midGrass = mix( shadowGrass, litGrass, 0.48 );
-  float inLit = smoothstep( 0.38, 0.52, shadowVis );
+  vec3 midGrass = mix( shadowGrass, litGrass, 0.50 );
+  float edgeFeather = ( c32Noise2( vWPos3to2.xz * 0.45 + vec2( 3.1, 8.9 ) ) - 0.5 ) * 0.14;
+  float inLit = smoothstep( 0.08, 0.84, shadowVis + edgeFeather );
   vec3 grassCol = mix( shadowGrass, litGrass, inLit );
   float lwEdge = 4.0 * inLit * ( 1.0 - inLit );
-  grassCol += mix( vec3( 0.010, 0.014, 0.018 ), vec3( 0.036, 0.018, 0.028 ), uSunsetFactor ) * lwEdge;
+  grassCol += mix( vec3( 0.004, 0.008, 0.004 ), vec3( 0.026, 0.014, 0.020 ), uSunsetFactor ) * lwEdge;
 
-  // 区域自然花草斑块掩码：像素风方形白黄小花块（L∞ 方形 SDF + 像素导数抗锯齿，保留清晰方形像素感且远景平滑归零防闪烁！）
-  float meadowPatch = smoothstep( 0.44, 0.70, c32Noise2( vWPos3to2.xz * 0.048 + vec2( 23.1, 11.7 ) ) );
-  vec2 flGrid = vWPos3to2.xz / 0.24;
-  float flFw = max( fwidth( flGrid.x ), fwidth( flGrid.y ) );
-  float flFade = 1.0 - smoothstep( 0.16, 0.30, flFw );
+  // 关闭草坪地表生硬 2D 方块假花点，完全交由立体 3D 皮克敏花丛呈现洁净吉卜力水彩草毯
   float flMask = 0.0;
   float gSub = 0.0;
-  if ( flFade > 0.01 ) {
-    vec2 flCell = floor( flGrid );
-    vec2 flFrac = fract( flGrid );
-    float gHash = c32Hash2( flCell );
-    float flDens = mix( 0.0028, 0.0155, meadowPatch );
-    if ( gHash < flDens ) {
-      gSub = c32Hash2( flCell + vec2( 31.7, 13.3 ) );
-      vec2 flCtr = vec2( 0.38 + 0.24 * c32Hash2( flCell + vec2( 7.1, 19.3 ) ), 0.38 + 0.24 * c32Hash2( flCell + vec2( 23.9, 5.7 ) ) );
-      vec2 flD = abs( flFrac - flCtr );
-      float flEdge = clamp( flFw * 0.85, 0.035, 0.090 );
-      flMask = ( 1.0 - smoothstep( 0.25 - flEdge, 0.25 + flEdge, max( flD.x, flD.y ) ) ) * flFade;
-    }
-  }
 
-  // 树影内抗混叠手绘竖线条草叶（锚定世界坐标，旋转镜头零漂移，像素导数平滑抗锯齿彻底防闪烁）
+  // 去掉树影内生硬的横排矩形条纹（保留丝绒通透水彩林荫）
   float shLineCov = 0.0;
-  if ( inLit < 0.98 ) {
-    const vec2 worldR = vec2( 0.70710678, -0.70710678 );
-    const vec2 worldU = vec2( -0.70710678, -0.70710678 );
-    vec2 sCoord = vec2( dot( vWPos3to2.xz, worldR ) / 0.28, dot( vWPos3to2.xz, worldU ) / 0.86 );
-    float sDx = fwidth( sCoord.x );
-    float sDy = fwidth( sCoord.y );
-    if ( sDx < 0.36 && sDy < 0.60 ) {
-      vec2 sCell = floor( sCoord );
-      vec2 sFrac = fract( sCoord );
-      float sHash = c32Hash2( sCell + vec2( 17.3, 5.1 ) );
-      float sJx = 0.35 + 0.30 * c32Hash2( sCell + vec2( 3.9, 21.7 ) );
-      float sJy = 0.14 + 0.12 * c32Hash2( sCell + vec2( 11.4, 7.2 ) );
-      float sLen = 0.40 + 0.18 * c32Hash2( sCell + vec2( 29.1, 13.5 ) );
-      float lean = ( sFrac.y - sJy ) * ( c32Hash2( sCell + vec2( 6.1, 41.3 ) ) - 0.5 ) * 0.10;
-      float sCov = c32StrokeAA( sFrac, sJx + lean, sJy, sLen, 0.17, sDx, sDy );
-      float sPatch = smoothstep( 0.22, 0.72, c32Noise2( vWPos3to2.xz * 0.22 + vec2( 4.3, 8.7 ) ) );
-      float sEdgeBoost = smoothstep( 0.04, 0.42, shadowVis ) * 0.10;
-      float sThr = mix( 0.76, 0.30, sPatch ) - sEdgeBoost;
-      if ( sCov > 0.01 && sHash > sThr ) {
-        shLineCov = sCov * ( 1.0 - inLit );
-      }
-    }
-  }
-  if ( shLineCov > 0.01 ) {
-    grassCol = mix( grassCol, midGrass, shLineCov );
-  }
   if ( flMask > 0.01 ) {
     vec3 litFlCol = gSub < 0.46 ? vec3( 0.95, 0.94, 0.84 )
                   : ( gSub < 0.88 ? vec3( 0.96, 0.76, 0.16 ) : vec3( 0.88, 0.44, 0.14 ) );
@@ -856,6 +992,7 @@ function buildCampusGroundRasterAndExtraFlora(root, options = {}) {
     CAMPUS_3TO2_UNIFORMS.uLawnWear.value = wt;
     CAMPUS_3TO2_UNIFORMS.uLawnWearBounds.value.set(MIN_X, MIN_Z, 1 / (MAX_X - MIN_X), 1 / (MAX_Z - MIN_Z));
     const mergedCuratedBoxes = [
+      ...CAMPUS_CURATED_FOLIAGE_ZONES,
       ...autoCuratedBoxes,
       ...(Array.isArray(options.excludeBoxes) ? options.excludeBoxes : []),
     ];
@@ -882,8 +1019,10 @@ function buildCampusGroundRasterAndExtraFlora(root, options = {}) {
     }
     return true;
   };
+  const inSportsFieldExclusion = (wx, wz) => (wx > -145 && wx < 28 && wz > -78 && wz < 102);
+  // 统一读取全部精雕植被区（静态单源 + 场景图内任意标记 userData.curatedFoliage/noAutoScatter 的片区），彻底避免随机撒点反向污染
   const allCuratedBoxes = CAMPUS_GROUND_RASTER.curatedBoxes;
-  const inSportsFieldExclusion = (wx, wz) => {
+  const inCuratedExclusion = (wx, wz) => {
     for (let i = 0; i < allCuratedBoxes.length; i++) {
       const b = allCuratedBoxes[i];
       if (wx > b[0] && wx < b[2] && wz > b[1] && wz < b[3]) return true;
@@ -910,7 +1049,7 @@ function buildCampusGroundRasterAndExtraFlora(root, options = {}) {
       if (!isPureLawnDisk(jx, jz, 3)) continue;
       const wx = MIN_X + (jx + 0.5) / scaleX;
       const wz = MIN_Z + (jz + 0.5) / scaleZ;
-      if (inSportsFieldExclusion(wx, wz)) continue;
+      if (inSportsFieldExclusion(wx, wz) || inCuratedExclusion(wx, wz)) continue;
       if (h2(jx + 31, jz + 19) > 0.56) continue;
       if (!isFarFromTrees(wx, wz, 6.0)) continue;
       const wy = heightMap[jz * GW + jx];
@@ -941,7 +1080,7 @@ function buildCampusGroundRasterAndExtraFlora(root, options = {}) {
       if (!isPureLawnDisk(jx, jz, 2)) continue;
       const wx = MIN_X + (jx + 0.5) / scaleX;
       const wz = MIN_Z + (jz + 0.5) / scaleZ;
-      if (inSportsFieldExclusion(wx, wz)) continue;
+      if (inSportsFieldExclusion(wx, wz) || inCuratedExclusion(wx, wz)) continue;
       const prob = treeZoneMask[jz * GW + jx] === 1 ? 0.26 : 0.08;
       if (h2(jx + 59, jz + 11) > prob) continue;
       const wy = heightMap[jz * GW + jx];
@@ -1011,6 +1150,40 @@ function buildCampusGroundRasterAndExtraFlora(root, options = {}) {
 }
 
 /**
+ * 轻量化共享水彩材质注入（供大运村/沙河/杭州/白马湖等独立直链加载的校区调用，不跑学院路全图光栅与自动补树）：
+ * 确保直链 `?campus=dayuncun` 时全站单例 `CAMPUS_LAWN_MAT`、`CAMPUS_HEDGE_MAT`（含 `_bakeHeightUV`）、
+ * `CAMPUS_BARK_MAT`、`CAMPUS_PLAZA_STONE_MAT` 及 `userData.campusPhotinia` 灌木均获得与学院路 100% 一致的水彩着色！
+ */
+export function ensureCampus3to2SharedMaterials(root = null) {
+  const fragHedge = makeSolidFoliageBlock('hedge');
+  const stats = { lawnMats: 0, hedgeMats: 0, bushMats: 0, barkMats: 0, pavingMats: 0 };
+  if (patchStandardMat(CAMPUS_LAWN_MAT, 'campus_t3_lawn_v8', LAWN_FRAGMENT_BLOCK)) stats.lawnMats++;
+  CAMPUS_HEDGE_MAT.shadowSide = THREE.DoubleSide;
+  CAMPUS_HEDGE_MAT.userData._bakeHeightUV = true;
+  if (patchStandardMat(CAMPUS_HEDGE_MAT, 'campus_t3_hedge_v17', fragHedge)) stats.hedgeMats++;
+  if (patchStandardMat(CAMPUS_BARK_MAT, 'campus_t3_bark_v7', BARK_FRAGMENT_BLOCK)) stats.barkMats++;
+  if (patchStandardMat(CAMPUS_BARK_PALE_MAT, 'campus_t3_bark_v7', BARK_FRAGMENT_BLOCK)) stats.barkMats++;
+  if (patchStandardMat(CAMPUS_PLAZA_STONE_MAT, 'campus_t3_paving_v6', PAVING_FRAGMENT_BLOCK)) stats.pavingMats++;
+  if (patchStandardMat(CAMPUS_SIDEWALK_MAT, 'campus_t3_paving_v6', PAVING_FRAGMENT_BLOCK)) stats.pavingMats++;
+  if (patchStandardMat(CAMPUS_RED_BRICK_MAT, 'campus_t3_paving_v6', PAVING_FRAGMENT_BLOCK)) stats.pavingMats++;
+  if (root && typeof root.traverse === 'function') {
+    root.traverse((obj) => {
+      if (!obj.isMesh || !obj.material) return;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const m of mats) {
+        if (!m || !m.isMeshStandardMaterial || m.userData._campus3to2Patched) continue;
+        if (m.userData?.campusPhotinia) {
+          m.shadowSide = THREE.DoubleSide;
+          m.userData._bakeHeightUV = true;
+          if (patchStandardMat(m, 'campus_t3_photinia_v8', PHOTINIA_SHRUB_FRAGMENT_BLOCK)) stats.bushMats++;
+        }
+      }
+    });
+  }
+  return stats;
+}
+
+/**
  * 扫描全校草坪、绿篱、树干、松柏/灌木占位与地面铺装材质，注入统一着色并生成地面光栅
 */
 export function applyCampus3to2FoliagePass(root, options = {}) {
@@ -1023,7 +1196,7 @@ export function applyCampus3to2FoliagePass(root, options = {}) {
   if (patchStandardMat(CAMPUS_LAWN_MAT, 'campus_t3_lawn_v8', LAWN_FRAGMENT_BLOCK)) stats.lawnMats++;
   CAMPUS_HEDGE_MAT.shadowSide = THREE.DoubleSide;
   CAMPUS_HEDGE_MAT.userData._bakeHeightUV = true;
-  if (patchStandardMat(CAMPUS_HEDGE_MAT, 'campus_t3_hedge_v15', fragHedge)) stats.hedgeMats++;
+  if (patchStandardMat(CAMPUS_HEDGE_MAT, 'campus_t3_hedge_v17', fragHedge)) stats.hedgeMats++;
   if (patchStandardMat(CAMPUS_BARK_MAT, 'campus_t3_bark_v7', BARK_FRAGMENT_BLOCK)) stats.barkMats++;
   if (patchStandardMat(CAMPUS_BARK_PALE_MAT, 'campus_t3_bark_v7', BARK_FRAGMENT_BLOCK)) stats.barkMats++;
   if (patchStandardMat(CAMPUS_PLAZA_STONE_MAT, 'campus_t3_paving_v6', PAVING_FRAGMENT_BLOCK)) stats.pavingMats++;
@@ -1100,7 +1273,7 @@ export function applyCampus3to2FoliagePass(root, options = {}) {
         m.shadowSide = THREE.DoubleSide;
         m.color.copy(CAMPUS_HEDGE_MAT.color);
         m.userData._bakeHeightUV = true;
-        if (patchStandardMat(m, 'campus_t3_bush_v8', fragBush)) stats.bushMats++;
+        if (patchStandardMat(m, 'campus_t3_hedge_v17', fragBush)) stats.bushMats++;
         continue;
       }
 
@@ -1125,7 +1298,7 @@ export function applyCampus3to2FoliagePass(root, options = {}) {
               m.shadowSide = THREE.DoubleSide;
               m.color.copy(CAMPUS_HEDGE_MAT.color);
               m.userData._bakeHeightUV = true;
-              if (patchStandardMat(m, 'campus_t3_hedge_v9', fragHedge)) stats.hedgeMats++;
+              if (patchStandardMat(m, 'campus_t3_hedge_v17', fragHedge)) stats.hedgeMats++;
             }
             continue;
           }
@@ -1154,7 +1327,7 @@ export function applyCampus3to2FoliagePass(root, options = {}) {
               m.shadowSide = THREE.DoubleSide;
               m.color.copy(CAMPUS_HEDGE_MAT.color);
               m.userData._bakeHeightUV = true;
-              if (patchStandardMat(m, 'campus_t3_hedge_v9', fragHedge)) stats.bushMats++;
+              if (patchStandardMat(m, 'campus_t3_hedge_v17', fragHedge)) stats.bushMats++;
             }
             continue;
           }
@@ -1181,11 +1354,15 @@ export function applyCampus3to2FoliagePass(root, options = {}) {
   });
 
   // 全校草坪统一连续花岗岩收边 + 修复既有路缘石转角断口（在静态合批之前精准提取所有草坪与铺装矢量边）
-  const curbRes = buildUnifiedCampusLawnCurbs(root);
-  stats.lawnCurbs = curbRes.stats;
+  if (!options.skipLawnCurbs) {
+    const curbRes = buildUnifiedCampusLawnCurbs(root, { attachTarget: options.curbAttachTarget || root });
+    stats.lawnCurbs = curbRes.stats;
+  }
 
-  const vegStats = buildCampusGroundRasterAndExtraFlora(root, options);
-  stats.extraTrees = vegStats.extraTrees;
-  stats.lushShrubs = vegStats.lushShrubs;
+  if (!options.skipGroundRaster) {
+    const vegStats = buildCampusGroundRasterAndExtraFlora(root, options);
+    stats.extraTrees = vegStats.extraTrees;
+    stats.lushShrubs = vegStats.lushShrubs;
+  }
   return stats;
 }

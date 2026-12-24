@@ -16,12 +16,12 @@ import * as THREE from '../../../vendor/three/build/three.module.js';
  * - 【全静态容器矩阵冻结】：自底向上标记所有无动态子孙的静态 Group 与 Mesh，统一关闭 matrixAutoUpdate。
 */
 
-const SKIP_BATCH_ANCESTRY_RE = /^(CampusTrees|Campus_CozyTrees|Campus_UnifiedStreetTreePits|Online_Remote_Players|Player_Root|Teleport_Beam_VFX|Campus_Foreground_Building_Outlines|Campus_HumanPlanarWatercolorShadows|Playground_NPCs|Campus_Pedestrians_Group|Campus_HD2D_Atmosphere)/;
+const SKIP_BATCH_ANCESTRY_RE = /^(CampusTrees|Campus_CozyTrees|Tsinghua_CozyTrees|PKU_CozyTrees|Campus_UnifiedStreetTreePits|Campus_UnifiedLawnCurbs|Online_Remote_Players|Player_Root|Teleport_Beam_VFX|Campus_Foreground_Building_Outlines|Campus_HumanPlanarWatercolorShadows|Playground_NPCs|Campus_Pedestrians_Group|Campus_HD2D_Atmosphere|GreenGarden_Hedge_PlanMass_)/;
 
 export function isDynamicAncestry(obj) {
   let cur = obj;
   while (cur) {
-    if (cur.userData && (cur.userData.dynamic || cur.userData._isSil || cur.userData.tail || cur.userData.wings)) {
+    if (cur.userData && (cur.userData.dynamic || cur.userData._isSil || cur.userData.tail || cur.userData.wings || cur.userData.campusGeneratedTree)) {
       return true;
     }
     if (cur.name && SKIP_BATCH_ANCESTRY_RE.test(cur.name)) {
@@ -134,7 +134,8 @@ function getVColProfile(m, obj = null) {
   const rough = isMetal ? 0.38 : 0.86;
   const metal = isMetal ? 0.62 : 0.0;
   const poly = m.polygonOffset ? `${m.polygonOffsetFactor}_${m.polygonOffsetUnits}` : '0';
-  const key = `VC|${rough}|${metal}|${m.flatShading ? 1 : 0}|${m.side}|${poly}`;
+  const outlineClass = (m.userData && m.userData._pxOutlineClass) ? String(m.userData._pxOutlineClass) : '';
+  const key = `VC|${rough}|${metal}|${m.flatShading ? 1 : 0}|${m.side}|${poly}${outlineClass ? `|${outlineClass}` : ''}`;
   return {
     key,
     rough,
@@ -144,6 +145,7 @@ function getVColProfile(m, obj = null) {
     polygonOffset: !!m.polygonOffset,
     polygonOffsetFactor: m.polygonOffsetFactor || 0,
     polygonOffsetUnits: m.polygonOffsetUnits || 0,
+    outlineClass,
   };
 }
 
@@ -410,6 +412,13 @@ function buildMergedMeshFromParts(parts, mat, castShadow, receiveShadow, name) {
   return merged;
 }
 
+// 全局共享顶点色标准材质池（跨首屏与全部流式延迟分区复用仅 ~6~10 个共享材质，杜绝每分区重复新建材质并支持跨区静批无缝合并）
+const _SHARED_VCOL_MAT_CACHE = new Map();
+
+export function getSharedVColMaterials() {
+  return Array.from(_SHARED_VCOL_MAT_CACHE.values());
+}
+
 export function batchAndFreezeStaticCampus({ campusRoot, playgroundRoot, buildingOcclusion, extraStaticRoots = [] }) {
   const roots = [campusRoot, playgroundRoot].filter(Boolean);
   for (const r of roots) r.updateMatrixWorld(true);
@@ -430,9 +439,12 @@ export function batchAndFreezeStaticCampus({ campusRoot, playgroundRoot, buildin
 
       if (!obj.isInstancedMesh) {
         tmpBox.copy(obj.geometry.boundingBox).applyMatrix4(obj.matrixWorld);
+        const sx = tmpBox.max.x - tmpBox.min.x;
         const sy = tmpBox.max.y - tmpBox.min.y;
-        const span = Math.max(tmpBox.max.x - tmpBox.min.x, tmpBox.max.z - tmpBox.min.z);
-        if ((sy < 1.05 && span < 3.0) || (sy < 0.30 && tmpBox.max.y < 0.55)) {
+        const sz = tmpBox.max.z - tmpBox.min.z;
+        const span = Math.max(sx, sz);
+        const minDim = Math.min(sx, sy, sz);
+        if ((sy < 1.05 && span < 3.0) || (sy < 0.30 && tmpBox.max.y < 0.55) || (minDim < 0.14 && span < 3.4 && sy < 2.6)) {
           obj.castShadow = false;
           prunedShadows++;
         }
@@ -513,8 +525,8 @@ export function batchAndFreezeStaticCampus({ campusRoot, playgroundRoot, buildin
     campusRoot.userData.campusNativeHedgeBoxes = nativeHedges;
   }
 
-  // 共享顶点色标准材质池（全校所有纯色静态网格仅需 ~6~10 个共享材质，极大减少状态切换与着色器编译）
-  const vcolMatCache = new Map();
+  // 共享顶点色标准材质池（跨首屏与所有流式延迟分区共享同一批 ~6~10 个材质实例）
+  const vcolMatCache = _SHARED_VCOL_MAT_CACHE;
   const getVColMaterial = (prof) => {
     let mat = vcolMatCache.get(prof.key);
     if (!mat) {
@@ -529,6 +541,7 @@ export function batchAndFreezeStaticCampus({ campusRoot, playgroundRoot, buildin
         polygonOffsetFactor: prof.polygonOffsetFactor,
         polygonOffsetUnits: prof.polygonOffsetUnits,
       });
+      if (prof.outlineClass) mat.userData._pxOutlineClass = prof.outlineClass;
       vcolMatCache.set(prof.key, mat);
     }
     return mat;
@@ -1120,4 +1133,245 @@ export function batchAndFreezeStaticCampus({ campusRoot, playgroundRoot, buildin
     batchParent,
     interiorBatchParent,
   };
+}
+
+/**
+ * 跨流式分区空间格二次合批（全站通用）：
+ * 将各延迟挂载分区各自生成的非建筑遮挡簇静态批次（BatchedCell_*）按统一空间格与完全一致的材质/阴影标志二次合并，
+ * 绝不触碰建筑遮挡簇（BatchedBldg_* / BatchedLinked_*）及单车/汽车实例化网格，释放旧几何并显著削减远景 DrawCall 碎片。
+ */
+export function coalesceStaticCampusBatches(campusRoot, { cellSize = 180 } = {}) {
+  if (!campusRoot) return { mergedCells: 0, createdCells: 0, savedCalls: 0 };
+  const batchGroups = [];
+  for (let i = 0; i < campusRoot.children.length; i++) {
+    const ch = campusRoot.children[i];
+    if (ch && ch.name === 'Campus_Static_Batches') batchGroups.push(ch);
+  }
+  if (batchGroups.length < 2) return { mergedCells: 0, createdCells: 0, savedCalls: 0 };
+
+  const buckets = new Map();
+  const tmpBox = new THREE.Box3();
+  const tmpCenter = new THREE.Vector3();
+
+  for (let gi = 0; gi < batchGroups.length; gi++) {
+    const bg = batchGroups[gi];
+    for (let ci = 0; ci < bg.children.length; ci++) {
+      const m = bg.children[ci];
+      if (!m || !m.isMesh || m.isInstancedMesh || !m.geometry || !m.material || Array.isArray(m.material)) continue;
+      if (!m.visible || !m.name || !m.name.startsWith('BatchedCell_')) continue;
+      if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
+      if (!m.geometry.boundingBox) continue;
+      tmpBox.copy(m.geometry.boundingBox).applyMatrix4(m.matrixWorld);
+      tmpBox.getCenter(tmpCenter);
+      if (tmpCenter.x > 1100) continue;
+      const cx = Math.floor(tmpCenter.x / cellSize);
+      const cz = Math.floor(tmpCenter.z / cellSize);
+      const cs = m.castShadow ? 1 : 0;
+      const rs = m.receiveShadow ? 1 : 0;
+      const ro = m.renderOrder || 0;
+      const nps = m.userData?.noPixelShade ? 1 : 0;
+      const snp = m.userData?.skipNormalPass ? 1 : 0;
+      const key = `${cx}_${cz}|${m.material.uuid}|${cs}|${rs}|${ro}|${nps}|${snp}|${m.layers.mask}`;
+      let b = buckets.get(key);
+      if (!b) {
+        b = {
+          mat: m.material,
+          castShadow: !!cs,
+          receiveShadow: !!rs,
+          renderOrder: ro,
+          noPixelShade: !!nps,
+          skipNormalPass: !!snp,
+          layerMask: m.layers.mask,
+          sources: [],
+          totalVerts: 0,
+        };
+        buckets.set(key, b);
+      }
+      const vCnt = m.geometry.attributes.position?.count || 0;
+      if (b.totalVerts + vCnt > 60000 && b.sources.length >= 2) {
+        // 避免单个合并网格过大影响视锥裁剪，超 60k 顶点另开桶
+        const splitKey = `${key}#${Math.floor(b.totalVerts / 60000)}`;
+        b = buckets.get(splitKey);
+        if (!b) {
+          b = {
+            mat: m.material,
+            castShadow: !!cs,
+            receiveShadow: !!rs,
+            renderOrder: ro,
+            noPixelShade: !!nps,
+            skipNormalPass: !!snp,
+            layerMask: m.layers.mask,
+            sources: [],
+            totalVerts: 0,
+          };
+          buckets.set(splitKey, b);
+        }
+      }
+      b.sources.push(m);
+      b.totalVerts += vCnt;
+    }
+  }
+
+  let targetGroup = batchGroups[0];
+  let mergedCells = 0;
+  let createdCells = 0;
+
+  for (const b of buckets.values()) {
+    if (b.sources.length < 2) continue;
+    const parts = [];
+    for (let i = 0; i < b.sources.length; i++) {
+      const src = b.sources[i];
+      parts.push({
+        geometry: src.geometry,
+        matrixWorld: src.matrixWorld,
+        srcMat: b.mat,
+        groupStart: 0,
+        groupCount: -1,
+        instColor: null,
+      });
+    }
+    const merged = buildMergedMeshFromParts(parts, b.mat, b.castShadow, b.receiveShadow, `BatchedCell_Coal_${createdCells}`);
+    if (!merged) continue;
+    merged.renderOrder = b.renderOrder;
+    merged.layers.mask = b.layerMask;
+    if (b.noPixelShade) merged.userData.noPixelShade = true;
+    if (b.skipNormalPass) merged.userData.skipNormalPass = true;
+    targetGroup.add(merged);
+    merged.updateMatrixWorld(true);
+    for (let i = 0; i < b.sources.length; i++) {
+      const src = b.sources[i];
+      if (src.parent) src.parent.remove(src);
+      try { src.geometry.dispose(); } catch {}
+      mergedCells++;
+    }
+    createdCells++;
+  }
+
+  // 清理已空的流式合批容器
+  for (let gi = batchGroups.length - 1; gi >= 1; gi--) {
+    const bg = batchGroups[gi];
+    if (bg.children.length === 0 && bg.parent) {
+      bg.parent.remove(bg);
+    }
+  }
+
+  return { mergedCells, createdCells, savedCalls: Math.max(0, mergedCells - createdCells) };
+}
+
+/**
+ * 时间片版跨流式分区空间格二次合批（每帧 <= budgetMs，彻底消除移动端 4×CPU 收尾合批 1~3.8s 卡顿尖刺）
+ */
+export function coalesceStaticCampusBatchesAsync(campusRoot, { cellSize = 180, budgetMs = 6, isCancelled = null } = {}) {
+  if (!campusRoot) return Promise.resolve({ mergedCells: 0, createdCells: 0, savedCalls: 0 });
+  const batchGroups = [];
+  for (let i = 0; i < campusRoot.children.length; i++) {
+    const ch = campusRoot.children[i];
+    if (ch && ch.name === 'Campus_Static_Batches') batchGroups.push(ch);
+  }
+  if (batchGroups.length < 2) return Promise.resolve({ mergedCells: 0, createdCells: 0, savedCalls: 0 });
+
+  const buckets = new Map();
+  const tmpBox = new THREE.Box3();
+  const tmpCenter = new THREE.Vector3();
+
+  for (let gi = 0; gi < batchGroups.length; gi++) {
+    const bg = batchGroups[gi];
+    for (let ci = 0; ci < bg.children.length; ci++) {
+      const m = bg.children[ci];
+      if (!m || !m.isMesh || m.isInstancedMesh || !m.geometry || !m.material || Array.isArray(m.material)) continue;
+      if (!m.visible || !m.name || !m.name.startsWith('BatchedCell_')) continue;
+      if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
+      if (!m.geometry.boundingBox) continue;
+      tmpBox.copy(m.geometry.boundingBox).applyMatrix4(m.matrixWorld);
+      tmpBox.getCenter(tmpCenter);
+      if (tmpCenter.x > 1100) continue;
+      const cx = Math.floor(tmpCenter.x / cellSize);
+      const cz = Math.floor(tmpCenter.z / cellSize);
+      const cs = m.castShadow ? 1 : 0;
+      const rs = m.receiveShadow ? 1 : 0;
+      const ro = m.renderOrder || 0;
+      const nps = m.userData?.noPixelShade ? 1 : 0;
+      const snp = m.userData?.skipNormalPass ? 1 : 0;
+      const key = `${cx}_${cz}|${m.material.uuid}|${cs}|${rs}|${ro}|${nps}|${snp}|${m.layers.mask}`;
+      let b = buckets.get(key);
+      if (!b) {
+        b = { mat: m.material, castShadow: !!cs, receiveShadow: !!rs, renderOrder: ro, noPixelShade: !!nps, skipNormalPass: !!snp, layerMask: m.layers.mask, sources: [], totalVerts: 0 };
+        buckets.set(key, b);
+      }
+      const vCnt = m.geometry.attributes.position?.count || 0;
+      if (b.totalVerts + vCnt > 60000 && b.sources.length >= 2) {
+        const splitKey = `${key}#${Math.floor(b.totalVerts / 60000)}`;
+        b = buckets.get(splitKey);
+        if (!b) {
+          b = { mat: m.material, castShadow: !!cs, receiveShadow: !!rs, renderOrder: ro, noPixelShade: !!nps, skipNormalPass: !!snp, layerMask: m.layers.mask, sources: [], totalVerts: 0 };
+          buckets.set(splitKey, b);
+        }
+      }
+      b.sources.push(m);
+      b.totalVerts += vCnt;
+    }
+  }
+
+  const jobs = [];
+  for (const b of buckets.values()) {
+    if (b.sources.length >= 2) jobs.push(b);
+  }
+  if (!jobs.length) return Promise.resolve({ mergedCells: 0, createdCells: 0, savedCalls: 0 });
+
+  const targetGroup = batchGroups[0];
+  let idx = 0;
+  let mergedCells = 0;
+  let createdCells = 0;
+  const sched = (typeof requestAnimationFrame === 'function') ? requestAnimationFrame : (fn) => setTimeout(fn, 16);
+
+  return new Promise((resolve) => {
+    const step = () => {
+      if (isCancelled && isCancelled()) {
+        resolve({ mergedCells, createdCells, savedCalls: Math.max(0, mergedCells - createdCells) });
+        return;
+      }
+      const t0 = performance.now();
+      while (idx < jobs.length) {
+        const b = jobs[idx++];
+        const liveSources = b.sources.filter((s) => s && s.parent && s.geometry);
+        if (liveSources.length >= 2) {
+          const parts = liveSources.map((src) => ({
+            geometry: src.geometry,
+            matrixWorld: src.matrixWorld,
+            srcMat: b.mat,
+            groupStart: 0,
+            groupCount: -1,
+            instColor: null,
+          }));
+          const merged = buildMergedMeshFromParts(parts, b.mat, b.castShadow, b.receiveShadow, `BatchedCell_Coal_${createdCells}`);
+          if (merged) {
+            merged.renderOrder = b.renderOrder;
+            merged.layers.mask = b.layerMask;
+            if (b.noPixelShade) merged.userData.noPixelShade = true;
+            if (b.skipNormalPass) merged.userData.skipNormalPass = true;
+            targetGroup.add(merged);
+            merged.updateMatrixWorld(true);
+            for (let i = 0; i < liveSources.length; i++) {
+              const src = liveSources[i];
+              if (src.parent) src.parent.remove(src);
+              try { src.geometry.dispose(); } catch {}
+              mergedCells++;
+            }
+            createdCells++;
+          }
+        }
+        if (performance.now() - t0 >= budgetMs) break;
+      }
+      if (idx < jobs.length) {
+        sched(step);
+        return;
+      }
+      for (let gi = batchGroups.length - 1; gi >= 1; gi--) {
+        const bg = batchGroups[gi];
+        if (bg.children.length === 0 && bg.parent) bg.parent.remove(bg);
+      }
+      resolve({ mergedCells, createdCells, savedCalls: Math.max(0, mergedCells - createdCells) });
+    };
+    sched(step);
+  });
 }

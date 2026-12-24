@@ -8,6 +8,34 @@ import * as THREE from '../../../vendor/three/build/three.module.js';
  */
 
 export const CAMPUS_BENCH_SEAT_ID_RE = /^sb:-?\d{1,5}_-?\d{1,5}$/;
+export const FIXTURE_SPOT_ID_RE = /^fs:([sb]):(-?\d{1,5})_(-?\d{1,5})_(-?\d{1,3})$/;
+
+export function makeFixtureSpotId(kind, wx, wz, wy = 0) {
+  const k = kind === 'bed' || kind === 'b' ? 'b' : 's';
+  const rx = Math.round((Number(wx) || 0) * 4);
+  const rz = Math.round((Number(wz) || 0) * 4);
+  const ry = Math.max(-200, Math.min(200, Math.round((Number(wy) || 0) * 2)));
+  return `fs:${k}:${rx}_${rz}_${ry}`;
+}
+
+export function parseFixtureSpotId(sid) {
+  const m = FIXTURE_SPOT_ID_RE.exec(String(sid || ''));
+  if (!m) return null;
+  return {
+    kind: m[1] === 'b' ? 'bed' : 'seat',
+    wx: Number(m[2]) * 0.25,
+    wz: Number(m[3]) * 0.25,
+    wy: Number(m[4]) * 0.5,
+  };
+}
+
+export function isFixtureSpotAction(act) {
+  return typeof act === 'string' && FIXTURE_SPOT_ID_RE.test(act);
+}
+
+export function isAnySeatOrFixtureAction(act) {
+  return typeof act === 'string' && (CAMPUS_BENCH_SEAT_ID_RE.test(act) || FIXTURE_SPOT_ID_RE.test(act));
+}
 
 export const CAMPUS_BENCH_SPEC = Object.freeze({
   width: 1.88,

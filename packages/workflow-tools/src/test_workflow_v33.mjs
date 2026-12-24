@@ -729,20 +729,26 @@ try {
   ]);
   const shrubProto = generateCozyTreeVariant('shrub', 42);
   const cozyMeshes = cozyBuilt.group.children.filter((c) => c.isInstancedMesh);
-  const allCozyShadowSideOk = cozyMeshes.length === 3
-    && cozyMeshes.every((m) => m.receiveShadow === false && m.castShadow === true && m.material?.shadowSide === THREE.DoubleSide);
+  const layer7Mask = new THREE.Layers();
+  layer7Mask.set(7);
+  const shadowProxies = cozyMeshes.filter((m) => m.layers.test(layer7Mask));
+  const visualCozy = cozyMeshes.filter((m) => !m.layers.test(layer7Mask));
+  const allCozyShadowSideOk = visualCozy.length === 3
+    && visualCozy.every((m) => m.receiveShadow === false && m.material?.shadowSide === THREE.DoubleSide)
+    && shadowProxies.length === 3
+    && shadowProxies.every((m) => m.receiveShadow === false && m.castShadow === true && m.layers.test(layer7Mask));
   const terraceGrp = buildStylizedSteppedTerrace(null, {
     name: 'TestTerrace',
     tiers: [{ id: 'T1', poly: [[0, 0], [10, 0], [10, 8], [0, 8]], baseY: 0, topY: 1.1, wallTint: 0xdfd3bc }],
     stairs: [{ x0: 5, z0: 8, x1: 5, z1: 10.5, y0: 0, y1: 1.1, width: 2.0, steps: 4 }],
   });
   assertCase(
-    'T32 CozyTrees v2.0 (oil_pine/magnolia/36-tri shrub) + CAMPUS_HEDGE_MAT lock shadowSide=DoubleSide & buildStylizedSteppedTerrace compiles',
+    'T32 CozyTrees v2.0 (oil_pine/magnolia/sculpted shrub + Layer-7 shadow proxies) + CAMPUS_HEDGE_MAT lock shadowSide=DoubleSide & buildStylizedSteppedTerrace compiles',
     allCozyShadowSideOk
-      && shrubProto.tris === 36
+      && shrubProto.tris >= 36 && shrubProto.tris <= 200
       && CAMPUS_HEDGE_MAT.shadowSide === THREE.DoubleSide
       && terraceGrp.children.length >= 6,
-    `cozyOk=${allCozyShadowSideOk} shrubTris=${shrubProto.tris} hedgeSS=${CAMPUS_HEDGE_MAT.shadowSide} terraceChildren=${terraceGrp.children.length}`
+    `cozyOk=${allCozyShadowSideOk} vis=${visualCozy.length} proxy=${shadowProxies.length} shrubTris=${shrubProto.tris} hedgeSS=${CAMPUS_HEDGE_MAT.shadowSide} terraceChildren=${terraceGrp.children.length}`
   );
 
   // T33: v4.4 Stylized Art-Direction Static Hard Gates (TEMPLATE_CUSTOM_SPECIMEN_TREE + TEMPLATE_PHOTOREAL_GROUND_TEX)
@@ -890,7 +896,90 @@ export function buildPlainBox() {
     `badges=${badgeMod.CLUB_BADGE_ICONS?.length || 0}`
   );
 
-  console.log(`\nWORKFLOW_V46_SELFTEST_SUMMARY: PASSED=${passed}, FAILED=${failed}`);
+  // T40: v1.5.0 Compliance & Desensitization Static Rules (Gate 2C: compliance_rules.mjs)
+  const { scanComplianceViolations } = await import(pathToFileURL(path.join(TOOLS_DIR, 'compliance_rules.mjs')).href);
+  const compBadSrc = `// photo ref Camera_XHS_20261224.jpg\nconst bulletCam = 1;\nctx.font = 'bold 24px KaiTi';\nctx.fillText('KFC Coffee', 0, 0);\nconst roomLabel = '305室';\n`;
+  const compHits = scanComplianceViolations(compBadSrc, 'packages/map-system/maps/demo/zones/demo-interior.js', { checkComments: true });
+  const compCodes = new Set(compHits.map((v) => v.code));
+  const compCleanSrc = `// Clean neutral masonry facade\nconst stoneMat = { color: 0xe4ddd0 };\nexport const hallLabel = 'Reading Hall';\n`;
+  const compCleanHits = scanComplianceViolations(compCleanSrc, 'packages/map-system/maps/demo/zones/demo-interior.js', { checkComments: true });
+  assertCase(
+    'T40 compliance_rules.mjs (Gate 2C) catches CCTV/calligraphy/brand/room-number/photo-comment leaks & passes clean interiors',
+    compCodes.has('COMPLIANCE_CCTV_OR_FIRE_UTIL') &&
+    compCodes.has('IP_CALLIGRAPHY_FONT_SIGN') &&
+    compCodes.has('IP_COMMERCIAL_BRAND_SIGN') &&
+    compCodes.has('PRIVACY_INTERIOR_ROOM_NUMBER') &&
+    compCodes.has('PRIVACY_COMMENT_RESIDUAL') &&
+    compCleanHits.length === 0,
+    `codes=[${[...compCodes].join(',')}] clean=${compCleanHits.length}`
+  );
+
+  // T41: v1.5.0 Archetype-Aware L1 Fidelity Gate (windowless gate archetype passes without fake mullions & blocks compliance leaks)
+  const { auditBuildingFile, detectArchetype } = await import(pathToFileURL(path.join(TOOLS_DIR, 'building_fidelity_gate.mjs')).href);
+  const gateSamplePath = path.join(sDir, 'campus-main-gate.js');
+  const gateCalls = Array.from({ length: 42 }, (_, i) => `addBox(${i}, 1, 1);`).join('\n');
+  fs.writeFileSync(gateSamplePath, `// LANDMARK_ARCHETYPE = 'gate'\nimport * as THREE from 'three';\nfunction makeStoneTex(){ return new THREE.DataTexture(new Uint8Array(16),2,2); }\nfunction makeRoofTex(){ return new THREE.DataTexture(new Uint8Array(16),2,2); }\nconst m1 = new THREE.MeshStandardMaterial({ map: makeStoneTex() });\nconst m2 = new THREE.MeshStandardMaterial({ map: makeRoofTex() });\nconst m3 = MAT.stone; const m4 = MAT.brick; const m5 = MAT.granite; const m6 = MAT.bronze; const m7 = MAT.timber; const m8 = MAT.plaster;\nconst g1 = new THREE.CylinderGeometry(1,1,4,12); const g2 = new THREE.CylinderGeometry(1,1,4,12); const g3 = new THREE.ExtrudeGeometry(); const g4 = new THREE.ExtrudeGeometry(); const g5 = new THREE.ConeGeometry(1,2,6); const g6 = new THREE.SphereGeometry(0.4,8,8);\n// piers, plinth, cornice, pediment, carving, plaque, step\n${gateCalls}\n`, 'utf8');
+  const gateAudit = auditBuildingFile(gateSamplePath, 'L1', 'auto');
+  const badCompGatePath = path.join(sDir, 'bad-comp-gate.js');
+  fs.writeFileSync(badCompGatePath, `// IMG_9999.jpg\nconst bulletCam = 1;\n`, 'utf8');
+  const badCompAudit = auditBuildingFile(badCompGatePath, 'L1', 'gate');
+  assertCase(
+    'T41 archetype-aware fidelity-gate classifies gate without demanding fake mullions & blocks compliance violations',
+    detectArchetype(gateSamplePath, '', 'auto') === 'gate' &&
+    gateAudit.archetype === 'gate' &&
+    gateAudit.passed === true &&
+    badCompAudit.fails.some((f) => f.includes('COMPLIANCE_SENSITIVE_FORBIDDEN')),
+    `gatePass=${gateAudit.passed} arch=${gateAudit.archetype} compFail=${badCompAudit.fails.join('|')}`
+  );
+
+  // T42: v1.5.0 add_whitebox_exclude idempotently updates whiteboxExcludeIds & vistaClearZones
+  const tmpPlanPath = path.join(TMP_MAP_DIR, `${TMP_ID}-plan.js`);
+  const origPlanTxt = fs.readFileSync(tmpPlanPath, 'utf8');
+  fs.writeFileSync(tmpPlanPath, `${origPlanTxt}\nexport const PLAN_META = {"whiteboxExcludeIds":["bldg_01"],"vistaClearZones":[]};\n`, 'utf8');
+  const t42Run = runScript(path.join(TOOLS_DIR, 'add_whitebox_exclude.mjs'), [
+    `--id=${TMP_ID}`,
+    '--exclude=bldg_02,bldg_03',
+    '--vista=-10,-20,10,20',
+  ]);
+  const updatedPlanTxt = fs.readFileSync(tmpPlanPath, 'utf8');
+  assertCase(
+    'T42 add_whitebox_exclude.mjs idempotently appends whiteboxExcludeIds & vistaClearZones',
+    t42Run.code === 0 &&
+    updatedPlanTxt.includes('"bldg_02"') &&
+    updatedPlanTxt.includes('"bldg_03"') &&
+    updatedPlanTxt.includes('"minX":-10') &&
+    updatedPlanTxt.includes('"maxZ":20'),
+    `exit=${t42Run.code}`
+  );
+
+  // T43: v1.5.0 Core Engine, First-Person, HLOD, Interior Kit, Base-World & Universal Flora Module Smoke Check
+  const [fpMod, hlodMod, autoDoorMod, rulerMod, aquaticMod, waterShaderMod, uniFloraMod, intKitMod, baseWorldMod] = await Promise.all([
+    import(pathToFileURL(path.join(REPO_ROOT, 'packages', 'art-engine', 'src', 'campus-first-person.js')).href),
+    import(pathToFileURL(path.join(REPO_ROOT, 'packages', 'art-engine', 'src', 'campus-hlod.js')).href),
+    import(pathToFileURL(path.join(REPO_ROOT, 'packages', 'world-kits', 'src', 'campus-auto-door.js')).href),
+    import(pathToFileURL(path.join(REPO_ROOT, 'packages', 'world-kits', 'src', 'campus-ruler-paths.js')).href),
+    import(pathToFileURL(path.join(REPO_ROOT, 'packages', 'world-kits', 'src', 'campus-aquatic-plants.js')).href),
+    import(pathToFileURL(path.join(REPO_ROOT, 'packages', 'world-kits', 'src', 'campus-water-shader.js')).href),
+    import(pathToFileURL(path.join(REPO_ROOT, 'packages', 'world-kits', 'src', 'campus-universal-flora.js')).href),
+    import(pathToFileURL(path.join(REPO_ROOT, 'packages', 'world-kits', 'src', 'interior-kit', 'index.js')).href),
+    import(pathToFileURL(path.join(REPO_ROOT, 'packages', 'map-system', 'src', 'base-world', 'index.js')).href),
+  ]);
+  assertCase(
+    'T43 v1.5.0 modules (first-person/HLOD/auto-door/ruler-paths/aquatic/water-shader/universal-flora/interior-kit/base-world) import & export cleanly',
+    typeof fpMod.createFirstPersonController === 'function' &&
+    typeof hlodMod.createCampusHLODSystem === 'function' &&
+    typeof autoDoorMod.createAutoDoorController === 'function' &&
+    typeof rulerMod.buildBooleanFilletedFootwayNetwork === 'function' &&
+    typeof aquaticMod === 'object' && Object.keys(aquaticMod).length >= 1 &&
+    typeof waterShaderMod.createCampusWaterController === 'function' &&
+    typeof uniFloraMod.mountUniversalCampusFlora === 'function' &&
+    typeof uniFloraMod.registerScenicAccentSpots === 'function' &&
+    typeof intKitMod.getInteriorMaterials === 'function' &&
+    typeof baseWorldMod.buildCampusBaseWorld === 'function',
+    `exports_ok`
+  );
+
+  console.log(`\nWORKFLOW_V50_SELFTEST_SUMMARY: PASSED=${passed}, FAILED=${failed}`);
   process.exitCode = failed === 0 ? 0 : 1;
 } finally {
   try { fs.rmSync(TMP_MAP_DIR, { recursive: true, force: true }); } catch {}

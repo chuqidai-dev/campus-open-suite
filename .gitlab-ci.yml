@@ -17,5 +17,5 @@ auto-review-gates:
     - npm run validate:dropins
     - echo "=== Gate 4: Static CAD & per-zone contract check across all maps ==="
     - node packages/workflow-tools/src/logic_gate.mjs --campus=all --static-only
-    - echo "=== Gate 5: Workflow v3.3 12-case self-test ==="
+    - echo "=== Gate 5: Workflow v5.0 43-case self-test ==="
     - npm run test:workflow

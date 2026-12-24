@@ -915,11 +915,8 @@ function getPoliceScooterAssets() {
     ctx.fillStyle = '#ffd248';
     ctx.fillRect(0, 0, 128, 8);
     ctx.fillRect(0, 56, 128, 8);
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '900 22px "Microsoft YaHei", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('执法 · 巡逻', 64, 33);
+    ctx.fillStyle = '#e8f1ff';
+    ctx.fillRect(24, 29, 80, 6);
     badgeTex = new THREE.CanvasTexture(cv);
     badgeTex.colorSpace = THREE.SRGBColorSpace;
   }

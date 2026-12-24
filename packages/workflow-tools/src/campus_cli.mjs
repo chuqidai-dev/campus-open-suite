@@ -7,6 +7,7 @@
  * Subcommands:
  *   route              --task=tweak|zone|expand|parallel|new
  *   init-map           --id=<id> --name="<name>" [--dry-run] [--force]
+ *   init-game          --id=<id> --name="<name>" [--category=casual] [--author="<name>"] [--dry-run] [--force]
  *   scan-grid          --map=<id> [--grid=50] [--width=300 --depth=300] [--apply] [--format=json]
  *   status             --map=<id> [--format=table|json] [--no-write]
  *   shard-zones        --map=<id> --zones="zoneA:L1,zoneB:L1,env:ENV" [--mode=full|incremental] [--per-zone] [--dry-run|--apply]
@@ -81,12 +82,17 @@ function gitOut(args) {
 }
 
 function cmdHelp() {
-  console.log(`Open-Source 3D Campus Workflow CLI (campus_cli.mjs · v4.6 Hard-Locked Planar-Partition, Clean-Roofline & Co-Creation Toolchain)
+  console.log(`Open-Source 3D Campus Workflow CLI (campus_cli.mjs · v5.0 Two-Step Build, Compliance-First & Co-Creation Toolchain)
 Usage: node ${path.relative(REPO_ROOT, path.join(TOOLS_DIR, 'campus_cli.mjs')).replace(/\\/g, '/')} <command> [options]
 
 Commands:
   route              --task=tweak|zone|expand|parallel|new
   init-map           --id=<id> --name="<name>" [--dry-run] [--force]
+  init-game          --id=<id> --name="<name>" [--category=casual] [--author="<name>"] [--dry-run] [--force]
+  build-base         --id=<id> [--skip-osm] [--skip-sat] [--auto-align] [--approve]
+  auto-align         --ids=<id1,id2> [--apply] [--max-shift=14]
+  whitebox-exclude   --id=<id> --exclude=<bldgIds> [--vista="x0,z0,x1,z1"]
+  fetch-refs         --q="<query>" --out="raw_assets/<id>/<dir>" [--max=4]
   basemap-lock       --campus=<id> --base-map=<imgPath> [--bounds=minX,maxX,minZ,maxZ] [--source="..."] [--approve]
   pano-ingest        --video=<360.mp4> [--campus=<id>] [--stops=20] [--views=4|6] [--sfm] [--anchors="t0:x0,z0;t1:x1,z1"]
   import-osm         --file=<campus.geojson> --map=<id> [--name="<name>"] [--grid=50] [--apply] [--format=json]
@@ -95,7 +101,7 @@ Commands:
   shard-zones        --map=<id> --zones="zoneA:L1,zoneB:L1,env:ENV" [--mode=full|incremental] [--per-zone] [--dry-run|--apply]
   compile-site       --svg=<site.svg> | --plan=<site.json> [--overlay=<basemap.png|jpg>] [--out-overlay=<out.png>] [--min-align=0.70] [--min-hardscape-iou=0.65] [--emit-js=<out.js>] [--preview=<out.png>] [--format=text|json]
   validate-blueprint --file=<path> [--format=text|json]
-  fidelity-gate      --file=<bldg.js> | --campus=<id> [--zone=<id>] [--emit-closeup-spec=<out.json>] [--no-fail]
+  fidelity-gate      --file=<bldg.js> | --campus=<id> [--zone=<id>] [--archetype=auto|building|gate|pavilion|monument] [--emit-closeup-spec=<out.json>] [--no-fail]
   fast-gate          --campus=<id> [--stage=2|3a|3bc|review] [--files=...] [--skip-cad] [--format=text|json]
   road-xray          --campus=<id> [--zone-box=x0,z0,x1,z1] [--out=<dir>]
   iterate            --campus=<id> --round=<1|2|3> [--contact-sheet] [--out=<dir>]
@@ -223,6 +229,61 @@ function cmdInitMap(opts) {
       fs.mkdirSync(dstDir, { recursive: true });
       fs.writeFileSync(dstPath, content, 'utf8');
       console.log('  CREATED:', path.relative(REPO_ROOT, dstPath));
+    }
+  }
+}
+
+function cmdInitGame(opts) {
+  const rawId = String(opts.id || '').trim().toLowerCase();
+  if (!/^[a-z][a-z0-9_-]{1,40}$/.test(rawId)) {
+    console.error('INVALID_GAME_ID: lowercase 2-41 chars [a-z0-9_-], starting with a letter');
+    process.exit(1);
+  }
+  const gameName = String(opts.name || rawId).trim();
+  const validCats = new Set(['casual', 'sports', 'quiz', 'music', 'social', 'coop', 'exploration']);
+  const category = validCats.has(String(opts.category || '').trim().toLowerCase())
+    ? String(opts.category).trim().toLowerCase()
+    : 'casual';
+  const author = String(opts.author || 'Community Creator').trim();
+  const pluginsRoot = path.join(REPO_ROOT, 'packages', 'minigames-system', 'plugins');
+  const tplDir = path.join(pluginsRoot, 'starter-campus-quiz');
+  const dstDir = path.join(pluginsRoot, rawId);
+  const dryRun = !!opts['dry-run'];
+
+  if (!fs.existsSync(tplDir)) {
+    console.error('GAME_TEMPLATE_MISSING:', tplDir);
+    process.exit(1);
+  }
+  if (fs.existsSync(dstDir) && !opts.force) {
+    console.error('GAME_ALREADY_EXISTS:', dstDir);
+    process.exit(1);
+  }
+  const manifestObj = {
+    id: rawId,
+    name: gameName,
+    category,
+    entry: './index.js',
+    exportName: 'createPlugin',
+    author,
+    version: '1.0.0',
+    description: `${gameName} — Campus Open Suite 插卡式校园玩法插件`,
+  };
+  const idxContent = fs.readFileSync(path.join(tplDir, 'index.js'), 'utf8')
+    .replace(/starter-campus-quiz/g, rawId)
+    .replace(/校园趣味问答挑战/g, gameName)
+    .replace(/校园趣味问答/g, gameName);
+
+  console.log(`INIT_GAME [${rawId}] (${gameName}, category=${category}) dryRun=${dryRun}`);
+  const outFiles = [
+    [path.join(dstDir, 'manifest.json'), JSON.stringify(manifestObj, null, 2) + '\n'],
+    [path.join(dstDir, 'index.js'), idxContent],
+  ];
+  for (const [fp, content] of outFiles) {
+    if (dryRun) console.log('  [DRY-RUN] CREATE:', path.relative(REPO_ROOT, fp));
+    else {
+      fs.mkdirSync(dstDir, { recursive: true });
+      fs.writeFileSync(fp, content, 'utf8');
+      console.log('  CREATED:', path.relative(REPO_ROOT, fp));
     }
   }
 }
@@ -728,6 +789,11 @@ const { cmd, opts, passthrough } = parseArgs(process.argv.slice(2));
 if (cmd === 'help' || opts.help) cmdHelp();
 else if (cmd === 'route') cmdRoute(opts);
 else if (cmd === 'init-map') cmdInitMap(opts);
+else if (cmd === 'init-game') cmdInitGame(opts);
+else if (cmd === 'build-base') process.exit(runNodeScript(path.join(TOOLS_DIR, 'build_campus_base.mjs'), passthrough, { timeoutMs: 600_000 }).status);
+else if (cmd === 'auto-align') process.exit(runNodeScript(path.join(TOOLS_DIR, 'auto_align_basemaps.mjs'), passthrough, { timeoutMs: 300_000 }).status);
+else if (cmd === 'whitebox-exclude') process.exit(runNodeScript(path.join(TOOLS_DIR, 'add_whitebox_exclude.mjs'), passthrough).status);
+else if (cmd === 'fetch-refs') process.exit(runNodeScript(path.join(TOOLS_DIR, 'fetch_landmark_refs.mjs'), passthrough).status);
 else if (cmd === 'basemap-lock') cmdBasemapLock(opts);
 else if (cmd === 'pano-ingest') process.exit(runNodeScript(path.join(TOOLS_DIR, 'pano_ingest.mjs'), passthrough).status);
 else if (cmd === 'import-osm') await cmdImportOsm(opts);

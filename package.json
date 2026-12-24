@@ -1,8 +1,8 @@
 {
   "name": "campus-open-suite",
-  "version": "1.3.0",
+  "version": "1.5.0",
   "private": true,
-  "description": "Modular open-source 3D watercolor-pixel campus platform: Art Engine, World Kits (Site Compiler v2, 6-Archetype Chinese Waterfronts, Pikmin Flora & Birds), 8-Slot 128x128 Avatar Wardrobe, Map & Multi-Floor Indoor Systems, Cozy Room Decorating & Pomodoro Study Community, Cat-and-Mouse Mini-Game, and Workflow v4.6 Hard-Locked Quality & AI Co-Creation Toolchain.",
+  "description": "Compliance-first, zero-dependency modular 3D stylized watercolor-pixel campus engine & procedural articulated avatar suite (Workflow v5.0 Two-Step Build & Landscape Thinking, First-Person Roaming, HLOD & Layer-7 Shadow Proxies, Shared Base World & Interior Kit, FaceDNA v3, local MC skin decoder, plug-and-play maps/games/outfits).",
   "type": "module",
   "license": "SEE LICENSE IN LICENSE",
   "workspaces": [
@@ -21,6 +21,11 @@
     "test:workflow": "node packages/workflow-tools/src/test_workflow_v33.mjs",
     "route": "node packages/workflow-tools/src/campus_cli.mjs route",
     "init-map": "node packages/workflow-tools/src/campus_cli.mjs init-map",
+    "init-game": "node packages/workflow-tools/src/campus_cli.mjs init-game",
+    "build-base": "node packages/workflow-tools/src/campus_cli.mjs build-base",
+    "auto-align": "node packages/workflow-tools/src/campus_cli.mjs auto-align",
+    "whitebox-exclude": "node packages/workflow-tools/src/campus_cli.mjs whitebox-exclude",
+    "fetch-refs": "node packages/workflow-tools/src/campus_cli.mjs fetch-refs",
     "import-osm": "node packages/workflow-tools/src/campus_cli.mjs import-osm",
     "scan-grid": "node packages/workflow-tools/src/campus_cli.mjs scan-grid",
     "status": "node packages/workflow-tools/src/campus_cli.mjs status --map=starter-template",

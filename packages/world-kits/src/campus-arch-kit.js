@@ -668,7 +668,7 @@ export function createArchPalette({
     glassMatteAlt,
     glassDark,
     railGlass,
-    skylightGlass:  (() => {
+    skylightGlass: (() => {
       const sm = mk(0xffffff, 0.88, 0.0, {
         map: glassTexA,
         emissive: 0x122436,
@@ -1622,7 +1622,7 @@ export function createArchKitBuilder(parent, {
   }
 
   // ==================================================
-  // 原语 G：清爽中空女儿墙平屋顶（绝不堆砌杂乱空调方块与太阳能板）
+  // 原语 G：清爽中空女儿墙平屋顶（绝不堆砌杂乱空调方块与建筑外观构件）
   // ==================================================
   function addHollowParapetRoof({
     cx, cz, w, d,
@@ -1812,11 +1812,11 @@ export function createArchKitBuilder(parent, {
   }
 
   // ==================================================
-  // 原语 I3（已按「简洁屋顶硬红线」停用为空操作：全站屋顶严禁制作机电设备核/排风帽/百叶围屏）
+  // 原语 I3（已按「简洁屋顶硬红线」停用为空操作：全站屋顶严禁制作机电设备核/建筑外观构件/百叶围屏）
   // 保留导出签名以兼容旧调用，实际不向屋顶添加任何设备几何。
   // ==================================================
   function addRooftopServiceCore() {
-    // 遵 AGENTS.md / ART_STYLE_GUIDE.md 简洁屋顶红线：屋顶一律不放置机电间、冷机、百叶围屏与排风帽
+    // 遵 AGENTS.md / ART_STYLE_GUIDE.md 简洁屋顶红线：屋顶一律不放置机电间、冷机、百叶围屏与建筑外观构件
   }
 
   // ==================================================

@@ -24,46 +24,14 @@ function createTentValanceTexture(title = '北京航空航天大学蓝天志愿�
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, cv.width, cv.height);
 
-  // 上下压边车缝线
+  // 上下压边车缝线 + 居中极简白色装饰细条（零文字零徽标）
   ctx.fillStyle = 'rgba(255,255,255,0.16)';
   ctx.fillRect(0, 8, cv.width, 3);
   ctx.fillRect(0, cv.height - 11, cv.width, 3);
-
-  if (title) {
-    // 左侧手绘风白色「爱心 + 蓝天飞翼」协会徽标
-    ctx.save();
-    ctx.translate(106, 86);
-    ctx.strokeStyle = '#eef5ff';
-    ctx.lineWidth = 7;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.beginPath();
-    ctx.moveTo(0, 26);
-    ctx.bezierCurveTo(-30, 8, -36, -22, -16, -28);
-    ctx.bezierCurveTo(-3, -32, 0, -14, 0, -10);
-    ctx.bezierCurveTo(0, -14, 4, -32, 18, -28);
-    ctx.bezierCurveTo(36, -22, 30, 8, 0, 26);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(-26, 20);
-    ctx.quadraticCurveTo(2, 34, 34, 14);
-    ctx.stroke();
-    ctx.restore();
-
-    // 中文主标
-    ctx.fillStyle = '#f5f9ff';
-    ctx.font = 'bold 52px "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(title, 158, subtitle ? 68 : 90, 830);
-
-    // 英文副标
-    if (subtitle) {
-      ctx.fillStyle = 'rgba(226, 238, 255, 0.90)';
-      ctx.font = '600 22px Arial, "Helvetica Neue", sans-serif';
-      ctx.fillText(subtitle, 160, 124, 824);
-    }
-  }
+  ctx.fillStyle = 'rgba(240,247,255,0.28)';
+  ctx.fillRect(120, 78, cv.width - 240, 10);
+  ctx.fillStyle = 'rgba(226,238,255,0.18)';
+  ctx.fillRect(220, 102, cv.width - 440, 6);
 
   const tex = new THREE.CanvasTexture(cv);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -295,7 +263,7 @@ export function createEventFoldingTable(opts = {}) {
     grp.add(sheet);
   }
 
-  // 实拍图 2 桌面标志性「红色投票/心愿盒 + 浅蓝手绘心愿箱」
+  // 外观参考 2 桌面标志性「红色投票/心愿盒 + 浅蓝手绘心愿箱」
   if (withWishBoxes) {
     const matRedBox = new THREE.MeshStandardMaterial({ color: 0xc92c34, roughness: 0.58 });
     const redBox = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.28, 0.26), matRedBox);
@@ -348,7 +316,7 @@ export function createEventFoldingTable(opts = {}) {
 }
 
 /**
- * 构建实拍图 3「你的心愿 我来圆」易拉宝立牌
+ * 构建外观参考 3「你的心愿 我来圆」易拉宝立牌
 */
 export function createWishStandee(opts = {}) {
   const { width = 0.84, height = 1.94 } = opts;
@@ -405,57 +373,31 @@ export function createWishStandee(opts = {}) {
     ctx.strokeStyle = '#e58894';
     ctx.beginPath(); ctx.moveTo(396, 56); ctx.quadraticCurveTo(446, 92, 464, 142); ctx.stroke();
 
-    // 标题「你的心愿 我来圆」
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.font = 'bold 74px "Microsoft YaHei", "PingFang SC", sans-serif';
-    ctx.lineWidth = 10;
-    ctx.strokeStyle = '#ffffff';
-    ctx.fillStyle = '#7e2234';
-    ctx.strokeText('你的心愿', 238, 148);
-    ctx.fillText('你的心愿', 238, 148);
-    ctx.strokeText('我来圆', 286, 232);
-    ctx.fillText('我来圆', 286, 232);
+    // 顶部粉红云团装饰色带（无文字无二维码）
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+    ctx.fillRect(156, 146, 200, 14);
+    ctx.fillRect(186, 186, 140, 12);
     ctx.restore();
 
-    // 右侧装饰二维码小卡片
-    ctx.fillStyle = '#e6f0fb';
-    ctx.fillRect(356, 376, 118, 134);
-    ctx.fillStyle = '#24344c';
-    for (let r = 0; r < 7; r++) {
-      for (let c = 0; c < 7; c++) {
-        if ((r * 5 + c * 3 + r * c) % 2 === 0 || (r < 2 && c < 2) || (r < 2 && c > 4) || (r > 4 && c < 2)) {
-          ctx.fillRect(370 + c * 13, 398 + r * 13, 9, 9);
-        }
-      }
-    }
-
-    // 暖心文案排布（红粉高亮金句 + 深褐正文）
-    const lines = [
-      ['你是否也怀揣着一个心愿，', false],
-      ['或在远方，或是静待实现？', false],
-      ['来自宁夏泾源县中心小学的孩子们，', false],
-      ['也怀揣着简单而纯真的心愿，', false],
-      ['小小的心愿，闪烁着微光。', false],
-      ['此刻，“你的心愿我来圆”正等待着你', true],
-      ['让我们一起照亮这些纯真的梦想，', true],
-      ['点亮冬日的星光！', true],
-      ['成长带给我们的力量，不止丰富自己，', false],
-      ['更在于把温柔传给远方小小的心灵。', false],
-      ['这个冬天，我们与你同行！', true],
-      ['一份心愿，一份信念，', true],
-      ['一场温暖的奔赴就此启程……', true],
+    // 抽象柔色横条排版装饰（无文字、无二维码）
+    const barRows = [
+      [44, 378, 340, 14, '#c7b8cc'],
+      [44, 412, 290, 14, '#c7b8cc'],
+      [44, 446, 360, 14, '#c7b8cc'],
+      [44, 492, 400, 18, '#d9899c'],
+      [44, 532, 350, 18, '#d9899c'],
+      [44, 580, 320, 14, '#b8c4d8'],
+      [44, 614, 370, 14, '#b8c4d8'],
+      [44, 660, 310, 18, '#d9899c'],
+      [44, 700, 360, 18, '#d9899c'],
+      [44, 748, 280, 14, '#b8c4d8'],
     ];
-    ctx.textAlign = 'left';
-    let ty = 378;
-    for (const [text, hi] of lines) {
-      ctx.font = hi ? 'bold 21px "Microsoft YaHei", sans-serif' : '500 18.5px "Microsoft YaHei", sans-serif';
-      ctx.fillStyle = hi ? '#b83c56' : '#352e3a';
-      ctx.fillText(text, 44, ty, hi ? 426 : 302);
-      ty += hi ? 36 : 31;
+    for (const [bx, by, bw, bh, bcol] of barRows) {
+      ctx.fillStyle = bcol;
+      ctx.fillRect(bx, by, bw, bh);
     }
 
-    // 底部 3 张小活动实拍照片卡拼贴
+    // 底部 3 张小活动外观参考卡拼贴
     const photoCards = [
       [88, 888, 128, 86, -0.06, '#395a84'],
       [256, 868, 138, 92, 0.04, '#8d5370'],
@@ -492,7 +434,7 @@ export function createWishStandee(opts = {}) {
 }
 
 /**
- * 构建实拍图 2 帐篷后方「星光相携 心愿同明」星空渐变背景展板
+ * 构建外观参考 2 帐篷后方「星光相携 心愿同明」星空渐变背景展板
 */
 export function createStarlightBackdropBoard(opts = {}) {
   const { width = 1.80, height = 2.04 } = opts;
@@ -535,24 +477,13 @@ export function createStarlightBackdropBoard(opts = {}) {
       ctx.beginPath(); ctx.arc(sx, sy, sr, 0, Math.PI * 2); ctx.fill();
     }
 
-    // 居中书法风大标题
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.font = 'bold 64px "KaiTi", "STKaiti", "Microsoft YaHei", serif';
-    ctx.lineWidth = 8;
-    ctx.strokeStyle = 'rgba(255, 246, 232, 0.85)';
-    ctx.fillStyle = '#1d3260';
-    ctx.strokeText('星光相携', 256, 215);
-    ctx.fillText('星光相携', 256, 215);
-    ctx.strokeText('心愿同明', 256, 300);
-    ctx.fillText('心愿同明', 256, 300);
-
-    ctx.font = 'bold 26px "Microsoft YaHei", sans-serif';
-    ctx.fillStyle = '#1b315d';
-    ctx.fillText('北航蓝天志愿者协会', 256, 384);
-    ctx.font = '500 21px "Microsoft YaHei", sans-serif';
-    ctx.fillStyle = '#29406e';
-    ctx.fillText('「你的心愿 我来圆」公益认领', 256, 424);
+    // 居中装饰色带（无文字）
+    ctx.fillStyle = 'rgba(255, 246, 232, 0.72)';
+    ctx.fillRect(116, 224, 280, 22);
+    ctx.fillRect(148, 272, 216, 18);
+    ctx.fillStyle = 'rgba(255, 246, 232, 0.45)';
+    ctx.fillRect(168, 376, 176, 12);
+    ctx.fillRect(140, 412, 232, 10);
 
     tex = new THREE.CanvasTexture(cv);
     tex.colorSpace = THREE.SRGBColorSpace;

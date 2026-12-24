@@ -22,8 +22,24 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { REPO_ROOT, MAPS_DIR, resolveMapFiles, loadZoneContracts } from './_env.mjs';
+import { scanComplianceViolations } from './compliance_rules.mjs';
 
 export const ROOF_EQUIP_RE = /\b(?:solar(?:Panel|Array|Heater|Water|Roof|Cell|Frame|Tube|Tank|PV|Mat)\w*|make[A-Za-z]*Solar(?:Array|Roof|Panel)\w*|waterHeater\w*|coolingTower\w*|wRoofAc\w*|roof(?:Ac|AC|Hvac|HVAC|Chiller|Fan|Vent|Mech|Equip|Unit|Condenser|Cooler|Louver|Exhaust|Duct|Pipe|Solar|Heater|Tank|Mach|Plant|Walkway|StairBulkhead|Pent(?:house)?|Catwalk|Ladder)\w*|addRoof(?:Mech|Hvac|Ac|AC|Chiller|Vent|Equip|Fan|Solar|Heater|Walkway|StairBulkhead|Pent(?:house)?|Catwalk|Ladder)\w*|pushRooftop[A-Za-z]*|rooftop(?:Ac|AC|Hvac|HVAC|Solar|Unit|Equip|Chiller|Vent|Fan|Heater|Mech|Walkway|Catwalk)\w*|create[A-Za-z]*Roof(?:Louver|Hvac|Equip|Solar|Walkway)\w*|mat(?:Lib)?(?:RoofLouver|RoofHvac|RoofWalkway|RoofVent|RoofEquip|RoofPent|RoofPipe|Solar|Chiller|Hvac)\w*|addHvac[A-Za-z]*|hvac(?:Base|Pad|Unit|Cluster|Box|Screen|DarkMetal)\w*|penthouseWall\w*)\b/g;
+
+export const VALID_ARCHETYPES = new Set(['building', 'gate', 'pavilion', 'monument']);
+
+export function detectArchetype(absPath, raw, cliOverride = 'auto') {
+  if (cliOverride && cliOverride !== 'auto' && VALID_ARCHETYPES.has(cliOverride)) {
+    return cliOverride;
+  }
+  const decl = raw.match(/LANDMARK_ARCHETYPE\s*=\s*['"](building|gate|pavilion|monument)['"]|@archetype\s*:\s*(building|gate|pavilion|monument)/i);
+  if (decl) return (decl[1] || decl[2]).toLowerCase();
+  const base = path.basename(absPath, '.js').toLowerCase();
+  if (/(?:^|[-_])(?:gate|archway|paifang|portal)(?:$|[-_])/.test(base)) return 'gate';
+  if (/(?:^|[-_])(?:pavilion|gazebo|pagoda|kiosk)(?:$|[-_])/.test(base)) return 'pavilion';
+  if (/(?:^|[-_])(?:monument|sundial|statue|memorial|obelisk|stele)(?:$|[-_])/.test(base)) return 'monument';
+  return 'building';
+}
 
 function stripComments(src) {
   return src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:\\])\/\/[^\n]*/g, '$1');
@@ -55,12 +71,14 @@ function extractFunctionBody(src, fnName) {
   return depth === 0 ? src.slice(start, i - 1) : null;
 }
 
-export function auditBuildingFile(absPath, tier = 'L1') {
+export function auditBuildingFile(absPath, tier = 'L1', archetypeOverride = 'auto') {
   const rel = path.relative(REPO_ROOT, absPath).replace(/\\/g, '/');
   if (!fs.existsSync(absPath)) {
-    return { file: rel, tier, exists: false, score: 0, passed: false, fails: [`FILE_NOT_FOUND: ${absPath}`], warns: [] };
+    return { file: rel, tier, archetype: 'building', exists: false, score: 0, passed: false, fails: [`FILE_NOT_FOUND: ${absPath}`], warns: [] };
   }
   const raw = fs.readFileSync(absPath, 'utf8');
+  const archetype = detectArchetype(absPath, raw, archetypeOverride);
+  const isNonWindowArchetype = archetype === 'gate' || archetype === 'pavilion' || archetype === 'monument';
   const code = stripComments(raw);
   const lines = raw.split('\n').length;
   const sizeKB = +(Buffer.byteLength(raw, 'utf8') / 1024).toFixed(1);
@@ -93,14 +111,23 @@ export function auditBuildingFile(absPath, tier = 'L1') {
   // 3) Structural call density
   const structCalls = (code.match(/\b(?:new\s+THREE\.Mesh|addBoxMesh|addBox|mkBox|makeBox|placeBox|box|addWall|addSlab|addTrim|addPillar|addBay|addWindowWall|addArch|addCornice|addStep|addColumn|addRib|addLouver|addPanel|addCylinder|addMesh|buildBuildingFromBlueprint)\s*\(|\.[A-Za-z_]\w*\.push\s*\(/g) || []).length;
 
-  // 4) 5-layer facade articulation
-  const strata = {
-    mullions: /\b(?:mullion|transom|sash|winFrame|windowFrame|frameBar|glazFrame|addWindowWall|mullionsPerBay)\b|窗框|窗棂|竖梃|横梃/i.test(raw),
-    pilasters: /\b(?:pilaster|column|pillar|pier|colonnade|rib|fin|buttress|pierW|pierOut)\b|立柱|壁柱|柱廊|竖肋/i.test(raw),
-    cornice: /\b(?:cornice|eave|overhang|parapet|coping|fascia|frieze|entablature|gable|hipRoof|standingSeam|pediment)\b|挑檐|女儿墙|檐口|压顶/i.test(raw),
-    grounding: /\b(?:portico|canopy|step|stair|plinth|podium|porch|vestibule|arch|apron|scupper)\b|门斗|雨棚|台阶|踏步|台基|基座|拱券|散水/i.test(raw),
-    fineRelief: /\b(?:louver|louvre|grille|balcony|railing|balustrade|recess|niche|sign|plaque|emblem|logo|relief|lattice)\b|百叶|格栅|阳台|栏杆|花砖|浮雕|铭牌/i.test(raw),
-  };
+  // 4) Archetype-aware facade / structural articulation
+  const strata = isNonWindowArchetype
+    ? {
+        piers: /\b(?:pilaster|column|pillar|pier|colonnade|arch|post|buttress|plinth|drum)\b|立柱|壁柱|柱墩|拱券|石柱/i.test(raw),
+        crown: /\b(?:cornice|eave|overhang|parapet|coping|fascia|frieze|entablature|gable|hipRoof|pediment|roofTile|ridge|finial|architrave|cap)\b|挑檐|额枋|檐口|压顶|屋脊|宝顶|门额/i.test(raw),
+        grounding: /\b(?:step|stair|plinth|podium|pedestal|base|apron|curb|terrace|threshold)\b|台阶|踏步|台基|基座|须弥座|门洞|散水/i.test(raw),
+        craftDetail: /\b(?:louver|louvre|grille|balcony|railing|balustrade|recess|niche|sign|plaque|relief|lattice|corbel|bracket|dougong|lion|urn|ironGate|wrought|finial|inscription|carving|medallion|boss|flut)\b|百叶|格栅|栏杆|花砖|浮雕|铭牌|匾额|斗拱|石狮|花钵|铁艺|柱槽|叠涩/i.test(raw),
+      }
+    : {
+        mullions: /\b(?:mullion|transom|sash|winFrame|windowFrame|frameBar|glazFrame|addWindowWall|mullionsPerBay)\b|窗框|窗棂|竖梃|横梃/i.test(raw),
+        pilasters: /\b(?:pilaster|column|pillar|pier|colonnade|rib|fin|buttress|pierW|pierOut)\b|立柱|壁柱|柱廊|竖肋/i.test(raw),
+        cornice: /\b(?:cornice|eave|overhang|parapet|coping|fascia|frieze|entablature|gable|hipRoof|standingSeam|pediment)\b|挑檐|女儿墙|檐口|压顶/i.test(raw),
+        grounding: /\b(?:portico|canopy|step|stair|plinth|podium|porch|vestibule|arch|apron|scupper)\b|门斗|雨棚|台阶|踏步|台基|基座|拱券|散水/i.test(raw),
+        fineRelief: /\b(?:louver|louvre|grille|balcony|railing|balustrade|recess|niche|sign|plaque|emblem|logo|relief|lattice)\b|百叶|格栅|阳台|栏杆|花砖|浮雕|铭牌/i.test(raw),
+      };
+  const strataTotal = Object.keys(strata).length;
+  const strataReq = isNonWindowArchetype ? 3 : 4;
   const strataCount = Object.values(strata).filter(Boolean).length;
 
   // 5) Physical glass tri-time compliance
@@ -133,31 +160,35 @@ export function auditBuildingFile(absPath, tier = 'L1') {
   const usesBlueprintCompiler = /\bbuildBuildingFromBlueprint\s*\(/.test(code);
 
   // Gate A: Dedicated micro-texture craft
+  const minTex = archetype === 'monument' ? 1 : 2;
   const effectiveTex = texCreates + Math.min(4, localTexturedCount) + (usesBlueprintCompiler ? 4 : 0);
-  if (isL1 && effectiveTex < 2) {
-    fails.push(`NO_DEDICATED_BUILDING_TEXTURES: dedicated textures=${texCreates} (flatSolidRatio=${flatSolidRatio}%, ${localSolidCount} untextured local materials). L1 landmarks need >= 2 micro-textured facade/roof DataTextures or CanvasTextures.`);
+  if (isL1 && effectiveTex < minTex) {
+    fails.push(`NO_DEDICATED_BUILDING_TEXTURES: dedicated textures=${texCreates} (flatSolidRatio=${flatSolidRatio}%, ${localSolidCount} untextured local materials). L1[${archetype}] landmarks need >= ${minTex} micro-textured facade/roof DataTextures or CanvasTextures.`);
   } else if (isL1 && localSolidCount >= 6 && flatSolidRatio >= 75) {
     warns.push(`HIGH_FLAT_SOLID_RATIO: ${localSolidCount} untextured local solid materials (${flatSolidRatio}%). Consider adding subtle procedural micro-textures.`);
   }
 
   // Gate B: Sculpted non-box geometry
+  const minCustomGeo = archetype === 'monument' ? 4 : 6;
   const effectiveCustomGeo = customGeoCount + (usesBlueprintCompiler ? 6 : 0);
-  if (isL1 && effectiveCustomGeo < 6) {
-    fails.push(`LOW_NON_BOX_GEOMETRY: sculpted/curved/column/arch geometries=${customGeoCount} (L1 threshold >= 6). Avoid 100% BoxGeometry block fillers.`);
-  } else if (isL1 && effectiveCustomGeo < 10) {
+  if (isL1 && effectiveCustomGeo < minCustomGeo) {
+    fails.push(`LOW_NON_BOX_GEOMETRY: sculpted/curved/column/arch geometries=${customGeoCount} (L1[${archetype}] threshold >= ${minCustomGeo}). Avoid 100% BoxGeometry block fillers.`);
+  } else if (isL1 && effectiveCustomGeo < 10 && archetype === 'building') {
     warns.push(`MODEST_NON_BOX_GEOMETRY: non-box geometries=${customGeoCount} (passes >= 6; recommend 12+ for hero landmarks).`);
   }
 
-  // Gate C: 5-layer facade articulation & density
-  if (isL1 && !usesBlueprintCompiler && strataCount < 4) {
+  // Gate C: Archetype-aware articulation & density
+  const minStructCalls = archetype === 'monument' ? 25 : (isNonWindowArchetype ? 40 : 55);
+  const minMatLayers = archetype === 'monument' ? 5 : 8;
+  if (isL1 && !usesBlueprintCompiler && strataCount < strataReq) {
     const missingStrata = Object.entries(strata).filter(([, ok]) => !ok).map(([k]) => k).join(', ');
-    fails.push(`LOW_FACADE_ARTICULATION: hit ${strataCount}/5 facade layers (missing: ${missingStrata}; require >= 4/5).`);
+    fails.push(`LOW_FACADE_ARTICULATION: L1[${archetype}] hit ${strataCount}/${strataTotal} layers (missing: ${missingStrata}; require >= ${strataReq}/${strataTotal}; set LANDMARK_ARCHETYPE for non-building structures).`);
   }
-  if (isL1 && !usesBlueprintCompiler && structCalls < 55) {
-    fails.push(`LOW_STRUCTURAL_DENSITY: structural calls=${structCalls} (L1 threshold >= 55; ${sizeKB}KB / ${lines} lines).`);
+  if (isL1 && !usesBlueprintCompiler && structCalls < minStructCalls) {
+    fails.push(`LOW_STRUCTURAL_DENSITY: structural calls=${structCalls} (L1[${archetype}] threshold >= ${minStructCalls}; ${sizeKB}KB / ${lines} lines).`);
   }
-  if (isL1 && !usesBlueprintCompiler && totalMatLayers < 8) {
-    fails.push(`MONOCHROME_MATERIAL_PALETTE: material layers=${totalMatLayers} (L1 threshold >= 8).`);
+  if (isL1 && !usesBlueprintCompiler && totalMatLayers < minMatLayers) {
+    fails.push(`MONOCHROME_MATERIAL_PALETTE: material layers=${totalMatLayers} (L1[${archetype}] threshold >= ${minMatLayers}).`);
   }
 
   // Gate D: Physical glass tri-time compliance
@@ -177,10 +208,17 @@ export function auditBuildingFile(absPath, tier = 'L1') {
     fails.push(`ROOFTOP_EQUIPMENT_FORBIDDEN: detected rooftop equipment identifiers [${roofEquipHits.slice(0, 8).join(', ')}] — violates Clean Roofline Hard Lock! Remove all solar panels, water heaters, AC/HVAC units, cooling towers, exhaust hoods, rooftop equipment louvers, and roof catwalks/penthouses.`);
   }
 
+  // Gate G: Compliance & Desensitization Hard Lock (zero exemptions)
+  const compViolations = scanComplianceViolations(raw, rel, { checkComments: true });
+  if (compViolations.length > 0) {
+    const uniq = [...new Set(compViolations.map((v) => `${v.tag}:${v.sample}`))];
+    fails.push(`COMPLIANCE_SENSITIVE_FORBIDDEN: detected privacy/IP/compliance violations [${uniq.slice(0, 8).join(', ')}] — strip logos/QR/calligraphy fonts/commercial brands/real phones/CCTV/fire-hydrants/utility-houses/real-room-numbers & photo-filename comments.`);
+  }
+
   let score = 0;
   score += Math.min(30, effectiveTex * 6);
   score += Math.min(25, Math.round((effectiveCustomGeo / 18) * 25));
-  score += Math.round(((usesBlueprintCompiler ? Math.max(strataCount, 4) : strataCount) / 5) * 20);
+  score += Math.round(((usesBlueprintCompiler ? Math.max(strataCount, strataReq) : strataCount) / strataTotal) * 20);
   score += Math.min(15, Math.round(((usesBlueprintCompiler ? Math.max(structCalls, 80) : structCalls) / 110) * 15));
   score += glassCompliant ? 5 : 0;
   score += Math.min(5, Math.round((Math.min(usesBlueprintCompiler ? Math.max(totalMatLayers, 10) : totalMatLayers, 15) / 15) * 5));
@@ -189,12 +227,14 @@ export function auditBuildingFile(absPath, tier = 'L1') {
   return {
     file: rel,
     tier,
+    archetype,
     exists: true,
     lines,
     sizeKB,
     score,
     passed: fails.length === 0,
     metrics: {
+      archetype,
       texCreates,
       mapPropCount,
       localSolidCount,
@@ -205,6 +245,7 @@ export function auditBuildingFile(absPath, tier = 'L1') {
       customGeoCount,
       structCalls,
       strataCount,
+      strataTotal,
       strata,
       glassCompliant,
       thinFacades,
@@ -300,6 +341,7 @@ if (import.meta.url === `file://${process.argv[1].replace(/\\/g, '/')}` || proce
   const campusCli = getArg('--campus=', '').trim().toLowerCase();
   const zoneCli = getArg('--zone=', '').trim().toLowerCase();
   const tierCli = getArg('--tier=', 'L1').trim().toUpperCase();
+  const archetypeCli = getArg('--archetype=', 'auto').trim().toLowerCase();
   const emitSpecPath = getArg('--emit-closeup-spec=', '');
   const boundsCli = getArg('--bounds=', '');
   const noFail = argv.includes('--no-fail');
@@ -336,16 +378,16 @@ if (import.meta.url === `file://${process.argv[1].replace(/\\/g, '/')}` || proce
     process.exit(1);
   }
 
-  const reports = targets.map((t) => ({ id: t.id, ...auditBuildingFile(t.absPath, t.tier) }));
+  const reports = targets.map((t) => ({ id: t.id, ...auditBuildingFile(t.absPath, t.tier, archetypeCli) }));
   const failCount = reports.filter((r) => !r.passed).length;
 
-  console.log(`\n=== [Gate 4 · Quantitative L1 Building Fidelity Gate] (${reports.length} targets) ===`);
+  console.log(`\n=== [Gate 4 · Archetype-Aware L1 Building Fidelity Gate] (${reports.length} targets) ===`);
   for (const r of reports) {
     const icon = r.passed ? 'PASS' : 'FAIL';
     const m = r.metrics || {};
-    console.log(`\n[${icon}] [${r.tier}] ${r.file} — score=${r.score}/100 (${r.lines || 0}L, ${r.sizeKB || 0}KB)`);
+    console.log(`\n[${icon}] [${r.tier}/${r.archetype || 'building'}] ${r.file} — score=${r.score}/100 (${r.lines || 0}L, ${r.sizeKB || 0}KB)`);
     if (r.exists) {
-      console.log(`   metrics: tex=${m.texCreates} | flatSolid=${m.flatSolidRatioPct}% | customGeo=${m.customGeoCount} | structCalls=${m.structCalls} | strata=${m.strataCount}/5 | mats=${m.totalMatLayers} | glass=${m.glassCompliant ? 'OK' : 'MISSING'}`);
+      console.log(`   metrics: tex=${m.texCreates} | flatSolid=${m.flatSolidRatioPct}% | customGeo=${m.customGeoCount} | structCalls=${m.structCalls} | strata=${m.strataCount}/${m.strataTotal || 5} | mats=${m.totalMatLayers} | glass=${m.glassCompliant ? 'OK' : 'MISSING'}`);
     }
     for (const f of r.fails) console.log(`   ❌ ${f}`);
     for (const w of r.warns) console.log(`   ⚠️ ${w}`);

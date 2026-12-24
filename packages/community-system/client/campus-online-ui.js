@@ -1503,7 +1503,7 @@ export function initCampusGameUI(opts) {
     const curCm = getClickMove ? !!getClickMove() : !!settings.clickMove;
     const curPwr = getPowerSave ? !!getPowerSave() : !!settings.powerSave;
     if (pillViewMode) {
-      pillViewMode.dataset.state = curVm === 'free' ? 'right' : 'left';
+      pillViewMode.dataset.state = (curVm === 'fp' || curVm === 'first_person') ? 'right' : 'left';
     }
     if (pillProjection) {
       pillProjection.dataset.state = curPr === 'persp' ? 'right' : 'left';
@@ -7186,9 +7186,10 @@ export function initCampusGameUI(opts) {
         e.stopPropagation();
         const sideEl = e.target.closest('[data-side]');
         const cur = getViewMode ? getViewMode() : settings.viewMode;
+        const isFp = cur === 'fp' || cur === 'first_person';
         const next = sideEl
-          ? (sideEl.dataset.side === 'right' ? 'free' : 'iso25d')
-          : (cur === 'free' ? 'iso25d' : 'free');
+          ? (sideEl.dataset.side === 'right' ? 'fp' : 'free')
+          : (isFp ? 'free' : 'fp');
         settings.viewMode = next;
         saveSettings();
         if (setViewMode) setViewMode(next, false);
@@ -11167,7 +11168,7 @@ export function initCampusGameUI(opts) {
       settings.quality = (settings.quality === 'normal' || settings.quality === 'ultra') ? settings.quality : 'high';
       settings.powerSave = rawSet.powerSave === true;
       settings.projection = settings.projection === 'ortho' ? 'ortho' : 'persp';
-      settings.viewMode = settings.viewMode === 'iso25d' ? 'iso25d' : 'free';
+      settings.viewMode = (settings.viewMode === 'fp' || settings.viewMode === 'first_person') ? 'fp' : 'free';
       settings.clickMove = rawSet.clickMove === true;
       if (!['day', 'sunset', 'night'].includes(settings.timePreset)) {
         settings.timePreset = 'day';
@@ -12699,11 +12700,14 @@ export function initCampusGameUI(opts) {
     showBanner,
     toggleProjection,
     syncViewModeSetting: (mode) => {
-      const next = mode === 'iso25d' ? 'iso25d' : 'free';
+      const next = (mode === 'fp' || mode === 'first_person') ? 'fp' : 'free';
       settings.viewMode = next;
       saveSettings();
       syncCamPillsUI();
     },
+    syncCamPillsUI,
+    setPhotoMode,
+    isPhotoMode: () => photoModeActive,
     isUIOpen: () => modalOpen || isBladeBlockingCampus() || isXiaoxiaoOpen() || isForumOpen() || isTouchLayoutEditorOpen() || !!(nekketsuHub && nekketsuHub.isOpen()),
     isCommunityOpen: () => isForumOpen(),
     openCommunity: () => openForumDrawerSafe(),

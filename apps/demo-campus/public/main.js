@@ -24,6 +24,7 @@ import { CampusGhibliSky } from '/packages/art-engine/src/campus-ghibli-sky.js';
 import { batchAndFreezeStaticCampus, dedupeCampusMaterials } from '/packages/art-engine/src/campus-perf.js';
 import { initCampusBuildingOcclusion } from '/packages/art-engine/src/campus-occlusion.js';
 import { syncCampus3to2Uniforms } from '/packages/art-engine/src/campus-uniforms.js';
+import { createFirstPersonController } from '/packages/art-engine/src/campus-first-person.js';
 import { PlayerController } from '/packages/avatar-studio/src/character.js';
 import { discoverCommunityOutfits, listAllOutfits } from '/packages/avatar-studio/src/outfit-registry.js';
 import { discoverCampusMaps } from '/packages/map-system/src/map-registry.js';
@@ -62,8 +63,8 @@ const PROJECTION_LIST = [
   { id: 'ortho', label: '平行透视' },
 ];
 const VIEW_MODE_LIST = [
-  { id: '3d', label: '3D 自由视角' },
-  { id: '25d', label: '2.5D 俯角' },
+  { id: 'free', label: '3D 自由视角' },
+  { id: 'fp', label: '第一人称漫游' },
 ];
 
 async function boot() {
@@ -94,7 +95,7 @@ async function boot() {
   const orthoCamera = new THREE.OrthographicCamera(-orthoHalfH * aspect, orthoHalfH * aspect, orthoHalfH, -orthoHalfH, 0.25, 1800);
   let activeCamera = perspCamera;
   let currentProjection = 'persp';
-  let currentViewMode = '3d';
+  let currentViewMode = 'free';
   let currentArtStyle = 'watercolor';
   let currentQuality = 'high';
   let powerSaveMode = false;
@@ -104,6 +105,8 @@ async function boot() {
   let activeTime = 'day';
   let activeWorld = null;
   let activeCampusId = initialMap;
+  let fpCtrl = null;
+  let gameUI = null;
 
   const controls = new OrbitControls(perspCamera, renderer.domElement);
   controls.enableDamping = true;
@@ -126,6 +129,7 @@ async function boot() {
   sunLight.shadow.camera.far = 420;
   sunLight.shadow.bias = -0.00045;
   sunLight.shadow.normalBias = 0.035;
+  sunLight.shadow.camera.layers.enable(7);
   scene.add(sunLight);
   scene.add(sunLight.target);
 
@@ -192,21 +196,29 @@ async function boot() {
   player.position.y = getUnifiedGroundY(sp0.x, sp0.z);
 
   const keys = Object.create(null);
-  const clearMovementKeys = () => { for (const k of Object.keys(keys)) keys[k] = false; };
+  const clearMovementKeys = () => {
+    for (const k of Object.keys(keys)) keys[k] = false;
+    fpCtrl?.clearTransientInputs?.();
+  };
   window.addEventListener('keydown', (e) => {
     const tag = document.activeElement?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+    if (fpCtrl?.isActive?.() && fpCtrl.handleKeyDown(e)) return;
     keys[e.code] = true;
     if (e.code === 'KeyM' && campusMap) {
       e.preventDefault();
       if (campusMap.isMapOpen()) campusMap.closeBigMap(false);
       else campusMap.openBigMap();
     }
-    if (e.code === 'KeyV') {
-      setViewMode(currentViewMode === '3d' ? '25d' : '3d');
+    if (e.code === 'KeyV' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      setViewMode(currentViewMode === 'fp' ? 'free' : 'fp', false);
     }
   });
-  window.addEventListener('keyup', (e) => { keys[e.code] = false; });
+  window.addEventListener('keyup', (e) => {
+    keys[e.code] = false;
+    fpCtrl?.handleKeyUp?.(e);
+  });
   window.addEventListener('blur', clearMovementKeys);
 
   const getCurrentZoneName = (wx, wz) => {
@@ -260,16 +272,48 @@ async function boot() {
     controls.update();
   }
 
-  function setViewMode(mode) {
-    currentViewMode = mode === '25d' ? '25d' : '3d';
+  function exitFirstPersonTo3D(silent = false) {
+    if (!fpCtrl || !fpCtrl.isActive()) return false;
+    fpCtrl.exit({ silent });
+    currentViewMode = 'free';
+    controls.enabled = true;
+    activeCamera = currentProjection === 'ortho' ? orthoCamera : perspCamera;
+    controls.object = activeCamera;
+    pixelPass.camera = activeCamera;
     const p = player.position;
-    if (currentViewMode === '25d') {
-      activeCamera.position.set(p.x - 36, p.y + 38, p.z + 42);
-    } else {
-      activeCamera.position.set(p.x - 32, p.y + 24, p.z + 40);
+    controls.target.set(p.x, p.y + 1.2, p.z);
+    activeCamera.position.set(p.x - 32, p.y + 24, p.z + 40);
+    controls.update();
+    gameUI?.syncViewModeSetting?.('free');
+    return true;
+  }
+
+  function setViewMode(mode, silent = false) {
+    const wantFp = mode === 'fp' || mode === 'first_person';
+    if (wantFp) {
+      if (!fpCtrl) return;
+      currentViewMode = 'fp';
+      controls.enabled = false;
+      fpCtrl.enter({ silent, prevProjection: currentProjection, prevViewMode: 'free' });
+      activeCamera = fpCtrl.camera;
+      pixelPass.camera = activeCamera;
+      gameUI?.syncViewModeSetting?.('fp');
+      return;
     }
+    if (fpCtrl?.isActive?.()) {
+      exitFirstPersonTo3D(silent);
+      return;
+    }
+    currentViewMode = 'free';
+    controls.enabled = true;
+    activeCamera = currentProjection === 'ortho' ? orthoCamera : perspCamera;
+    controls.object = activeCamera;
+    pixelPass.camera = activeCamera;
+    const p = player.position;
+    activeCamera.position.set(p.x - 32, p.y + 24, p.z + 40);
     controls.target.set(p.x, p.y + 1.2, p.z);
     controls.update();
+    gameUI?.syncViewModeSetting?.('free');
   }
 
   function setArtStyle(style) {
@@ -281,6 +325,7 @@ async function boot() {
   const bridge = createCampusWorldBridge({
     getActiveCampus: () => ({ id: activeCampusId, name: activeCampusId, bounds: activeWorld?.bounds }),
     switchCampus: async (id) => {
+      if (fpCtrl?.isActive?.()) exitFirstPersonTo3D(true);
       const res = await switcher.switchTo(id);
       syncMapSegButtons();
       return res;
@@ -289,9 +334,13 @@ async function boot() {
       const gy = getUnifiedGroundY(x, z);
       player.teleport(x, z, player.facingYaw);
       player.position.y = gy;
-      controls.target.set(x, gy + 1.2, z);
-      activeCamera.position.set(x + camOff[0], gy + camOff[1], z + camOff[2]);
-      controls.update();
+      if (fpCtrl?.isActive?.()) {
+        fpCtrl.update(0.016);
+      } else {
+        controls.target.set(x, gy + 1.2, z);
+        activeCamera.position.set(x + camOff[0], gy + camOff[1], z + camOff[2]);
+        controls.update();
+      }
     },
     listPOIs: () => OVERVIEW_LANDMARKS,
     getPlayerState: () => ({
@@ -320,7 +369,7 @@ async function boot() {
   syncMapSegButtons();
 
   // Mount REAL FF-Flat Full UI (HUD dock, Profile/3D Wardrobe, Friends, Virtual Community, Settings, Chat, Actions)
-  const gameUI = initCampusGameUI({
+  gameUI = initCampusGameUI({
     scene,
     player,
     getCamera: () => activeCamera,
@@ -399,14 +448,49 @@ async function boot() {
   const events = await feedClient.listEvents({ campusId: activeCampusId });
   pinLayer.syncEvents(events);
 
+  // Mount First-Person Roaming Controller (3D / First-Person toggle, Pointer Lock + drag fallback, Alt ±135° free-look, gait bob)
+  fpCtrl = createFirstPersonController({
+    domElement: renderer.domElement,
+    player,
+    getAspect: () => window.innerWidth / Math.max(1, window.innerHeight),
+    isInInterior: () => player.position.x > 1100,
+    isUiBlocked: () => !!(gameUI?.isUIOpen?.() || campusMap?.isMapOpen?.()),
+    isMapOpen: () => !!campusMap?.isMapOpen?.(),
+    isPhotoMode: () => !!gameUI?.isPhotoMode?.(),
+    isTouchDevice: () => ('ontouchstart' in window) || (navigator.maxTouchPoints > 0),
+    onShowBanner: (msg, ms) => gameUI?.showBanner?.(msg, ms),
+    onSetPhotoMode: (on) => gameUI?.setPhotoMode?.(on),
+    onStateChange: () => gameUI?.syncCamPillsUI?.(),
+    onExitToRegular: () => exitFirstPersonTo3D(false),
+    onSwitchTo3D: () => setViewMode('free', false),
+  });
+  const _origSetOutfit = player.setOutfit?.bind(player);
+  if (_origSetOutfit) {
+    player.setOutfit = (...args) => {
+      const r = _origSetOutfit(...args);
+      if (fpCtrl?.isActive?.()) fpCtrl.syncBodyAfterOutfit();
+      return r;
+    };
+  }
+  window.__campusFP = {
+    isActive: () => fpCtrl.isActive(),
+    getDebugState: () => fpCtrl.getDebugState(),
+    enter: (opts) => setViewMode('fp', !!opts?.silent),
+    exit: () => exitFirstPersonTo3D(false),
+    setYawPitch: (yaw, pitchDeg) => fpCtrl.setYawPitch(yaw, pitchDeg),
+    setFov: (deg) => fpCtrl.setFov(deg),
+    setBobEnabled: (on) => fpCtrl.setBobEnabled(on),
+  };
+
   setTime('day');
   bridge.teleportTo({ x: 0, y: 0.2, z: 24, camOff: [-58, 42, 68] });
 
-  // Expose standard hooks for Workflow v3.3 gates & visual verification
+  // Expose standard hooks for Workflow v5.0 gates & visual verification
   window.__campusMap = campusMap;
   window.__gameUI = gameUI;
   window.__campusPersist = {
     restore(st = {}) {
+      if (fpCtrl?.isActive?.()) exitFirstPersonTo3D(true);
       if (st.projection) setProjection(st.projection, st.orthoZoom || 0.85);
       const x = Number.isFinite(st.x) ? st.x : 0;
       const y = Number.isFinite(st.y) ? st.y : 0.2;
@@ -424,7 +508,9 @@ async function boot() {
     scene,
     renderer,
     camera: activeCamera,
+    getActiveCamera: () => activeCamera,
     controls,
+    fpCtrl,
     player,
     world: activeWorld,
     pixelPass,
@@ -435,6 +521,7 @@ async function boot() {
     outfits: () => listAllOutfits(),
     setTime,
     setProjection,
+    setViewMode,
     getCampus: () => activeCampusId,
   };
 
@@ -445,6 +532,7 @@ async function boot() {
     orthoCamera.left = -orthoHalfH * a;
     orthoCamera.right = orthoHalfH * a;
     orthoCamera.updateProjectionMatrix();
+    fpCtrl?.handleResize?.(a);
     renderer.setSize(window.innerWidth, window.innerHeight);
     pixelPass.setSize(window.innerWidth, window.innerHeight, renderer.getPixelRatio());
   });
@@ -464,14 +552,21 @@ async function boot() {
     const dt = Math.min(0.05, Math.max(0.001, (now - lastT) * 0.001));
     lastT = now;
 
-    // Simple smooth WASD player roaming synchronized with orbit camera
+    // Smooth WASD player roaming (supports both 3D Orbit and First-Person body-aligned walking)
+    const fpActive = !!fpCtrl?.isActive?.();
     const fwd = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
     const side = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
     if ((fwd || side) && !campusMap?.isMapOpen?.() && !gameUI?.isUIOpen?.()) {
-      activeCamera.getWorldDirection(camFwd);
-      camFwd.y = 0;
-      if (camFwd.lengthSq() > 1e-4) camFwd.normalize();
-      camRight.set(-camFwd.z, 0, camFwd.x);
+      if (fpActive) {
+        const fy = fpCtrl.getYaw();
+        camFwd.set(Math.sin(fy), 0, Math.cos(fy));
+        camRight.set(-Math.cos(fy), 0, Math.sin(fy));
+      } else {
+        activeCamera.getWorldDirection(camFwd);
+        camFwd.y = 0;
+        if (camFwd.lengthSq() > 1e-4) camFwd.normalize();
+        camRight.set(-camFwd.z, 0, camFwd.x);
+      }
       moveVec.set(0, 0, 0).addScaledVector(camFwd, fwd).addScaledVector(camRight, side);
       if (moveVec.lengthSq() > 1e-4) {
         moveVec.normalize();
@@ -480,16 +575,26 @@ async function boot() {
         player.position.x = Math.max(-90, Math.min(90, player.position.x + moveVec.x * spd * dt));
         player.position.z = Math.max(-60, Math.min(78, player.position.z + moveVec.z * spd * dt));
         player.position.y = getUnifiedGroundY(player.position.x, player.position.z);
-        player.facingYaw = Math.atan2(moveVec.x, moveVec.z);
-        player.group.position.copy(player.position);
-        player.group.rotation.y = player.facingYaw;
-        const dx = player.position.x - px0, dz = player.position.z - pz0;
-        controls.target.x += dx; controls.target.z += dz;
-        activeCamera.position.x += dx; activeCamera.position.z += dz;
+        player.facingYaw = fpActive ? fpCtrl.getYaw() : Math.atan2(moveVec.x, moveVec.z);
+        player.walkPhase = (player.walkPhase || 0) + dt * (spd > 8 ? 11.5 : 8.0);
+        if (player.root) player.root.position.copy(player.position);
+        if (player.human) player.human.rotation.y = player.facingYaw;
+        if (!fpActive) {
+          const dx = player.position.x - px0, dz = player.position.z - pz0;
+          controls.target.x += dx; controls.target.z += dz;
+          activeCamera.position.x += dx; activeCamera.position.z += dz;
+        }
       }
     }
 
-    controls.update();
+    if (fpActive) {
+      fpCtrl.update(dt);
+      activeCamera = fpCtrl.camera;
+    } else {
+      controls.update();
+    }
+    window.__pixelDebug.camera = activeCamera;
+    pixelPass.camera = activeCamera;
     activeCamera.updateMatrixWorld();
     sunDir.copy(sunLight.position).normalize();
     ghibliSky.update(activeCamera, now * 0.001, { sunDir, fogColor: scene.fog.color });
@@ -498,7 +603,7 @@ async function boot() {
     if (frameNo % 4 === 1) campusMap?.drawMinimapRadar?.();
     if (campusMap?.isMapOpen?.()) campusMap?.drawExpandedBigMap?.();
     if (frameNo >= 2) glassEnvBaker.consumePending(getGlassEnvBakeConfig);
-    if (buildingOcclusion && !window.__disableBuildingOcclusion) {
+    if (buildingOcclusion && !fpActive && !window.__disableBuildingOcclusion) {
       buildingOcclusion.update(player.position, activeCamera, false);
     }
     pixelPass.render(renderer, activeCamera);

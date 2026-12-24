@@ -84,6 +84,36 @@ function safeResolve(baseDir, reqRelPath) {
   return full;
 }
 
+function discoverDropInGames() {
+  const gamesRoot = path.join(REPO_ROOT, 'packages', 'minigames-system', 'plugins');
+  const out = [];
+  if (!fs.existsSync(gamesRoot)) return out;
+  for (const dirent of fs.readdirSync(gamesRoot, { withFileTypes: true })) {
+    if (!dirent.isDirectory() || dirent.name.startsWith('.') || dirent.name.startsWith('_')) continue;
+    const gameDir = path.join(gamesRoot, dirent.name);
+    const mfPath = path.join(gameDir, 'manifest.json');
+    if (!fs.existsSync(mfPath)) continue;
+    try {
+      const m = JSON.parse(fs.readFileSync(mfPath, 'utf8'));
+      const id = String(m.id || dirent.name).trim().toLowerCase();
+      const entryRel = String(m.entry || './index.js').trim();
+      const entryFull = path.resolve(gameDir, entryRel);
+      if (!entryFull.startsWith(gameDir + path.sep) || !fs.existsSync(entryFull)) continue;
+      out.push({
+        id,
+        name: String(m.name || id),
+        category: String(m.category || 'casual'),
+        author: String(m.author || 'Community'),
+        version: String(m.version || '1.0.0'),
+        description: String(m.description || ''),
+        entryUrl: '/' + path.relative(REPO_ROOT, entryFull).replace(/\\/g, '/'),
+        exportName: String(m.exportName || 'createPlugin'),
+      });
+    } catch {}
+  }
+  return out;
+}
+
 function discoverDropInMaps() {
   const mapsRoot = path.join(REPO_ROOT, 'packages', 'map-system', 'maps');
   const out = [];
@@ -155,6 +185,7 @@ const server = http.createServer((req, res) => {
   if (p === '/api/health') return sendJson(res, { ok: true, suite: 'campus-open-suite', version: '1.3.0', workflow: 'v4.6' });
   if (p === '/api/maps') return sendJson(res, { ok: true, maps: discoverDropInMaps() });
   if (p === '/api/outfits') return sendJson(res, { ok: true, outfits: discoverDropInOutfits() });
+  if (p === '/api/games') return sendJson(res, { ok: true, games: discoverDropInGames() });
   if (p === '/api/events') return sendJson(res, { ok: true, events: SAMPLE_EVENTS, canAdmin: false });
 
   // Zero-config Demo Endpoints for Full UI (zero 404s on local open-source demo)

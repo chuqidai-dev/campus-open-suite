@@ -16,7 +16,7 @@ export const DEFAULT_KEYBINDS = Object.freeze({
   camRotateLeft: 'KeyQ',
   camRotateRight: 'KeyE',
   camToggleView: 'KeyV',
-  orbitMouse: 'MouseRight',
+  orbitMouse: 'MouseLeft',
 });
 
 export const KEYBIND_SCHEMA = Object.freeze([
@@ -35,9 +35,9 @@ export const KEYBIND_SCHEMA = Object.freeze([
 ]);
 
 export const MOUSE_ORBIT_OPTIONS = Object.freeze([
+  { code: 'MouseLeft', label: '左键' },
   { code: 'MouseRight', label: '右键' },
   { code: 'MouseMiddle', label: '滚轮键' },
-  { code: 'MouseLeft', label: '左键' },
 ]);
 
 const VALID_MOUSE_CODES = new Set(['MouseMiddle', 'MouseLeft', 'MouseRight']);
@@ -113,16 +113,19 @@ function sanitizeKeybinds(raw) {
   return out;
 }
 
+let _userOrbitSet = false;
+
 function readLocalKeybinds() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return { ...DEFAULT_KEYBINDS };
     const parsed = JSON.parse(raw);
     const cleaned = sanitizeKeybinds(parsed);
-    // 一次性迁移旧默认（滚轮键）至新默认（鼠标右键），迁移后用户如再改回滚轮键/左键将保留其选择
-    if (parsed && typeof parsed === 'object' && !parsed._orbitRightV2 && cleaned.orbitMouse === 'MouseMiddle') {
-      cleaned.orbitMouse = 'MouseRight';
-      try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...cleaned, _orbitRightV2: true })); } catch {}
+    _userOrbitSet = Boolean(parsed && parsed._userOrbitSet);
+    // 一次性迁移旧默认（右键/滚轮键）至新默认（鼠标左键），迁移后用户如手动修改将永久保留其选择
+    if (parsed && typeof parsed === 'object' && !parsed._orbitLeftV3 && !parsed._userOrbitSet && (cleaned.orbitMouse === 'MouseRight' || cleaned.orbitMouse === 'MouseMiddle')) {
+      cleaned.orbitMouse = 'MouseLeft';
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...cleaned, _orbitLeftV3: true, _userOrbitSet: false })); } catch {}
     }
     return cleaned;
   } catch {
@@ -134,7 +137,7 @@ let currentBinds = readLocalKeybinds();
 
 function persistLocal() {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...currentBinds, _orbitRightV2: true }));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...currentBinds, _orbitLeftV3: true, _userOrbitSet }));
   } catch {}
 }
 
@@ -165,7 +168,8 @@ export function setBind(id, code) {
   if (!item) return { ok: false, reason: 'invalid_action' };
   if (item.type === 'mouse') {
     if (!isValidMouseCode(code)) return { ok: false, reason: 'invalid_mouse' };
-    if (currentBinds[id] === code) return { ok: true, changed: false, swappedId: null };
+    _userOrbitSet = true;
+    if (currentBinds[id] === code) { persistLocal(); return { ok: true, changed: false, swappedId: null }; }
     currentBinds[id] = code;
     persistLocal();
     emitChange();
@@ -191,6 +195,7 @@ export function setBind(id, code) {
 }
 
 export function resetKeybinds() {
+  _userOrbitSet = false;
   currentBinds = { ...DEFAULT_KEYBINDS };
   persistLocal();
   emitChange();
@@ -199,8 +204,11 @@ export function resetKeybinds() {
 
 export function applyKeybindsObject(raw, { persist = true } = {}) {
   const next = sanitizeKeybinds(raw);
-  if (raw && typeof raw === 'object' && !raw._orbitRightV2 && next.orbitMouse === 'MouseMiddle') {
-    next.orbitMouse = 'MouseRight';
+  if (raw && typeof raw === 'object' && !raw._orbitLeftV3 && !raw._userOrbitSet && (next.orbitMouse === 'MouseRight' || next.orbitMouse === 'MouseMiddle')) {
+    next.orbitMouse = 'MouseLeft';
+  }
+  if (raw && typeof raw === 'object' && raw._userOrbitSet !== undefined) {
+    _userOrbitSet = Boolean(raw._userOrbitSet);
   }
   let changed = false;
   for (const k of Object.keys(DEFAULT_KEYBINDS)) {
@@ -328,9 +336,9 @@ export function isInteractKeyCode(code) {
 
 export function getOrbitMouseButton() {
   const m = currentBinds.orbitMouse;
-  if (m === 'MouseLeft') return 0;
+  if (m === 'MouseRight') return 2;
   if (m === 'MouseMiddle') return 1;
-  return 2; // 默认鼠标右键
+  return 0; // 默认鼠标左键
 }
 
 export function formatKeyCode(code) {

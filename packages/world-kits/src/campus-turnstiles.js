@@ -1,13 +1,13 @@
 import * as THREE from '../../../vendor/three/build/three.module.js';
 
 /**
- * 北航学院路校区 · 全校通用不锈钢人脸识别摆闸组件（复刻新北食堂闸机标准款）
+ * 北航学院路校区 · 全校通用不锈钢校园通行摆闸组件（复刻新北食堂闸机标准款）
  *
  * 标准构件细节（全校共享材质与贴图缓存，零重复显存开销）：
  * 1. 浅灰混凝土防撞底座（1.56 × 0.14 × 0.28）
  * 2. 拉丝不锈钢主机箱（1.48 × 0.88 × 0.24）+ 两侧深炭黑内凹检修槽面（1.12 × 0.60 × 0.25）
- * 3. 进出双端面竖向蓝底白字提示条（「请刷脸刷卡通行」）+ 顶角翠绿通行状态指示灯条
- * 4. 机箱顶部前后双立杆人脸识别终端 + 黑色竖屏刷脸机头
+ * 3. 进出双端面竖向蓝底白字提示条（「请校园通行刷卡通行」）+ 顶角翠绿通行状态指示灯条
+ * 4. 机箱顶部前后双立杆校园通行 + 黑色竖屏校园通行
  * 5. 相邻机箱间半透明亚克力对开摆臂门翼 + 双枚北航蓝圆形校徽贴片（零碰撞体，保障全校步行畅通）
 */
 
@@ -291,12 +291,10 @@ function createTurnstileStripTex() {
   ctx.strokeStyle = '#cfe2ff';
   ctx.lineWidth = 3;
   ctx.strokeRect(4, 4, 56, 248);
-  ctx.fillStyle = '#ffffff';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.font = 'bold 20px "Microsoft YaHei", sans-serif';
-  const chars = ['请', '刷', '脸', '刷', '卡', '通', '行'];
-  chars.forEach((ch, idx) => ctx.fillText(ch, 32, 30 + idx * 32));
+  ctx.fillStyle = '#cfe2ff';
+  for (let i = 0; i < 4; i++) {
+    ctx.fillRect(16, 56 + i * 44, 32, 8);
+  }
   const tex = new THREE.CanvasTexture(cv);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
@@ -313,15 +311,14 @@ function createBuaaPodiumTex() {
   ctx.strokeStyle = '#8b877d';
   ctx.lineWidth = 6;
   ctx.strokeRect(6, 6, 180, 244);
-  // 简约双同心圆环象征徽标
+  // 简约双同心圆环象征徽标（无文字）
   ctx.strokeStyle = '#3f4752';
   ctx.lineWidth = 5;
-  ctx.beginPath(); ctx.arc(96, 102, 42, 0, Math.PI * 2); ctx.stroke();
+  ctx.beginPath(); ctx.arc(96, 114, 42, 0, Math.PI * 2); ctx.stroke();
   ctx.lineWidth = 3.5;
-  ctx.beginPath(); ctx.arc(96, 102, 26, 0, Math.PI * 2); ctx.stroke();
-  ctx.font = 'bold 15px "Microsoft YaHei", sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillText('安全保卫处', 96, 178);
+  ctx.beginPath(); ctx.arc(96, 114, 26, 0, Math.PI * 2); ctx.stroke();
+  ctx.fillStyle = '#6f747a';
+  ctx.fillRect(46, 182, 100, 7);
   const tex = new THREE.CanvasTexture(cv);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
@@ -351,10 +348,10 @@ function createGreenPedSignTex() {
   ctx.beginPath(); ctx.moveTo(60, 96); ctx.lineTo(44, 128); ctx.moveTo(60, 96); ctx.lineTo(80, 128); ctx.stroke();
   ctx.lineWidth = 3;
   ctx.beginPath(); ctx.moveTo(18, 144); ctx.lineTo(110, 144); ctx.stroke();
-  ctx.font = 'bold 26px "Microsoft YaHei", sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ['行', '人', '通', '道'].forEach((ch, i) => ctx.fillText(ch, 64, 168 + i * 28));
+  ctx.fillStyle = 'rgba(255,255,255,0.82)';
+  ctx.fillRect(30, 174, 68, 10);
+  ctx.fillRect(38, 204, 52, 10);
+  ctx.fillRect(30, 234, 68, 10);
   const tex = new THREE.CanvasTexture(cv);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
@@ -379,8 +376,6 @@ function getSharedTurnstileAssets() {
     matSkin:      new THREE.MeshStandardMaterial({ color: 0xdcb492, roughness: 0.78 }),
     matUmbBlue:   new THREE.MeshStandardMaterial({ color: 0x3b6cb5, roughness: 0.78 }),
     matPedSign:   pedSignTex ? new THREE.MeshStandardMaterial({ map: pedSignTex, roughness: 0.46 }) : new THREE.MeshStandardMaterial({ color: 0x1d7a52, roughness: 0.5 }),
-    stemGeo:      markSharedGeo(new THREE.CylinderGeometry(0.025, 0.030, 0.26, 6)),
-    headGeo:      markSharedGeo(new THREE.BoxGeometry(0.09, 0.30, 0.14)),
     discGeo:      markSharedGeo(new THREE.CylinderGeometry(0.08, 0.08, 0.036, 12)),
     stripGeo:     markSharedGeo(new THREE.PlaneGeometry(0.18, 0.68)),
     ledGeo:       markSharedGeo(new THREE.BoxGeometry(0.08, 0.07, 0.14)),
@@ -391,7 +386,7 @@ function getSharedTurnstileAssets() {
 }
 
 /**
- * 向场景添加一排北航通用不锈钢人脸识别摆闸（默认 axis='ew'：行人东西向穿过，机箱沿 Z 轴排布；axis='ns'：行人南北向穿过，机箱沿 X 轴排布）
+ * 向场景添加一排北航通用不锈钢校园通行摆闸（默认 axis='ew'：行人东西向穿过，机箱沿 Z 轴排布；axis='ns'：行人南北向穿过，机箱沿 X 轴排布）
 */
 export function addCampusTurnstileBank(parent, {
   axis = 'ew',
@@ -450,16 +445,6 @@ export function addCampusTurnstileBank(parent, {
 
     unit.add(plinth, body, sideDark, stW, stE, ledW, ledE);
 
-    // 顶部双立柱人脸识别终端 + 黑色刷脸屏机头
-    for (const ox of [-stemOff, stemOff]) {
-      const stem = new THREE.Mesh(S.stemGeo, S.matStainless);
-      stem.position.set(ox, 1.15, 0);
-      const head = new THREE.Mesh(S.headGeo, S.matGateDark);
-      head.position.set(ox, 1.40, 0);
-      head.castShadow = true;
-      unit.add(stem, head);
-    }
-
     if (axis === 'ew') {
       unit.position.set(x, baseY, posVal);
     } else {
@@ -494,11 +479,7 @@ export function addCampusTurnstileBank(parent, {
         const leaf = new THREE.Mesh(halfGeo, S.matAcrylic);
         leaf.position.set(0, 0, -sideSign * (halfW * 0.5));
 
-        const disc = new THREE.Mesh(S.discGeo, S.matBlueDisc);
-        disc.rotation.z = Math.PI * 0.5;
-        disc.position.set(0, 0.02, -sideSign * discOff);
-
-        piv.add(hingePin, leaf, disc);
+        piv.add(hingePin, leaf);
         return piv;
       };
 

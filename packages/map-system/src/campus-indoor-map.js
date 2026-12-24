@@ -1,4 +1,4 @@
-// 北航校园统一室内平面图引擎（适配左上角实时雷达小地图 + 全屏交互式楼层平面图）
+// Campus Open Suite 统一室内平面图引擎（适配左上角实时雷达小地图 + 全屏交互式楼层平面图）
 import * as THREE from '../../../vendor/three/build/three.module.js';
 import { tr } from '../../community-system/client/i18n.js';
 
@@ -35,6 +35,53 @@ export const INDOOR_CAT_COLORS = {
 const _planCanvasCache = new Map();
 const _planDataCache = new Map();
 
+// 室内脱敏兜底：清洗可能残留的真实房号与具体行政部门名透传（如 101 / 主305 / 主M201 / 1301-A / 106物业）
+// 无零宽后行断言写法，100% 兼容旧版 iOS Safari (< 16.4)
+const _PURE_ROOM_NUM_RE = /^(?:主[M南北]?)?\d{3,4}(?:-[A-Za-z0-9]+)?(?:室|号|房|厅|套间|物业)?$/;
+const _EMBEDDED_ROOM_NUM_PRE_RE = /(?:[（(]\s*(?:主[M南北]?)?\d{3,4}(?:\s*[–—\-~]\s*(?:主[M南北]?)?\d{3,4})?\s*[)）]|主[M南北]?\d{3,4}(?:-[A-Za-z0-9]+)?(?:室|套间|物业)?)/g;
+const _EMBEDDED_ROOM_NUM_BARE_RE = /(^|[^\d])(?:\d{3,4}\s*[–—\-~]\s*\d{3,4}\s*(?:套间|室|间)?(?!\d)|\d{3,4}(?:-[A-Za-z0-9]+)?(?=(?:\s*(?:室|物业|套间|会客厅|寝室|办公|教室|会议室))|$))/g;
+const _SENSITIVE_DEPT_RE = /(?:教务部|教学服务中心主任|教学资源建设办公室|沈元学院|初心讲堂|服务二部办公室|研究支持部办公室|知识产权信息服务中心办公室)/g;
+
+export function sanitizeIndoorText(raw) {
+  if (typeof raw !== 'string') return '';
+  const s = raw.trim();
+  if (!s) return '';
+  if (_PURE_ROOM_NUM_RE.test(s)) return '';
+  return s
+    .replace(_SENSITIVE_DEPT_RE, '办公区')
+    .replace(_EMBEDDED_ROOM_NUM_PRE_RE, '')
+    .replace(_EMBEDDED_ROOM_NUM_BARE_RE, '$1')
+    .replace(/(办公区){2,}/g, '办公区')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/(?:^[\s·\-—]+|[\s·\-—]+$)/g, '');
+}
+
+function sanitizeIndoorPlan(plan) {
+  if (!plan || typeof plan !== 'object') return plan;
+  if (Array.isArray(plan.labels)) {
+    plan.labels = plan.labels
+      .map((l) => {
+        if (!l || typeof l.text !== 'string') return l;
+        const text = sanitizeIndoorText(l.text);
+        return text ? { ...l, text } : null;
+      })
+      .filter(Boolean);
+  }
+  if (Array.isArray(plan.pois)) {
+    plan.pois = plan.pois
+      .map((p) => {
+        if (!p) return null;
+        const label = sanitizeIndoorText(p.label || '');
+        if (!label) return null;
+        const shortLabel = sanitizeIndoorText(p.shortLabel || '') || label;
+        const sub = p.sub ? sanitizeIndoorText(p.sub) : p.sub;
+        return { ...p, label, shortLabel, ...(sub !== undefined ? { sub } : {}) };
+      })
+      .filter(Boolean);
+  }
+  return plan;
+}
+
 export function resolveActiveIndoorContext(campusObj, x, y, z) {
   if (!campusObj || !Array.isArray(campusObj.interiorBounds)) return null;
   for (let i = 0; i < campusObj.interiorBounds.length; i++) {
@@ -65,7 +112,8 @@ export function getIndoorFloorPlan(spec, floor) {
   if (!spec || !floor) return null;
   const key = `${spec.buildingId}:${floor.id}`;
   if (_planDataCache.has(key)) return _planDataCache.get(key);
-  const plan = typeof floor.getPlan === 'function' ? floor.getPlan() : floor.plan;
+  const rawPlan = typeof floor.getPlan === 'function' ? floor.getPlan() : floor.plan;
+  const plan = sanitizeIndoorPlan(rawPlan);
   if (plan) _planDataCache.set(key, plan);
   return plan || null;
 }
@@ -160,9 +208,11 @@ export function isPointInIndoorFloor(plan, wx, wz, margin = 0.30) {
   return false;
 }
 
+const _isLightIndoorTheme = () => typeof document !== 'undefined' && document.documentElement?.dataset?.uiTheme === 'light';
+
 // 渲染单层静态建筑平面底图到高清离屏 Canvas（墙体 / 房间分区 / 走廊 / 阳台 / 楼梯踏步 / 门洞）
-export function getIndoorFloorCanvas(spec, floor) {
-  const key = `${spec.buildingId}:${floor.id}`;
+export function getIndoorFloorCanvas(spec, floor, isLight = _isLightIndoorTheme()) {
+  const key = `${spec.buildingId}:${floor.id}:${isLight ? 'L' : 'D'}`;
   if (_planCanvasCache.has(key)) return _planCanvasCache.get(key);
   const plan = getIndoorFloorPlan(spec, floor);
   const pb = getFloorPaddedBounds(floor);
@@ -187,13 +237,13 @@ export function getIndoorFloorCanvas(spec, floor) {
   const ty = (wz) => ((wz - pb.minZ) / pb.d) * ch;
   const sc = cw / pb.w; // px per meter
 
-  // 1) 柔和建筑蓝图底衬（与全屏深青风格无缝衔接）
-  ctx.fillStyle = '#0f2432';
+  // 1) 柔和建筑蓝图底衬（亮色清新图纸底 / 深色深青蓝图自适应）
+  ctx.fillStyle = isLight ? '#eef3f8' : '#0f2432';
   ctx.fillRect(0, 0, cw, ch);
 
   // 极轻米制坐标暗格（每 5m 一格）
   ctx.save();
-  ctx.strokeStyle = 'rgba(130, 198, 228, 0.075)';
+  ctx.strokeStyle = isLight ? 'rgba(38, 100, 172, 0.065)' : 'rgba(130, 198, 228, 0.075)';
   ctx.lineWidth = 1;
   const gridM = pb.w > 75 ? 5 : 4;
   const gx0 = Math.ceil(pb.minX / gridM) * gridM;
@@ -430,8 +480,9 @@ export function drawIndoorMinimap({
 }) {
   if (!ctx || !canvas || !indoorCtx) return;
   const { spec, floor } = indoorCtx;
+  const isLight = _isLightIndoorTheme();
   const plan = getIndoorFloorPlan(spec, floor);
-  const planCanvas = getIndoorFloorCanvas(spec, floor);
+  const planCanvas = getIndoorFloorCanvas(spec, floor, isLight);
   const pb = getFloorPaddedBounds(floor);
 
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -462,7 +513,7 @@ export function drawIndoorMinimap({
     : THREE.MathUtils.clamp(player.position.z - halfSpan, pb.minZ, pb.maxZ - radarSpan);
 
   // 背景底幕
-  ctx.fillStyle = '#0f2432';
+  ctx.fillStyle = isLight ? '#eef3f8' : '#0f2432';
   ctx.fillRect(0, 0, W, H);
 
   // 将高清室内底图按当前视口映射到小地图（处理小于 radarSpan 的外围留白）
@@ -615,8 +666,9 @@ export function drawIndoorBigMap({
   isMobileTouch = false,
 }) {
   if (!ctx || !canvas || !spec || !floor) return { renderedPins: [], planRect: null };
+  const isLight = _isLightIndoorTheme();
   const plan = getIndoorFloorPlan(spec, floor);
-  const planCanvas = getIndoorFloorCanvas(spec, floor);
+  const planCanvas = getIndoorFloorCanvas(spec, floor, isLight);
   const pb = getFloorPaddedBounds(floor);
 
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -628,17 +680,23 @@ export function drawIndoorBigMap({
   }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-  // 1) 深青建筑蓝图全屏底幕
+  // 1) 全屏建筑图纸底幕（亮色柔白雾蓝 / 深色深青）
   const bgGrad = ctx.createRadialGradient(m.centerX, m.centerY, 40, m.centerX, m.centerY, Math.max(m.cssW, m.cssH) * 0.72);
-  bgGrad.addColorStop(0, '#10293a');
-  bgGrad.addColorStop(0.58, '#091a26');
-  bgGrad.addColorStop(1, '#06111a');
+  if (isLight) {
+    bgGrad.addColorStop(0, '#f4f8fc');
+    bgGrad.addColorStop(0.58, '#e8f0f7');
+    bgGrad.addColorStop(1, '#dce6f1');
+  } else {
+    bgGrad.addColorStop(0, '#10293a');
+    bgGrad.addColorStop(0.58, '#091a26');
+    bgGrad.addColorStop(1, '#06111a');
+  }
   ctx.fillStyle = bgGrad;
   ctx.fillRect(0, 0, m.cssW, m.cssH);
 
   // 细工程网格
   ctx.save();
-  ctx.strokeStyle = 'rgba(116, 198, 232, 0.05)';
+  ctx.strokeStyle = isLight ? 'rgba(38, 100, 172, 0.055)' : 'rgba(116, 198, 232, 0.05)';
   ctx.lineWidth = 1;
   const gridStep = 44;
   ctx.beginPath();
@@ -672,8 +730,8 @@ export function drawIndoorBigMap({
   const innerR = Math.min(8, Math.max(4, 6 * Math.sqrt(camZoom)));
 
   ctx.save();
-  ctx.fillStyle = '#072230';
-  ctx.strokeStyle = 'rgba(98, 220, 255, 0.34)';
+  ctx.fillStyle = isLight ? '#dfe8f2' : '#072230';
+  ctx.strokeStyle = isLight ? 'rgba(255, 255, 255, 0.88)' : 'rgba(98, 220, 255, 0.34)';
   ctx.lineWidth = 1.5;
   ctx.beginPath();
   if (ctx.roundRect) ctx.roundRect(outerX, outerY, outerW, outerH, outerR);
@@ -698,7 +756,8 @@ export function drawIndoorBigMap({
   ctx.restore();
 
   // 3) 楼层标题水印标头（位于平面图框外正上方，紧凑无遮挡）
-  const titleText = `${tr(spec.buildingName || '室内空间')} · ${tr(floor.name || floor.id)}${isCurrentFloor ? '（当前楼层）' : ''}`;
+  const floorDispName = sanitizeIndoorText(floor.name || floor.id) || floor.id;
+  const titleText = `${tr(spec.buildingName || '室内空间')} · ${tr(floorDispName)}${isCurrentFloor ? '（当前楼层）' : ''}`;
   ctx.save();
   ctx.font = `800 ${m.isNarrow ? 11.5 : 12.5}px "Microsoft YaHei", "PingFang SC", sans-serif`;
   const titleW = ctx.measureText(titleText).width + 20;

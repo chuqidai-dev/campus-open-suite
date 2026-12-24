@@ -47,8 +47,8 @@
       </div>
       <div class="boot-ver-row">
         <div class="boot-ver-meta">
-          <span class="boot-ver-badge" id="boot-ver">v1.3.0</span>
-          <span class="boot-ver-time" id="boot-ver-time">Workflow v4.6 Monorepo</span>
+          <span class="boot-ver-badge" id="boot-ver">v1.5.0</span>
+          <span class="boot-ver-time" id="boot-ver-time">Workflow v5.0 Monorepo</span>
         </div>
       </div>
     </div>
@@ -56,10 +56,12 @@
 
   <script>
     window.__CAMPUS_VERSION__ = {
-      version: 'v1.3.0',
-      releasedAt: '2026-12-14',
+      version: 'v1.5.0',
+      releasedAt: '2026-12-24',
       entries: [
-        { version: 'v1.3.0', releasedAt: '2026-12-14', latest: true, items: ['Workflow v4.6：四季多源卫星融合 + 中式块面水岸 + 简洁屋顶零设备硬闸 + L1 精雕门禁', '新生态组件：皮克敏草签野花、可吹散蒲公英、5 物种低多边形水彩飞鸟、支路圆角道口', '全栈升级：8 部位校园衣橱、星布谷地式全屏装修与番茄目标自习室、无暴力猫鼠追逐、3D 圈画 AI 共创沙盒'] },
+        { version: 'v1.5.0', releasedAt: '2026-12-24', latest: true, items: ['Workflow v5.0：两步建校法（① 打好基座 → ② 单体精雕）+ 景观设计思维 Skill + 9 大景观尺规铁律 + 合规脱敏 Gate 2C + 原型分流 fidelity-gate', '多校共享基座与生态：build_campus_base / auto_align_basemaps / maps base-world / interior-kit / 自动平滑开门 / 2D 布尔圆角步径 / 通用绿园花草与水彩水 shader', '渲染性能与游玩升级：Layer-7 树影简模代理 + PC HLOD 遮挡剔除 + 车辆空间分格 LOD；正式接入第一人称漫游（3D/第一人称切换）与 FaceDNA v3 捏脸 / DIY 衣橱界面'] },
+        { version: 'v1.4.0', releasedAt: '2026-12-24', items: ['全参数可捏脸（FaceDNA v3）、多节拆解骨骼次级弹簧、本地 MC 皮肤解码器与插件化校园小游戏脚手架（init-game）'] },
+        { version: 'v1.3.0', releasedAt: '2026-12-14', items: ['Workflow v4.6：四季多源卫星融合 + 中式块面水岸 + 简洁屋顶零设备硬闸 + L1 精雕门禁、皮克敏野花/蒲公英/飞鸟、8 部位衣橱与番茄自习室'] },
         { version: 'v1.2.0', releasedAt: '2026-12-09', items: ['Site Compiler v2 矢量平面剖分、0.125m 亚米级路缘微 X 光与共享载具硬锁'] },
         { version: 'v1.1.0', releasedAt: '2026-12-08', items: ['全栈 9 大模块化开源架构、插卡式地图/服饰自动发现与 #768 物理建筑玻璃'] }
       ]
@@ -214,10 +216,10 @@
           <div class="set-dd-section set-dd-cam" aria-label="镜头、视角与鼠标操作切换面板">
             <div class="cam-dd-row">
               <span class="cam-dd-title">镜头</span>
-              <div class="cam-switch-group" id="pill-viewmode" data-state="right" role="group" aria-label="镜头 2.5D 或 3D">
-                <span class="cam-opt-txt left" data-side="left">2.5D</span>
-                <button type="button" class="cam-capsule" aria-label="切换 2.5D 与 3D"><span class="cam-ball"></span></button>
-                <span class="cam-opt-txt right" data-side="right">3D</span>
+              <div class="cam-switch-group" id="pill-viewmode" data-state="left" role="group" aria-label="镜头 3D 或 第一人称">
+                <span class="cam-opt-txt left" data-side="left">3D</span>
+                <button type="button" class="cam-capsule" aria-label="切换 3D 与 第一人称"><span class="cam-ball"></span></button>
+                <span class="cam-opt-txt right" data-side="right">第一人称</span>
               </div>
             </div>
             <div class="cam-dd-row">
@@ -577,7 +579,7 @@
       <span class="campus-pc-kitem"><kbd id="pc-kbd-interact-alt">Space</kbd>/<kbd id="pc-kbd-interact">F</kbd> <em>交互</em></span>
       <span class="campus-pc-kitem"><kbd id="pc-kbd-map">M</kbd> 地图</span>
       <span class="campus-pc-kitem"><kbd id="pc-kbd-cam-rot">Q/E</kbd> 转视角</span>
-      <span class="campus-pc-kitem"><kbd id="pc-kbd-cam-view">V</kbd> 切视角</span>
+      <span class="campus-pc-kitem"><kbd id="pc-kbd-cam-view">V</kbd> 3D/第一人称</span>
       <span class="campus-pc-kitem"><kbd>滚轮</kbd> 缩放</span>
     </div>
     <button type="button" class="campus-pc-map-btn" id="campus-pc-btn-map">🗺️ 大地图传送</button>

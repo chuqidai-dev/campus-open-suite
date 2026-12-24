@@ -3,8 +3,9 @@
  * Drop-In Contribution Validator (validate_dropins.mjs)
  *
  * Mechanically verifies zero-conflict plug-and-play contributions before merge / CI:
- *   1. `packages/map-system/maps/<id>/manifest.json` — valid JSON, unique id, safe existing entry file
- *   2. `packages/avatar-studio/outfits/<id>.json`    — valid JSON, unique id, valid hex colors & cfg object
+ *   1. `packages/map-system/maps/<id>/manifest.json`         — valid JSON, unique id, safe existing entry file
+ *   2. `packages/avatar-studio/outfits/<id>.json`            — valid JSON, unique id, valid hex colors & cfg object
+ *   3. `packages/minigames-system/plugins/<id>/manifest.json` — valid JSON, unique id, valid category, safe existing entry file
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -13,6 +14,7 @@ import { REPO_ROOT } from './_env.mjs';
 const errors = [];
 let mapCount = 0;
 let outfitCount = 0;
+let gameCount = 0;
 
 // 1. Validate drop-in campus maps
 const mapsRoot = path.join(REPO_ROOT, 'packages', 'map-system', 'maps');
@@ -91,7 +93,53 @@ if (fs.existsSync(outfitsRoot)) {
   }
 }
 
-console.log(`DROPIN_VALIDATE: maps=${mapCount}, outfits=${outfitCount}, errors=${errors.length}`);
+// 3. Validate drop-in gameplay plugins
+const gamesRoot = path.join(REPO_ROOT, 'packages', 'minigames-system', 'plugins');
+const seenGameIds = new Set();
+const VALID_GAME_CATS = new Set(['casual', 'sports', 'quiz', 'music', 'social', 'coop', 'exploration']);
+if (fs.existsSync(gamesRoot)) {
+  for (const dirent of fs.readdirSync(gamesRoot, { withFileTypes: true })) {
+    if (!dirent.isDirectory() || dirent.name.startsWith('.') || dirent.name.startsWith('_')) continue;
+    const gameDir = path.join(gamesRoot, dirent.name);
+    const mfPath = path.join(gameDir, 'manifest.json');
+    if (!fs.existsSync(mfPath)) {
+      errors.push(`GAME_MISSING_MANIFEST: packages/minigames-system/plugins/${dirent.name}/manifest.json`);
+      continue;
+    }
+    try {
+      const m = JSON.parse(fs.readFileSync(mfPath, 'utf8'));
+      const id = String(m.id || '').trim().toLowerCase();
+      if (!/^[a-z][a-z0-9_-]{1,40}$/.test(id)) {
+        errors.push(`GAME_INVALID_ID [${dirent.name}]: "${m.id}"`);
+      } else if (id !== dirent.name.toLowerCase()) {
+        errors.push(`GAME_ID_DIR_MISMATCH [${dirent.name}]: manifest.id="${id}" must match folder name`);
+      } else if (seenGameIds.has(id)) {
+        errors.push(`GAME_DUPLICATE_ID [${dirent.name}]: "${id}"`);
+      } else {
+        seenGameIds.add(id);
+      }
+      if (!m.name || typeof m.name !== 'string') {
+        errors.push(`GAME_MISSING_NAME [${dirent.name}]`);
+      }
+      const cat = String(m.category || '').trim().toLowerCase();
+      if (!VALID_GAME_CATS.has(cat)) {
+        errors.push(`GAME_INVALID_CATEGORY [${dirent.name}]: "${m.category}" (allowed: ${[...VALID_GAME_CATS].join('|')})`);
+      }
+      const entryRel = String(m.entry || './index.js').trim();
+      const entryFull = path.resolve(gameDir, entryRel);
+      if (!entryFull.startsWith(gameDir + path.sep)) {
+        errors.push(`GAME_ENTRY_PATH_ESCAPE [${dirent.name}]: ${entryRel}`);
+      } else if (!fs.existsSync(entryFull)) {
+        errors.push(`GAME_ENTRY_NOT_FOUND [${dirent.name}]: ${entryRel}`);
+      }
+      gameCount++;
+    } catch (err) {
+      errors.push(`GAME_MANIFEST_JSON_ERR [${dirent.name}]: ${err?.message || err}`);
+    }
+  }
+}
+
+console.log(`DROPIN_VALIDATE: maps=${mapCount}, outfits=${outfitCount}, games=${gameCount}, errors=${errors.length}`);
 for (const e of errors) console.error('  ❌', e);
 console.log(`DROPIN_RESULT: ${errors.length === 0 ? 'PASS' : 'FAIL'}`);
 process.exit(errors.length === 0 ? 0 : 1);

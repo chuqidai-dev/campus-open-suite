@@ -1,5 +1,16 @@
 import * as THREE from '../../../vendor/three/build/three.module.js';
 import { shiftWatercolorShade, buildWatercolorTriad } from './campus-material-presets.js';
+import {
+  AQUATIC_GREEN_GARDEN_PALETTE,
+  createGreenGardenLilyPadGeo,
+  createGreenGardenLotusPetalOuterGeo,
+  createGreenGardenLotusPetalInnerGeo,
+  createGreenGardenLotusCoreGeo,
+  createGreenGardenReedStalkGeo,
+  createGreenGardenReedPlumeGeo,
+  createGreenGardenSwordBladeGeo,
+} from './campus-aquatic-plants.js';
+import { addCampusBenchesBatch } from './campus-benches.js';
 
 /**
  * 开源 3D 校园/虚拟地图工具包 · 第 3 层「预制模块与水彩植物表现库」（campus-prefab-kit.js v1.0）
@@ -134,17 +145,14 @@ function _createSharedGeometries() {
   const smoothSphere = new THREE.SphereGeometry(1.0, 12, 10);
   // 直线平面方盒（绿篱 / 垃圾桶 / 长椅 / 导视牌 / 护栏）
   const unitBox = new THREE.BoxGeometry(1.0, 1.0, 1.0);
-  // 缺口荷叶/睡莲圆盘（curved_smooth 优雅缺口水彩叶盘）
-  const padShape = new THREE.Shape();
-  padShape.moveTo(0, 0);
-  const segs = 14;
-  for (let i = 0; i <= segs; i++) {
-    const ang = 0.24 + (i / segs) * (Math.PI * 2 - 0.48);
-    padShape.lineTo(Math.cos(ang), Math.sin(ang));
-  }
-  padShape.closePath();
-  const lotusPad = new THREE.ExtrudeGeometry(padShape, { depth: 0.045, bevelEnabled: false });
-  lotusPad.rotateX(-Math.PI * 0.5);
+  // 学院路绿园 1:1 固定模板水生植物与芦苇几何（严禁尖锥假芦苇与球体假荷花！）
+  const lotusPad      = createGreenGardenLilyPadGeo();
+  const ggLotusOuter  = createGreenGardenLotusPetalOuterGeo();
+  const ggLotusInner  = createGreenGardenLotusPetalInnerGeo();
+  const ggLotusCore   = createGreenGardenLotusCoreGeo();
+  const ggReedStalk   = createGreenGardenReedStalkGeo();
+  const ggReedPlume   = createGreenGardenReedPlumeGeo();
+  const ggSwordBlade  = createGreenGardenSwordBladeGeo();
 
   return {
     facetedBlob,
@@ -154,6 +162,12 @@ function _createSharedGeometries() {
     smoothSphere,
     unitBox,
     lotusPad,
+    ggLotusOuter,
+    ggLotusInner,
+    ggLotusCore,
+    ggReedStalk,
+    ggReedPlume,
+    ggSwordBlade,
   };
 }
 
@@ -196,8 +210,19 @@ export function createPrefabKitBuilder(parent, {
     foliageFaceted: mkMat(0xffffff, { roughness: 0.92, flatShading: true, foliageTag: 'prefab_tree', shadowSide: THREE.DoubleSide }),
     // 修剪绿篱实例色材质（alpha=0.72 清晰 1px 顶棱与贴地描边，双面阴影零白缝）
     hedgeFaceted:   mkMat(0xffffff, { roughness: 0.92, flatShading: false, foliageTag: 'prefab_hedge', shadowSide: THREE.DoubleSide }),
-    // 水生植物实例色材质（noSnow 避免湖面荷叶积雪诡异，alpha=0.60）
-    aquaticFaceted: mkMat(0xffffff, { roughness: 0.88, flatShading: true, foliageTag: 'prefab_aquatic', noSnow: true, shadowSide: THREE.DoubleSide }),
+    // 水生植物实例色材质（1:1 对齐学院路绿园：双面零白缝、noSnow 避免荷叶积雪）
+    aquaticFaceted: mkMat(0xffffff, { roughness: 0.84, flatShading: true, foliageTag: 'prefab_aquatic', noSnow: true, shadowSide: THREE.DoubleSide }),
+    aquaticPad:     (() => {
+      const m = mkMat(0xffffff, { roughness: 0.72, flatShading: false, foliageTag: 'prefab_aquatic', noSnow: true, shadowSide: THREE.DoubleSide });
+      m.side = THREE.DoubleSide;
+      return m;
+    })(),
+    aquaticBlade:   (() => {
+      const m = mkMat(0xffffff, { roughness: 0.84, flatShading: true, foliageTag: 'prefab_aquatic', noSnow: true, shadowSide: THREE.DoubleSide });
+      m.side = THREE.DoubleSide;
+      return m;
+    })(),
+    aquaticPetal:   mkMat(0xffffff, { roughness: 0.58, flatShading: false, foliageTag: 'prefab_aquatic', noSnow: true, shadowSide: THREE.DoubleSide }),
     // 树干暖棕木皮
     trunk:          mkMat(0xffffff, { roughness: 0.94, flatShading: true }),
     // 结构街具实例色材质（alpha=1.00 清晰结构描边 + 受光亮边）
@@ -216,10 +241,11 @@ export function createPrefabKitBuilder(parent, {
   let placedCount = 0;
   const treePitCenters = [];
   const standardFlowerBeds = [];
+  const pendingPublicBenches = [];
 
   function pushInst(geoKey, matKey, x, y, z, sx, sy, sz, colorHex, { rx = 0, ry = 0, rz = 0, castShadow = true, receiveShadow = false } = {}) {
-    // 绝对防闪烁红线：所有植被材质（foliageFaceted / hedgeFaceted / aquaticFaceted）永远强制 receiveShadow = false！
-    const isFoliageMat = matKey === 'foliageFaceted' || matKey === 'hedgeFaceted' || matKey === 'aquaticFaceted';
+    // 绝对防闪烁红线：所有植被材质（foliageFaceted / hedgeFaceted / aquatic*）永远强制 receiveShadow = false！
+    const isFoliageMat = matKey === 'foliageFaceted' || matKey === 'hedgeFaceted' || matKey.startsWith('aquatic');
     const safeRecv = isFoliageMat ? false : !!receiveShadow;
     const key = `${geoKey}|${matKey}|${castShadow ? 1 : 0}|${safeRecv ? 1 : 0}`;
     let arr = buckets.get(key);
@@ -390,60 +416,96 @@ export function createPrefabKitBuilder(parent, {
   }
 
   function _buildAquatic(presetId, x, waterY, z, { scale = 1.0, rotY = 0, seed = 1 } = {}) {
+    // 100% 写死复用学院路绿园水面植物与芦苇固定模板（zones/campus-aquatic-plants.js）
     const rand = _seededRand(seed + x * 31.1 + z * 19.7);
+    const stagger = (Math.floor(Math.abs(x * 7 + z * 13)) % 6) * 0.005;
+    const emitLotusBlossom = (fx, fy, fz, fScale, petalHex, yaw) => {
+      const cY = Math.cos(yaw), sY = Math.sin(yaw);
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        const lx = Math.cos(a) * 0.16 * fScale, lz = Math.sin(a) * 0.16 * fScale;
+        const px = fx + lx * cY + lz * sY, pz = fz - lx * sY + lz * cY;
+        pushInst('ggLotusOuter', 'aquaticPetal', px, fy + 0.09 * fScale, pz, fScale, fScale, fScale, petalHex, { rx: Math.sin(a) * 0.96, ry: yaw, rz: -Math.cos(a) * 0.96, castShadow: false });
+      }
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * Math.PI * 2 + 0.4;
+        const lx = Math.cos(a) * 0.085 * fScale, lz = Math.sin(a) * 0.085 * fScale;
+        const px = fx + lx * cY + lz * sY, pz = fz - lx * sY + lz * cY;
+        pushInst('ggLotusInner', 'aquaticPetal', px, fy + 0.14 * fScale, pz, fScale, fScale, fScale, AQUATIC_GREEN_GARDEN_PALETTE.lotusInner, { rx: Math.sin(a) * 0.45, ry: yaw, rz: -Math.cos(a) * 0.45, castShadow: false });
+      }
+      pushInst('ggLotusCore', 'aquaticPetal', fx, fy + 0.11 * fScale, fz, fScale, fScale, fScale, AQUATIC_GREEN_GARDEN_PALETTE.lotusCore, { ry: yaw, castShadow: false });
+    };
 
     if (presetId === 'aquatic_reed') {
-      // 滨水芦苇 / 香蒲丛：5 株微斜折面茎 + 暖麦/深棕顶穗 + 冷湿绿底叶
-      const reedBase = 0x547c4c;
-      const reedTip = 0xcbb688;
-      for (let i = 0; i < 5; i++) {
-        const ang = (i / 5) * Math.PI * 2 + rand() * 0.5;
-        const rad = (0.08 + rand() * 0.24) * scale;
-        const h = (0.85 + rand() * 0.55) * scale;
-        const tilt = (rand() - 0.5) * 0.26;
+      // 绿园 1:1 滨水香蒲/芦苇：纤细 6 边苇秆（扎入水面 -0.24m）+ 深棕圆柱香蒲穗（0x865736，绝不用尖锥！）+ 3 片外挑剑形三角苇叶
+      const nStalks = 4;
+      for (let i = 0; i < nStalks; i++) {
+        const ang = (i / nStalks) * Math.PI * 2 + rand() * 0.7;
+        const rad = (0.08 + rand() * 0.28) * scale;
         const sx = x + Math.cos(ang) * rad;
         const sz = z + Math.sin(ang) * rad;
-        pushInst('facetedCyl', 'aquaticFaceted', sx, waterY + h * 0.45, sz, 0.032 * scale, h, 0.042 * scale, i % 2 === 0 ? reedBase : shiftWatercolorShade(reedBase, -0.22), { rx: tilt, rz: -tilt * 0.7, castShadow: false });
-        if (i < 3) {
-          pushInst('facetedCone', 'aquaticFaceted', sx + Math.sin(tilt) * h * 0.2, waterY + h + 0.12 * scale, sz, 0.065 * scale, 0.30 * scale, 0.065 * scale, i === 0 ? 0x7b563c : reedTip, { rx: tilt, castShadow: false });
+        const h = (1.22 + rand() * 0.36) * scale;
+        const baseY = waterY - 0.24;
+        const tx = (rand() - 0.5) * 0.12;
+        const tz = (rand() - 0.5) * 0.12;
+        const sCol = AQUATIC_GREEN_GARDEN_PALETTE.reedStalks[i % AQUATIC_GREEN_GARDEN_PALETTE.reedStalks.length];
+        pushInst('ggReedStalk', 'aquaticFaceted', sx, baseY, sz, scale, h, scale, sCol, { rx: tz, rz: -tx, castShadow: true });
+        const headStart = h * 0.72;
+        pushInst('ggReedPlume', 'aquaticFaceted', sx + tx * headStart, baseY + headStart, sz + tz * headStart, scale, h * 0.20, scale, AQUATIC_GREEN_GARDEN_PALETTE.reedPlume, { rx: tz, rz: -tx, castShadow: true });
+        for (let b = 0; b < 3; b++) {
+          const yaw = (b / 3) * Math.PI * 2 + rand() * 1.4;
+          const bh = h * (0.48 + rand() * 0.24);
+          const lean = 0.22 + rand() * 0.26;
+          const hw = (0.038 + rand() * 0.016) * scale;
+          const bCol = AQUATIC_GREEN_GARDEN_PALETTE.reedBlades[(i + b) % AQUATIC_GREEN_GARDEN_PALETTE.reedBlades.length];
+          pushInst('ggSwordBlade', 'aquaticBlade', sx, baseY + 0.12, sz, hw, bh, lean * bh, bCol, { ry: yaw, castShadow: true });
         }
       }
       return;
     }
 
     if (presetId === 'aquatic_lotus') {
-      // 荷花与荷叶：浮叶严格在 waterY + 0.022m 零水面闪烁，立叶高挑 + 粉白水彩折面荷花 + 金蕊！
-      const leafTriad = buildWatercolorTriad(0x52925a, { litDelta: 0.25, shadowDelta: -0.28 });
-      // 3 张高低错落荷叶盘
-      pushInst('lotusPad', 'aquaticFaceted', x, waterY + 0.022, z, 0.42 * scale, 1.0, 0.42 * scale, leafTriad.mid, { ry: rotY, castShadow: false });
-      pushInst('lotusPad', 'aquaticFaceted', x + 0.44 * scale, waterY + 0.024, z + 0.24 * scale, 0.34 * scale, 1.0, 0.34 * scale, leafTriad.shadow, { ry: rotY + 2.1, castShadow: false });
-      // 1 张挺水立叶
-      pushInst('facetedCyl', 'aquaticFaceted', x - 0.26 * scale, waterY + 0.20 * scale, z + 0.22 * scale, 0.022 * scale, 0.38 * scale, 0.025 * scale, leafTriad.shadow, { castShadow: false });
-      pushInst('lotusPad', 'aquaticFaceted', x - 0.26 * scale, waterY + 0.39 * scale, z + 0.22 * scale, 0.36 * scale, 1.0, 0.36 * scale, leafTriad.lit, { ry: rotY + 1.0, rx: 0.14, castShadow: false });
-      // 水彩粉荷花（外粉 + 内淡乳粉 + 暖金花蕊）
-      const fx = x + 0.14 * scale;
-      const fz = z - 0.16 * scale;
-      pushInst('facetedCyl', 'aquaticFaceted', fx, waterY + 0.24 * scale, fz, 0.02 * scale, 0.46 * scale, 0.02 * scale, leafTriad.shadow, { castShadow: false });
-      pushInst('facetedBlob', 'aquaticFaceted', fx, waterY + 0.50 * scale, fz, 0.18 * scale, 0.14 * scale, 0.18 * scale, 0xf2a8bc, { ry: rotY, castShadow: false });
-      pushInst('facetedCone', 'aquaticFaceted', fx, waterY + 0.56 * scale, fz, 0.11 * scale, 0.15 * scale, 0.11 * scale, 0xfae0e6, { ry: rotY + 0.5, castShadow: false });
-      pushInst('unitBox', 'aquaticFaceted', fx, waterY + 0.58 * scale, fz, 0.06 * scale, 0.06 * scale, 0.06 * scale, 0xf5cf5c, { castShadow: false });
+      // 绿园 1:1 缺口翠绿荷叶 + 双层十瓣粉白莲花（严禁圆球/冰激凌假荷花！）
+      const nPads = 3;
+      for (let k = 0; k < nPads; k++) {
+        const a = rotY + (k / nPads) * Math.PI * 2 + rand() * 0.55;
+        const d = k === 0 ? 0.0 : (0.58 + rand() * 0.34) * scale;
+        const r = (0.50 + rand() * 0.26) * scale;
+        const pCol = AQUATIC_GREEN_GARDEN_PALETTE.lilyPads[(Math.floor(Math.abs(x)) + k) % AQUATIC_GREEN_GARDEN_PALETTE.lilyPads.length];
+        pushInst('lotusPad', 'aquaticPad', x + Math.cos(a) * d, waterY + 0.022 + stagger + k * 0.004, z + Math.sin(a) * d, r, 1.0, r, pCol, { ry: rand() * Math.PI * 2, castShadow: false });
+      }
+      const outerHex = AQUATIC_GREEN_GARDEN_PALETTE.lotusOuter[Math.floor(Math.abs(x + z)) % 2];
+      emitLotusBlossom(x, waterY + 0.042 + stagger, z, 0.96 * scale, outerHex, rotY);
       return;
     }
 
     if (presetId === 'aquatic_waterlily') {
-      // 贴水睡莲（严格 +20mm 离水零 Z-fighting）
-      pushInst('lotusPad', 'aquaticFaceted', x, waterY + 0.020, z, 0.32 * scale, 1.0, 0.32 * scale, 0x4b8756, { ry: rotY, castShadow: false });
-      pushInst('lotusPad', 'aquaticFaceted', x - 0.34 * scale, waterY + 0.022, z + 0.18 * scale, 0.26 * scale, 1.0, 0.26 * scale, 0x3f754d, { ry: rotY + 2.6, castShadow: false });
-      pushInst('facetedBlob', 'aquaticFaceted', x + 0.05 * scale, waterY + 0.075 * scale, z - 0.03 * scale, 0.11 * scale, 0.08 * scale, 0.11 * scale, 0xfaf2e8, { ry: rotY, castShadow: false });
+      // 绿园 1:1 缺口翠绿睡莲叶 + 迷你双层乳白睡莲花
+      for (let k = 0; k < 3; k++) {
+        const a = rotY + (k / 3) * Math.PI * 2 + rand() * 0.5;
+        const d = k === 0 ? 0.0 : (0.40 + rand() * 0.24) * scale;
+        const r = (0.34 + rand() * 0.16) * scale;
+        const pCol = AQUATIC_GREEN_GARDEN_PALETTE.lilyPads[(Math.floor(Math.abs(z)) + k) % AQUATIC_GREEN_GARDEN_PALETTE.lilyPads.length];
+        pushInst('lotusPad', 'aquaticPad', x + Math.cos(a) * d, waterY + 0.020 + stagger + k * 0.004, z + Math.sin(a) * d, r, 1.0, r, pCol, { ry: rand() * Math.PI * 2, castShadow: false });
+      }
+      emitLotusBlossom(x, waterY + 0.036 + stagger, z, 0.72 * scale, 0xfce6ee, rotY);
       return;
     }
 
-    // aquatic_iris（水岸菖蒲 / 鸢尾丛）
-    for (let i = 0; i < 4; i++) {
-      const a = rotY + (i - 1.5) * 0.38;
-      pushInst('unitBox', 'aquaticFaceted', x + Math.sin(a) * 0.10 * scale, waterY + 0.32 * scale, z + Math.cos(a) * 0.10 * scale, 0.045 * scale, 0.64 * scale, 0.10 * scale, i % 2 === 0 ? 0x528b52 : 0x3f7248, { ry: a, rz: (i - 1.5) * 0.16, castShadow: false });
+    // aquatic_iris（绿园 1:1 水岸锐利单片外挑三角水草簇）
+    const baseY = waterY - 0.10;
+    for (let i = 0; i < 6; i++) {
+      const angP = rand() * Math.PI * 2;
+      const dist = Math.sqrt(rand()) * 0.28 * scale;
+      const bx = x + Math.cos(angP) * dist;
+      const bz = z + Math.sin(angP) * dist;
+      const bh = (0.48 + rand() * 0.28) * scale;
+      const hw = (0.048 + rand() * 0.036) * scale;
+      const lean = 0.10 + rand() * 0.26;
+      const yaw = rand() * Math.PI * 2;
+      const gCol = AQUATIC_GREEN_GARDEN_PALETTE.wetlandGrass[i % AQUATIC_GREEN_GARDEN_PALETTE.wetlandGrass.length];
+      pushInst('ggSwordBlade', 'aquaticBlade', bx, baseY, bz, hw, bh, lean * bh, gCol, { ry: yaw, castShadow: true });
     }
-    pushInst('facetedBlob', 'aquaticFaceted', x, waterY + 0.66 * scale, z, 0.11 * scale, 0.12 * scale, 0.11 * scale, 0x7b78c8, { ry: rotY, castShadow: false });
   }
 
   // ==================================================
@@ -494,16 +556,17 @@ export function createPrefabKitBuilder(parent, {
     }
 
     if (presetId === 'bench_wood') {
-      // 防腐木条公园靠背长椅（2 铸铁脚 + 座面木条 + 靠背木条）
-      const L = 1.72 * scale;
-      pushInst('unitBox', 'propMatte', x, y + 0.44 * scale, z, L, 0.07 * scale, 0.44 * scale, woodColor, { ry: rotY, castShadow: true, receiveShadow: true });
-      const [bx, bz] = toWorld(x, z, rotY, 0, -0.20 * scale);
-      pushInst('unitBox', 'propMatte', bx, y + 0.72 * scale, bz, L, 0.28 * scale, 0.06 * scale, shiftWatercolorShade(woodColor, 0.14), { ry: rotY, rx: -0.18, castShadow: true, receiveShadow: true });
-      for (const s of [-0.68, 0.68]) {
-        const [fx, fz] = toWorld(x, z, rotY, s * scale, 0);
-        pushInst('unitBox', 'propMetal', fx, y + 0.22 * scale, fz, 0.08 * scale, 0.44 * scale, 0.42 * scale, metalColor, { ry: rotY, castShadow: false, receiveShadow: true });
+      // 全校统一公共座椅（合批入 campus-benches.js，自动支持交互坐下与双座防重叠）
+      pendingPublicBenches.push({ x, y, z, rotY, scale });
+      if (addCollider) {
+        const hw = 0.96 * scale;
+        const hd = 0.34 * scale;
+        const c = Math.abs(Math.cos(rotY));
+        const s = Math.abs(Math.sin(rotY));
+        const ex = hw * c + hd * s;
+        const ez = hw * s + hd * c;
+        addCollider(x - ex, x + ex, z - ez, z + ez);
       }
-      if (addCollider) addCollider(x - 0.85 * scale, x + 0.85 * scale, z - 0.32 * scale, z + 0.32 * scale);
       return;
     }
 
@@ -662,15 +725,15 @@ export function createPrefabKitBuilder(parent, {
       const sc = 0.92 + rand() * 0.22;
       place(treeKind, x, y + curbH - 0.06, z, { scale: sc, rotY: rand() * Math.PI * 2, seed: seed + 7 });
     }
-    // 2. 紧贴树池两侧布置靠背长椅（靠边吸附，绝不悬在空地中央！）
+    // 2. 紧贴树池两侧布置全校统一公共座椅（背靠树池、面向外侧开阔广场，留足腿部与起身空间！）
     const benchOff = half + 0.58;
     if (benchCount >= 1) {
       const [bx, bz] = toWorld(x, z, rotY, -benchOff, 0);
-      place('bench_wood', bx, y, bz, { rotY: rotY + Math.PI * 0.5, scale: 1.0 });
+      place('bench_wood', bx, y, bz, { rotY: rotY - Math.PI * 0.5, scale: 1.0 });
     }
     if (benchCount >= 2) {
       const [bx2, bz2] = toWorld(x, z, rotY, benchOff, 0);
-      place('bench_wood', bx2, y, bz2, { rotY: rotY - Math.PI * 0.5, scale: 1.0 });
+      place('bench_wood', bx2, y, bz2, { rotY: rotY + Math.PI * 0.5, scale: 1.0 });
     }
     if (withTrash) {
       const [tx, tz] = toWorld(x, z, rotY, half + 0.52, half - 0.35);
@@ -1063,6 +1126,15 @@ export function createPrefabKitBuilder(parent, {
       group.add(inst);
       drawCalls++;
       totalInstances += n;
+    }
+
+    if (pendingPublicBenches.length) {
+      addCampusBenchesBatch(group, pendingPublicBenches, {
+        name: `${name}_PublicBenches`,
+        castShadow: true,
+      });
+      drawCalls += 2;
+      totalInstances += pendingPublicBenches.length * 2;
     }
 
     const stats = {

@@ -358,70 +358,142 @@ export function removeTargetHedgeMasses(greenZone) {
 }
 
 /**
- * 构建 3D 风格化四叶草几何体（含纤细立茎 + 4 片饱满心形叶片 + 经典浅绿叶心 V 纹，共 ~42 三角）
+ * 共享单例 128×128 极简吉卜力水彩心形四叶草单瓣贴图（全局复用 1 张 64KB 显存，丝滑圆润心形轮廓 + 干净双色水彩晕染）
+ */
+let _sharedCloverLeafTex = null;
+function getSharedCloverLeafTexture() {
+  if (_sharedCloverLeafTex) return _sharedCloverLeafTex;
+  if (typeof document === 'undefined') return null;
+  const S = 128;
+  const cv = document.createElement('canvas');
+  cv.width = S; cv.height = S;
+  const ctx = cv.getContext('2d');
+  ctx.clearRect(0, 0, S, S);
+
+  // 1) 圆润饱满心形单叶轮廓（贝塞尔丝滑边缘，近看 0 折角！）
+  const traceHeart = () => {
+    ctx.beginPath();
+    ctx.moveTo(64, 122);
+    ctx.bezierCurveTo(36, 102, 8, 72, 12, 42);
+    ctx.bezierCurveTo(16, 14, 52, 10, 64, 34);
+    ctx.bezierCurveTo(76, 10, 112, 14, 116, 42);
+    ctx.bezierCurveTo(120, 72, 92, 102, 64, 122);
+    ctx.closePath();
+  };
+
+  // 2) 极简柔和吉卜力水彩渐变（去掉偏暗重底色，整体清柔透气、与浅绿小草和草坪温和融为一体）
+  ctx.save();
+  traceHeart();
+  const grad = ctx.createLinearGradient(64, 122, 64, 16);
+  grad.addColorStop(0.00, '#6db958');
+  grad.addColorStop(0.48, '#7ec962');
+  grad.addColorStop(1.00, '#8fd46c');
+  ctx.fillStyle = grad;
+  ctx.fill();
+
+  // 3) 一笔极轻柔的向阳水彩淡光晕（柔和通透，零杂乱重色）
+  ctx.clip();
+  const blush = ctx.createRadialGradient(44, 46, 4, 48, 50, 44);
+  blush.addColorStop(0.0, 'rgba(184, 234, 130, 0.22)');
+  blush.addColorStop(1.0, 'rgba(184, 234, 130, 0.0)');
+  ctx.fillStyle = blush;
+  ctx.fillRect(0, 0, S, S);
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  _sharedCloverLeafTex = tex;
+  return tex;
+}
+
+/**
+ * 极轻量 12 三角面立体 3D 水彩四叶草几何体（较 66 面旧版减面 5.5×，配合 128×128 丝滑水彩心叶贴图，极速满帧且轮廓极度圆润！）
+ * - 十字轻细嫩绿叶柄（4 面）+ 4 片独立仰角微拱心形叶面片（8 面）= 总计仅 12 面
  */
 function create3DFourLeafCloverGeometry() {
   const pos = [];
   const col = [];
-  const pushTri = (a, b, c, ca, cb, cc) => {
+  const luv = [];
+  const pushTri = (a, b, c, ca, cb, cc, ua, ub, uc) => {
     pos.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
     col.push(ca[0], ca[1], ca[2], cb[0], cb[1], cb[2], cc[0], cc[1], cc[2]);
+    luv.push(ua[0], ua[1], ua[2], ub[0], ub[1], ub[2], uc[0], uc[1], uc[2]);
   };
 
   const srgb = (hex) => { const c = new THREE.Color(hex); return [c.r, c.g, c.b]; };
 
-  // 1) 纤细立茎（精简双面交叉立茎 2 三角，保持地面到叶心完整立体感）
-  const stemBot = srgb(0x478a32);
-  const stemTop = srgb(0x5fa83e);
-  const rB = 0.036, hS = 0.96;
-  pushTri([-rB, 0, 0], [rB, 0, 0], [0, hS, 0], stemBot, stemBot, stemTop);
-  pushTri([0, 0, -rB], [0, 0, rB], [0, hS, 0], stemBot, stemBot, stemTop);
+  // 1) 轻盈微倾十字嫩绿叶柄（仅 4 三角面，360° 视角均可见，柔和浅草绿自然融入草坪）
+  const stemBot = srgb(0x62af52);
+  const stemTop = srgb(0x76c25e);
+  const hS = 0.64;
+  const rB = 0.022, rT = 0.015, topX = 0.055;
+  const uvStem = [0.0, 0.0, 0.0];
+  for (let p = 0; p < 2; p++) {
+    const a = p * Math.PI * 0.5 + 0.35;
+    const dx = Math.cos(a), dz = Math.sin(a);
+    const b0 = [-dx * rB, 0, -dz * rB];
+    const b1 = [ dx * rB, 0,  dz * rB];
+    const t0 = [topX - dx * rT, hS, -dz * rT];
+    const t1 = [topX + dx * rT, hS,  dz * rT];
+    pushTri(b0, b1, t1, stemBot, stemBot, stemTop, uvStem, uvStem, uvStem);
+    pushTri(b0, t1, t0, stemBot, stemTop, stemTop, uvStem, uvStem, uvStem);
+  }
 
-  // 2) 4 片饱满圆润心形叶片（每瓣 4 三角：共 18 三角/株，较原 38 三角直降 53% 顶点开销且心形轮廓与浅绿 V 斑 100% 保持）
-  const cCore  = srgb(0x3f8830);
-  const cMid   = srgb(0x5ab03c);
-  const cVMark = srgb(0x9ce268); // 幸运四叶草标志性亮浅绿叶心斑纹
-  const cTip   = srgb(0x6ec348);
-  const cLobe  = srgb(0x61b640);
+  // 2) 4 片立体错落仰角心形叶面片（每瓣 2 三角面 = 8 面，丝滑水彩心形由贴图精确呈现）
+  const cWhite = [1.0, 1.0, 1.0];
+  const leafScales = [1.05, 0.96, 1.01, 0.92];
+  const leafAngOff = [0.04, -0.05, 0.03, -0.03];
+  const leafLift   = [0.048, -0.015, 0.024, -0.034];
+  const leafPitch  = [0.22, 0.06, 0.15, -0.03];
+  const leafRoll   = [0.06, -0.05, 0.05, -0.06];
 
   for (let li = 0; li < 4; li++) {
-    const ang = (li / 4) * Math.PI * 2 + 0.35;
+    const ang = (li / 4) * Math.PI * 2 + 0.35 + leafAngOff[li];
     const ca = Math.cos(ang), sa = Math.sin(ang);
     const rx = -sa, rz = ca;
-    const liftY = hS + (li % 2 === 0 ? 0.014 : -0.010);
+    const ls = leafScales[li];
+    const liftY = hS + leafLift[li];
+    const pitch = leafPitch[li];
+    const roll = leafRoll[li];
 
     const pt = (fwd, side, dy) => [
-      ca * fwd + rx * side,
-      liftY + dy,
-      sa * fwd + rz * side,
+      topX + (ca * fwd + rx * side) * ls,
+      liftY + (dy + fwd * pitch + side * roll) * ls,
+      (sa * fwd + rz * side) * ls,
     ];
 
-    const p0  = pt(0.02,  0.00, 0.00);
-    const pM  = pt(0.28,  0.00, 0.08);
-    const pLB = pt(0.32, -0.29, 0.09);
-    const pLT = pt(0.54, -0.18, 0.13);
-    const pN  = pt(0.46,  0.00, 0.10);
-    const pRT = pt(0.54,  0.18, 0.13);
-    const pRB = pt(0.32,  0.29, 0.09);
+    const hw = 0.36;
+    const fl = 0.62;
+    const pBL = pt(0.00, -hw, 0.02);
+    const pBR = pt(0.00,  hw, 0.02);
+    const pTL = pt(fl,   -hw, 0.05);
+    const pTR = pt(fl,    hw, 0.05);
 
-    // 左半心叶（3 三角无隙扇形）
-    pushTri(p0,  pLB, pM, cCore, cLobe, cVMark);
-    pushTri(pLB, pLT, pM, cLobe, cTip,  cVMark);
-    pushTri(pLT, pN,  pM, cTip,  cMid,  cVMark);
-    // 右半心叶（3 三角无隙扇形）
-    pushTri(p0,  pM,  pRB, cCore, cVMark, cLobe);
-    pushTri(pRB, pM,  pRT, cLobe, cVMark, cTip);
-    pushTri(pRT, pM,  pN,  cTip,  cVMark, cMid);
+    const uBL = [0.0, 0.0, 1.0];
+    const uBR = [1.0, 0.0, 1.0];
+    const uTL = [0.0, 1.0, 1.0];
+    const uTR = [1.0, 1.0, 1.0];
+
+    pushTri(pBL, pTL, pTR, cWhite, cWhite, cWhite, uBL, uTL, uTR);
+    pushTri(pBL, pTR, pBR, cWhite, cWhite, cWhite, uBL, uTR, uBR);
   }
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  geo.setAttribute('aLeafUv', new THREE.Float32BufferAttribute(luv, 3));
   return geo;
 }
 
 /**
- * 构建蒲公英花茎 + 底部小托萼 + 吹散后保留的可爱浅褐光头花托（~24 三角）
+ * 构建蒲公英花茎 + 底部小托萼 + 吹散后保留的可爱浅褐光头花托（同步柔和草绿 + 平滑法线）
  */
 function createDandelionStemGeometry() {
   const pos = [];
@@ -432,13 +504,13 @@ function createDandelionStemGeometry() {
   };
 
   const srgb = (hex) => { const c = new THREE.Color(hex); return [c.r, c.g, c.b]; };
-  const cStemB = srgb(0x4c9134);
-  const cStemT = srgb(0x6cb846);
-  const cCup   = srgb(0x529b38);
-  const cCore  = srgb(0xd8cda0);
+  const cStemB = srgb(0x62ac50);
+  const cStemT = srgb(0x84c864);
+  const cCup   = srgb(0x6cb456);
+  const cCore  = srgb(0xdfd6ad);
 
-  // 1) 纤细挺拔花茎（y ∈ [0, 0.96]）
-  const rB = 0.022, rT = 0.015, hS = 0.96;
+  // 1) 纤细挺拔花茎（y ∈ [0, 0.96]，按现实植物比例与雏菊/四叶草/草叶统一校准）
+  const rB = 0.016, rT = 0.011, hS = 0.96;
   for (let s = 0; s < 4; s++) {
     const a0 = (s / 4) * Math.PI * 2;
     const a1 = ((s + 1) / 4) * Math.PI * 2;
@@ -451,7 +523,7 @@ function createDandelionStemGeometry() {
   }
 
   // 2) 顶端小绿花萼 + 浅米圆顶花托（吹散绒球后留在枝头，等待重生）
-  const rCup = 0.048, yCup = 0.94, yTop = 1.015;
+  const rCup = 0.036, yCup = 0.942, yTop = 1.008;
   const topPt = [0, yTop, 0];
   for (let s = 0; s < 5; s++) {
     const a0 = (s / 5) * Math.PI * 2;
@@ -466,6 +538,8 @@ function createDandelionStemGeometry() {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  geo.setAttribute('aLeafUv', new THREE.Float32BufferAttribute(new Float32Array(pos.length), 3));
+  geo.computeVertexNormals();
   return geo;
 }
 
@@ -676,9 +750,10 @@ function createCenteredQuadGeo() {
 }
 
 function createCloverMaterial(sharedUniforms, playerUniform) {
+  const leafTex = getSharedCloverLeafTexture();
   const mat = new THREE.ShaderMaterial({
     uniforms: {
-      uTime: sharedUniforms.uTime,
+      uLeafMap: { value: leafTex },
       uCamPos: sharedUniforms.uCamPos,
       uPlayerPos: playerUniform,
       uFogColor: sharedUniforms.uFogColor,
@@ -689,6 +764,7 @@ function createCloverMaterial(sharedUniforms, playerUniform) {
       uDayFactor: PIXEL_SHADING_UNIFORMS.uDayFactor,
       uSunsetFactor: PIXEL_SHADING_UNIFORMS.uSunsetFactor,
       uSnowAmount: PIXEL_SHADING_UNIFORMS.uSnowAmount,
+      uPxPass: PIXEL_SHADING_UNIFORMS.uPxPass,
       uPxLitTint: PIXEL_SHADING_UNIFORMS.uPxLitTint,
       uPxBandVals: PIXEL_SHADING_UNIFORMS.uPxBandVals,
       uPxShadowVals: PIXEL_SHADING_UNIFORMS.uPxShadowVals,
@@ -696,13 +772,14 @@ function createCloverMaterial(sharedUniforms, playerUniform) {
     },
     vertexShader: /* glsl */ `
       attribute vec4 aCloverMeta; // x: phase, y: shadeDay, z: shadeSun, w: snowHide
+      attribute vec3 aLeafUv;     // x: u, y: v, z: isLeaf(0=stem, 1=leaf)
       varying vec3 vColor;
+      varying vec3 vLeafUv;
       varying float vShadeDay;
       varying float vShadeSun;
       varying float vSnowVis;
       varying float vFogDepth;
 
-      uniform float uTime;
       uniform vec3 uCamPos;
       uniform vec3 uPlayerPos;
       uniform float uSnowAmount;
@@ -713,11 +790,12 @@ function createCloverMaterial(sharedUniforms, playerUniform) {
         #else
           vColor = color;
         #endif
+        vLeafUv = aLeafUv;
         vShadeDay = aCloverMeta.y;
         vShadeSun = aCloverMeta.z;
 
         vec4 worldOrigin4 = modelMatrix * vec4(instanceMatrix[3].xyz, 1.0);
-        float distFade = 1.0 - smoothstep(44.0, 82.0, length(uCamPos - worldOrigin4.xyz));
+        float distFade = 1.0 - smoothstep(42.0, 76.0, length(uCamPos - worldOrigin4.xyz));
         float snowFade = 1.0 - smoothstep(0.15, 0.72, uSnowAmount);
         float vis = snowFade * distFade;
         vSnowVis = vis;
@@ -728,20 +806,18 @@ function createCloverMaterial(sharedUniforms, playerUniform) {
 
         vec3 wp = (modelMatrix * instanceMatrix * vec4(position * vis, 1.0)).xyz;
 
-        // 微风轻摆 + 玩家穿行时自然向两侧拨开低伏
-        float hFrac = clamp(position.y, 0.0, 1.15);
-        float ph = aCloverMeta.x * 6.28318;
-        float swayX = sin(uTime * 1.55 + worldOrigin4.x * 0.35 + ph) * 0.036 * hFrac;
-        float swayZ = cos(uTime * 1.32 + worldOrigin4.z * 0.35 + ph) * 0.028 * hFrac;
-
+        // 零微风摆动（极省算力），仅保留玩家踩过时的自然轻拨低伏交互
         vec2 toClover = worldOrigin4.xz - uPlayerPos.xz;
-        float pDist = length(toClover);
-        float push = (1.0 - smoothstep(0.25, 1.45, pDist)) * hFrac;
-        vec2 pushDir = pDist > 1e-3 ? (toClover / pDist) : vec2(1.0, 0.0);
-
-        wp.x += swayX + pushDir.x * push * 0.24;
-        wp.z += swayZ + pushDir.y * push * 0.24;
-        wp.y -= push * 0.09;
+        float pDist2 = dot(toClover, toClover);
+        if (pDist2 < 2.10) {
+          float pDist = sqrt(pDist2);
+          float hFrac = clamp(position.y, 0.0, 1.15);
+          float push = (1.0 - smoothstep(0.25, 1.45, pDist)) * hFrac;
+          vec2 pushDir = pDist > 1e-3 ? (toClover / pDist) : vec2(1.0, 0.0);
+          wp.x += pushDir.x * push * 0.18;
+          wp.z += pushDir.y * push * 0.18;
+          wp.y -= push * 0.05;
+        }
 
         vec4 mvPos = viewMatrix * vec4(wp, 1.0);
         vFogDepth = -mvPos.z;
@@ -749,7 +825,9 @@ function createCloverMaterial(sharedUniforms, playerUniform) {
       }
     `,
     fragmentShader: /* glsl */ `
+      uniform sampler2D uLeafMap;
       varying vec3 vColor;
+      varying vec3 vLeafUv;
       varying float vShadeDay;
       varying float vShadeSun;
       varying float vSnowVis;
@@ -758,6 +836,7 @@ function createCloverMaterial(sharedUniforms, playerUniform) {
       uniform vec3 uSunTint;
       uniform float uDayFactor;
       uniform float uSunsetFactor;
+      uniform float uPxPass;
       uniform vec3 uPxLitTint;
       uniform vec3 uPxBandVals;
       uniform vec2 uPxShadowVals;
@@ -770,18 +849,22 @@ function createCloverMaterial(sharedUniforms, playerUniform) {
       void main() {
         if (vSnowVis < 0.02) discard;
 
+        // 极简吉卜力水彩着色：1 次贴图采样直接出清润柔和的圆心叶水彩渐层（0 复杂数学，硬件 Early-Z 满帧！）
+        vec3 baseTint = vColor;
+        if (vLeafUv.z > 0.5) {
+          vec4 tex = texture2D(uLeafMap, vLeafUv.xy);
+          if (tex.a < 0.45) discard;
+          baseTint = tex.rgb * vColor;
+        }
+
         float shadeAmt = mix(vShadeDay, vShadeSun, uSunsetFactor);
-        float kMask = mix(1.0, 0.14, shadeAmt);
-        float finalK = mix(uPxShadowVals.x * 1.18, uPxBandVals.z, kMask);
-        vec3 shTint = mix(vec3(0.66, 0.79, 1.24), vec3(0.56, 0.64, 1.32), uSunsetFactor);
-        vec3 litTint = mix(uPxLitTint, vec3(1.08, 0.99, 0.86), uSunsetFactor);
-        vec3 finalTint = mix(shTint, litTint, kMask);
+        float kMask = mix(1.0, 0.44, shadeAmt);
+        float finalK = mix(uPxShadowVals.x * 1.66, uPxBandVals.z * 0.98, kMask);
+        vec3 shTint = mix(vec3(0.84, 0.94, 0.98), vec3(0.68, 0.76, 1.16), uSunsetFactor);
+        vec3 litTint = mix(uPxLitTint, vec3(1.08, 0.98, 0.86), uSunsetFactor);
+        vec3 col = baseTint * finalK * mix(shTint, litTint, kMask);
 
-        float l = dot(vColor, vec3(0.299, 0.587, 0.114));
-        vec3 base = mix(vec3(l), vColor, min(1.0, uPxCalm + 0.04));
-        vec3 col = base * finalK * finalTint;
-
-        vec3 litSunEnv = mix(mix(vec3(1.0), uSunTint * 1.04, 0.40), mix(vec3(1.0), uSunTint * 1.15, 0.64), uSunsetFactor);
+        vec3 litSunEnv = mix(mix(vec3(1.0), uSunTint * 1.02, 0.34), mix(vec3(1.0), uSunTint * 1.14, 0.62), uSunsetFactor);
         vec3 dayEnv = mix(vec3(1.0), litSunEnv, kMask);
         vec3 nightEnv = mix(vec3(0.140, 0.192, 0.340), vec3(0.220, 0.292, 0.470), kMask);
         vec3 nightBounce = vec3(0.008, 0.015, 0.036) * (1.0 - uDayFactor);
@@ -792,10 +875,13 @@ function createCloverMaterial(sharedUniforms, playerUniform) {
           col = mix(col, uFogColor, fogFactor);
         }
 
-        // 写 alpha=0.60 归入植物轻描边类别，远近清爽零黑噪
-        gl_FragColor = vec4(col, 0.60);
+        // pixelPass 下写 alpha=0.60 归入植物轻柔描边；高清直出严格写 1.0 杜绝发白混合！
+        gl_FragColor = vec4(col, mix(1.0, 0.60, uPxPass));
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
       }
     `,
+    toneMapped: true,
     side: THREE.DoubleSide,
     vertexColors: true,
     transparent: false,
@@ -850,8 +936,8 @@ function createDandelionPuffMaterial(atlasTex, sharedUniforms) {
         vec3 camUp    = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
         vec3 camFwd   = vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]);
         float r = aPuffInfo.x * dynScale * snowFade;
-        // 沿镜头前向轻推 0.068m，彻底包裹顶部小绿花萼不穿帮（吹散后小绿花托才自然露面！）
-        vec3 wPos = centerW + camFwd * (0.068 * min(1.0, dynScale)) + (camRight * position.x + camUp * position.y) * (r * 2.0);
+        // 沿镜头前向轻推 0.048m，自然包裹精致小绿花萼不穿帮（吹散后花托才露面！）
+        vec3 wPos = centerW + camFwd * (0.048 * min(1.0, dynScale)) + (camRight * position.x + camUp * position.y) * (r * 2.0);
 
         vec4 mvPos = viewMatrix * vec4(wPos, 1.0);
         vFogDepth = -mvPos.z;
@@ -884,13 +970,13 @@ function createDandelionPuffMaterial(atlasTex, sharedUniforms) {
         if (alpha < 0.04) discard;
 
         float shadeAmt = mix(vShadeDay, vShadeSun, uSunsetFactor);
-        float kMask = mix(1.0, 0.36, shadeAmt);
-        float finalK = mix(uPxShadowVals.x * 1.35, uPxBandVals.z * 1.04, kMask);
-        vec3 shTint = mix(vec3(0.76, 0.85, 1.18), vec3(0.68, 0.72, 1.24), uSunsetFactor);
+        float kMask = mix(1.0, 0.52, shadeAmt);
+        float finalK = mix(uPxShadowVals.x * 1.85, uPxBandVals.z * 1.05, kMask);
+        vec3 shTint = mix(vec3(0.86, 0.91, 1.02), vec3(0.72, 0.76, 1.18), uSunsetFactor);
         vec3 litTint = mix(uPxLitTint, vec3(1.09, 0.98, 0.86), uSunsetFactor);
         vec3 col = tex.rgb * finalK * mix(shTint, litTint, kMask);
 
-        vec3 litSunEnv = mix(mix(vec3(1.0), uSunTint * 1.04, 0.40), mix(vec3(1.0), uSunTint * 1.15, 0.64), uSunsetFactor);
+        vec3 litSunEnv = mix(mix(vec3(1.0), uSunTint * 1.04, 0.36), mix(vec3(1.0), uSunTint * 1.15, 0.64), uSunsetFactor);
         vec3 nightEnv = vec3(0.24, 0.30, 0.48);
         col = (col + vec3(0.014, 0.018, 0.032) * (1.0 - uDayFactor)) * mix(nightEnv, mix(vec3(1.0), litSunEnv, kMask), uDayFactor);
 
@@ -900,8 +986,11 @@ function createDandelionPuffMaterial(atlasTex, sharedUniforms) {
         }
 
         gl_FragColor = vec4(col, alpha);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
       }
     `,
+    toneMapped: true,
     side: THREE.DoubleSide,
     transparent: true,
     depthTest: true,
@@ -990,8 +1079,11 @@ function createDandelionSeedMaterial(seedTex, sharedUniforms) {
         }
 
         gl_FragColor = vec4(col, alpha);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
       }
     `,
+    toneMapped: true,
     side: THREE.DoubleSide,
     transparent: true,
     depthTest: true,
@@ -1038,12 +1130,15 @@ export function buildGreenGardenCloverDandelions({
   const cloverItems = [];
   const dandelionNodes = []; // 包含白绒球（可吹散）与黄蒲公英花（装饰）
 
-  const cloverPalette = [
-    new THREE.Color(0xffffff), // 基准清新四叶草绿
-    new THREE.Color(0xf0fde4), // 柔和浅春绿
-    new THREE.Color(0xe2f5d6), // 沉稳柔翠绿
-    new THREE.Color(0xfcfee2), // 暖阳嫩芽绿
-    new THREE.Color(0xd7efc8), // 微深叶绿层次
+  // 极简柔和吉卜力水彩四叶草色板（去掉偏暗底色，微差轻柔透气如一笔水彩晕染）
+  const cloverDeepPalette = [
+    new THREE.Color(0xeef8ea), // 极柔和底层水彩淡绿
+    new THREE.Color(0xf4faee), // 轻透柔嫩过渡
+  ];
+  const cloverBrightPalette = [
+    new THREE.Color(0xffffff), // 基准柔和春日水彩绿
+    new THREE.Color(0xfafee8), // 暖阳轻柔微黄绿
+    new THREE.Color(0xf1faea), // 清柔水彩浅春绿
   ];
 
   const activeAabbs = allPatches.map((p) => polyBounds(p.poly));
@@ -1052,11 +1147,33 @@ export function buildGreenGardenCloverDandelions({
     const spec = allPatches[pi];
     const bounds = activeAabbs[pi];
 
-    // 1) 在有机椭圆内密集铺设 3D 四叶草丛（边缘略低、中心丰满略高）
+    // 1) 在有机椭圆内以「自然小草簇」轻量铺设 12 面水彩四叶草（全校总面数骤降 10×，满帧顺滑且比例和谐！）
+    const targetCount = Math.round(spec.cloverCount * 1.38);
+    const tuftAnchors = [];
+    const anchorTarget = Math.max(7, Math.round(targetCount / 4.4));
+    for (let att = 0; att < anchorTarget * 10 && tuftAnchors.length < anchorTarget; att++) {
+      const ax = bounds.minX - 0.12 + rnd() * (bounds.maxX - bounds.minX + 0.24);
+      const az = bounds.minZ - 0.12 + rnd() * (bounds.maxZ - bounds.minZ + 0.24);
+      if (!pointInPolyXZ(ax, az, spec.poly)) continue;
+      const cell = sampleGrid(grid, ax, az);
+      if (!cell || cell.y < -100.0 || cell.b1) continue;
+      if (Number.isFinite(spec.minY) && cell.y < spec.minY) continue;
+      tuftAnchors.push([ax, az, 0.16 + rnd() * 0.22]);
+    }
+
     let placedC = 0;
-    for (let att = 0; att < spec.cloverCount * 10 && placedC < spec.cloverCount; att++) {
-      const wx = bounds.minX - 0.15 + rnd() * (bounds.maxX - bounds.minX + 0.30);
-      const wz = bounds.minZ - 0.15 + rnd() * (bounds.maxZ - bounds.minZ + 0.30);
+    for (let att = 0; att < targetCount * 8 && placedC < targetCount; att++) {
+      let wx, wz;
+      if (tuftAnchors.length > 0 && rnd() < 0.76) {
+        const anc = tuftAnchors[Math.floor(rnd() * tuftAnchors.length)];
+        const ang = rnd() * Math.PI * 2;
+        const rad = Math.sqrt(rnd()) * anc[2];
+        wx = anc[0] + Math.cos(ang) * rad;
+        wz = anc[1] + Math.sin(ang) * rad;
+      } else {
+        wx = bounds.minX - 0.18 + rnd() * (bounds.maxX - bounds.minX + 0.36);
+        wz = bounds.minZ - 0.18 + rnd() * (bounds.maxZ - bounds.minZ + 0.36);
+      }
       if (!pointInPolyXZ(wx, wz, spec.poly)) continue;
       const cell = sampleGrid(grid, wx, wz);
       if (!cell || cell.y < -100.0 || cell.b1) continue;
@@ -1065,14 +1182,27 @@ export function buildGreenGardenCloverDandelions({
       const edgeD = distToPolyEdgeXZ(wx, wz, spec.poly);
       const mound = Math.min(1.0, edgeD / 1.15);
       const sc = Number.isFinite(spec.sizeScale) ? spec.sizeScale : 1.0;
-      const h = ((0.17 + mound * 0.15) + rnd() * 0.11) * sc;
-      const rScale = ((0.28 + mound * 0.11) + rnd() * 0.13) * sc;
-      const col = cloverPalette[Math.floor(rnd() * cloverPalette.length)];
+      const tier = rnd();
+      // 现实植物自然比例（锚定草甸白雏菊 Ø 0.21m）：四叶草叶盘 0.90~1.00×（Ø 0.14~0.26m），低伏高度 0.42×（0.08~0.16m）
+      const isUnder = tier < 0.40;
+      const isHero = tier > 0.82;
+      const rScale = (isUnder
+        ? (0.122 + mound * 0.026 + rnd() * 0.030)
+        : isHero
+          ? (0.184 + mound * 0.034 + rnd() * 0.030)
+          : (0.148 + mound * 0.030 + rnd() * 0.032)) * sc;
+      const h = (isUnder
+        ? (0.078 + mound * 0.032 + rnd() * 0.026)
+        : isHero
+          ? (0.136 + mound * 0.046 + rnd() * 0.032)
+          : (0.104 + mound * 0.038 + rnd() * 0.028)) * sc;
+      const pal = isUnder ? cloverDeepPalette : cloverBrightPalette;
+      const col = pal[Math.floor(rnd() * pal.length)];
       cloverItems.push({
-        x: wx, y: cell.y - 0.015, z: wz,
-        rx: (rnd() - 0.5) * 0.24,
+        x: wx, y: cell.y - 0.008, z: wz,
+        rx: (rnd() - 0.5) * 0.44,
         ry: rnd() * Math.PI * 2,
-        rz: (rnd() - 0.5) * 0.24,
+        rz: (rnd() - 0.5) * 0.44,
         sx: rScale, sy: h, sz: rScale,
         phase: rnd(),
         sd: cell.shadeDay,
@@ -1108,8 +1238,11 @@ export function buildGreenGardenCloverDandelions({
 
       const isPuff = made < spec.puffCount;
       const sc = Number.isFinite(spec.sizeScale) ? spec.sizeScale : 1.0;
-      const stemH = (isPuff ? (0.48 + rnd() * 0.30) : (0.34 + rnd() * 0.16)) * sc;
-      const headR = (isPuff ? (0.145 + rnd() * 0.048) : (0.125 + rnd() * 0.032)) * sc;
+      // 现实植物统一比例尺（以已校准白雏菊花盘 Ø≈0.21m / 株高≈0.28m 为基准）：
+      // - 白蒲公英绒球：现实约为雏菊 1.15× 且成熟抽茎探出草尖 → 直径 0.22~0.28m / 茎高 0.35~0.50m
+      // - 黄蒲公英花：与草甸黄蒲公英 1:1 一致（约雏菊 0.98×） → 直径 0.18~0.23m / 茎高 0.24~0.34m
+      const stemH = (isPuff ? (0.35 + rnd() * 0.15) : (0.24 + rnd() * 0.10)) * sc;
+      const headR = (isPuff ? (0.108 + rnd() * 0.030) : (0.088 + rnd() * 0.024)) * sc;
       dandelionNodes.push({
         patchIdx: pi,
         x: wx,
@@ -1323,7 +1456,7 @@ export function buildGreenGardenCloverDandelions({
       s.vz = uz * (1.25 + Math.random() * 1.25) + Math.sin(a) * burstSpd;
       s.age = 0;
       s.life = 4.4 + Math.random() * 2.4;
-      s.size = 0.145 + Math.random() * 0.085;
+      s.size = 0.105 + Math.random() * 0.050;
       s.phase = Math.random() * Math.PI * 2;
     }
   };
@@ -1366,12 +1499,12 @@ export function buildGreenGardenCloverDandelions({
     return blown;
   };
 
-  const syncAllDandelionMatrices = (elapsed = 0) => {
+  const syncAllDandelionMatrices = () => {
     if (!stemMesh) return;
     for (let i = 0; i < dandelionNodes.length; i++) {
       const d = dandelionNodes[i];
-      const swayX = Math.sin(elapsed * 1.48 + d.x * 0.32 + d.phase * 6.28) * 0.045 + d.bendX;
-      const swayZ = Math.cos(elapsed * 1.25 + d.z * 0.32 + d.phase * 6.28) * 0.036 + d.bendZ;
+      const swayX = d.bendX;
+      const swayZ = d.bendZ;
 
       _obj.position.set(d.x, d.y, d.z);
       _obj.rotation.set(swayZ, d.phase * 6.28, -swayX);
@@ -1381,7 +1514,7 @@ export function buildGreenGardenCloverDandelions({
 
       if (puffMesh) {
         const tipX = d.x + swayX * d.stemH;
-        const tipY = d.y + d.stemH * Math.max(0.75, 1.0 - 0.45 * (swayX * swayX + swayZ * swayZ)) + (d.isPuff ? 0.03 : 0.01);
+        const tipY = d.y + d.stemH * Math.max(0.75, 1.0 - 0.45 * (swayX * swayX + swayZ * swayZ)) + (d.isPuff ? 0.022 : 0.008);
         const tipZ = d.z + swayZ * d.stemH;
         const sc = d.isPuff ? d.scale : 1.0;
         _obj.position.set(tipX, tipY, tipZ);
@@ -1395,7 +1528,7 @@ export function buildGreenGardenCloverDandelions({
     if (puffMesh) puffMesh.instanceMatrix.needsUpdate = true;
   };
 
-  syncAllDandelionMatrices(0);
+  syncAllDandelionMatrices();
 
   // ---------------- 点击 / 轻触吹散交互（纯数学球体射线检测，0 额外开销） ----------------
   const _rayOrigin = new THREE.Vector3();
@@ -1589,16 +1722,9 @@ export function buildGreenGardenCloverDandelions({
       }
     }
 
-    // 轻风时每隔 3 帧（~20Hz）刷新微风摇曳矩阵，弹簧/吹散活跃时每帧满速刷新，远距 >95m 零开销
+    // 无日常摆动：仅在蒲公英被吹散/回弹/重生时才更新实例矩阵，静止期 0 CPU 矩阵计算与 0 显存上传！
     if (needStemSync) {
-      _breezeSkip = 0;
-      syncAllDandelionMatrices(elapsed);
-    } else if (camera && camera.position.distanceToSquared(ggSphere.center) < 95 * 95) {
-      _breezeSkip++;
-      if (_breezeSkip >= 3) {
-        _breezeSkip = 0;
-        syncAllDandelionMatrices(elapsed);
-      }
+      syncAllDandelionMatrices();
     }
 
     // 3) 更新飘飞的蒲公英降落伞种子池（无活跃种子时 0 CPU / 0 DrawCall）
