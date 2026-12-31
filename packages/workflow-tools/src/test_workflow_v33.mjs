@@ -1020,6 +1020,34 @@ export function buildPlainBox() {
     `exp=${t45Exp.code} chk=${t45Chk.code}`
   );
 
+  // T46: v1.6.1 auditCorridorParallelism catches 1.5°–9.0° OSM facade/road/fence wedges & passes 0.0° master-axis alignment
+  const { auditCorridorParallelism } = await import(pathToFileURL(path.join(TOOLS_DIR, 'spatial_logic_rules.mjs')).href);
+  const skewRes = auditCorridorParallelism({
+    roads: [{ id: 'rd_east', pts: [[0, 0], [0, 120]] }],
+    buildings: [{
+      id: 'bldg_skew',
+      name: 'SkewHall',
+      // 3.5° clockwise skew relative to rd_east (X=0): over 60m produces ~3.66m wedge!
+      polyPts: [[-10, 20], [-6.33, 80], [-26.3, 81.2], [-30, 21.2]],
+    }],
+    campusBoundary: [[16, -20], [22.3, 140], [-80, 140], [-80, -20]], // ~2.25° skew relative to rd_east
+    outsideRoads: [{ id: 'out_art', p: [[32, -10], [38.5, 130]] }],   // ~2.66° skew relative to rd_east
+  });
+  const alignedRes = auditCorridorParallelism({
+    roads: [{ id: 'rd_east', pts: [[0, 0], [0, 120]] }],
+    buildings: [{ id: 'bldg_ok', name: 'AlignedHall', polyPts: [[-10, 20], [-10, 80], [-30, 80], [-30, 20]] }],
+    campusBoundary: [[18, -20], [18, 140], [-80, 140], [-80, -20]],
+    outsideRoads: [{ id: 'out_art', p: [[36, -10], [36, 130]] }],
+  });
+  const hasFacadeWedge = skewRes.warnings.some((w) => w.code === 'CORRIDOR_FACADE_ROAD_WEDGE');
+  const hasFenceWedge = skewRes.warnings.some((w) => w.code === 'CORRIDOR_BOUNDARY_ROAD_WEDGE');
+  const hasRoadWedge = skewRes.warnings.some((w) => w.code === 'CORRIDOR_ROAD_PAIR_WEDGE');
+  assertCase(
+    'T46 v1.6.1 auditCorridorParallelism catches skewed facade/fence/road wedges & passes 0° master-axis aligned layout',
+    hasFacadeWedge && hasFenceWedge && hasRoadWedge && skewRes.masterAxes.length >= 1 && alignedRes.warnings.length === 0,
+    `facade=${hasFacadeWedge} fence=${hasFenceWedge} road=${hasRoadWedge} alignedWarn=${alignedRes.warnings.length}`
+  );
+
   console.log(`\nWORKFLOW_V50_SELFTEST_SUMMARY: PASSED=${passed}, FAILED=${failed}`);
   process.exitCode = failed === 0 ? 0 : 1;
 } finally {

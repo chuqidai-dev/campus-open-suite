@@ -25,7 +25,7 @@ If archived local reference panoramas exist in your gitignored `raw_assets/<id>/
 ### 2. Plan-Reading Grammar (5 Layers)
 Decompose every site plan into 5 distinct layers:
 1. **Figure-Ground & Open Space**: Distinguish **positive civic voids** (gathering squares, ceremonial lawns meant to stay OPEN for sightlines and events) from **structured circulation** and **framed edges**. Never drop isolated benches, tree-pits, or flowerbed boxes in the middle of an open ceremonial square unless confirmed in photos.
-2. **Axis, Symmetry & Nodes**: Locate the primary architectural datum (e.g., portico center + azimuth angle). Derive paired lawns, allees, wing plazas, and bollards symmetrically from that **single center constant** — never eyeball left/right coordinates separately.
+2. **Axis, Symmetry, Nodes & 4-Line Master-Axis Parallel Lock**: Locate the primary architectural datum (portico center + dominant block azimuth `θ_master` reported by `auditCorridorParallelism` in `logic_gate.mjs`). Never carry over `1.5°–9.0°` OSM crowd-traced skew between adjacent roads, long building facades (plus attached stair towers/porticoes), courtyard slab edges, campus boundary fences, or adjacent outer arterials — lock all 4 parallel lines to the single `θ_master` and derive paired lawns, courtyard slabs, allees, and bollards parametrically from that axis instead of hand-typing slightly trapezoidal corners.
 3. **Hardscape Material Hierarchy**:
    - Use **one unified muted paving family** for civic plazas, ceremonial walks, wing forecourts, and **light-concrete crescent drop-off/parking bays** (subtle low-contrast joints — never stark white bathroom-grid tiles!).
    - Reserve **dark asphalt** strictly for through vehicular arterial roads.
@@ -37,6 +37,7 @@ Decompose every site plan into 5 distinct layers:
    - **Structure first**: Continuous canopy *allees* (列植行道树, e.g., tall rhythmic palms or ginkgos along ceremonial axes) and dense mature framing groves wrapping outer plaza edges for spatial enclosure (围合感).
    - **Massing second**: Low continuous clipped hedges (`BoxGeometry + CAMPUS_HEDGE_MAT`, `receiveShadow=false`) hugging lawn borders, pedestals, and building bases. **Never scatter lone meatball shrub clusters randomly across open grass.**
    - **Accent third**: Formal parterre flowerbeds (`placeFormalFlowerBed`) strictly at confirmed ceremonial thresholds, gates, or monument bases — never slapped awkwardly sideways on plain plaza edges.
+   - **Evidence-Only Signature Species Lock**: Never default to planting `weeping_willow`, `bamboo`, `palm`, or `oil_pine` simply because there is a lake or garden — ONLY plant signature species after verifying in real ground/street-view/aerial photos that those exact species exist there; otherwise default to regular regional broadleaf trees (`huai`/`ginkgo`/`sycamore`) and standard evergreen shrubs.
    - **Clear Vistas**: Add `vistaClearZones` over open ceremonial plazas and drop-off drives (`add_whitebox_exclude.mjs --vista=...`) so auto-generated `SAT_TREES` do not punch holes through sunlit gathering space.
 
 ### 3. Human-Scale Details (Verify Against Ground Panorama)
@@ -47,7 +48,7 @@ Decompose every site plan into 5 distinct layers:
 ### 4. Mandatory Verification Matrix & Fast 1-Pass Road-XRay Triage
 Never sign off a landscape refinement until you visually inspect **3 pairs** side by side:
 1. `[Winter Satellite Crop | 3D Top-Down]` → geometry, symmetry, zero stubs, zero stray trees inside open plazas.
-2. `[Real Aerial Panorama | 3D 3/4 Oblique]` → paving color/tone unity, crescent drive continuity, canopy enclosure, openness of ceremonial plaza.
+2. `[Real Aerial Panorama | 3D 3/4 Oblique]` → paving color/tone unity, crescent drive continuity, canopy enclosure, openness of ceremonial plaza, **and 45° along-street 4-line parallelism check (`facade ↔ courtyard edge ↔ carriageway ↔ fence/outer road` zero tapering wedges)**.
 3. `[Real Ground Panorama | 3D Eye-Level]` → pedestal/hedge/tree silhouette, human scale, curb & seam cleanliness.
 
 **Fast 1-Pass Road-XRay Triage (Never Whack-a-Mole One Defect Per Round)**:

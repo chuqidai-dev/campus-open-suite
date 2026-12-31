@@ -17,7 +17,7 @@
 
 ### 固定 5 步
 1. **真北底图锁 + 90° 宏观前置闸**：获取冬季无叶卫星图或官方总平（**禁自产 `*-minimap-base.jpg`**）→ `basemap-gate --init-lock`（误差 `<2m` 后用户 `--approve`）→ 跑 `ortho-gate --campus=<id>` 生成 `specs/ortho_macro_receipt.json`（量化拦截裸白压深地、误黑压亮坪与边缘错位）。
-2. **一次清旧防重影**：动坐标前按框 `grep` 清理旧 OSM 路/步径/草坪/树/绿篱，先清零再重建。
+2. **一次清旧防重影 + 区块主轴锁平行**：动坐标前按框 `grep` 清理旧 OSM 路/步径/草坪/树/绿篱，先清零再重建；同步跑 `logic_gate` 中的 `auditCorridorParallelism` 检出 `1.5°–9.0°` 歪斜楔形（`CORRIDOR_FACADE_ROAD_WEDGE` / `CORRIDOR_BOUNDARY_ROAD_WEDGE` / `CORRIDOR_ROAD_PAIR_WEDGE`），先将本区块道路、建筑长立面、围墙及外围主干道一次锁死到同一基准轴 `θ_master`，再由该轴等距派生合院与花坛。
 3. **编译器级零压路 & 零伸出**：
    - 全校道路/步径复用 `campus-base-world.js`（已内置 `createRoadClearanceIndex` + `buildBooleanFilletedFootwayNetwork({ roadClearance, roadStopAt:'asphalt' })` 12 步二分齐口裁切，步道不会再伸入机动车道）；
    - 任何自定义步径/建筑/门廊/街具必调用 `zones/campus-clearance-guard.js`（`clipPolylineToRoadEdge` / `retreatBoxOutsideRoad` / `isPropClearOfRoad`），物理上杜绝盖路与伸出断桩；
@@ -52,4 +52,4 @@
    - 若涉及共享水体/材质/光照/`main.js`，必跑 `golden-gate` 锁死 6 镜视觉与 60Hz 水面倒影零退化。
 5. **同机位对照板 + 甲方 5 问独立 `flash` 盲审**：
    - `verify_shot --plate --with-struct-audit --zone-box=...` 输出多角度实拍×3D 并排对照板 + 90° 俯拍 + 隐蔽角；
-   - 独立 `Model="flash"` 逐条硬审 5 问（小图剪影认得清 / 穹顶开间不胖碎 / 入口牌匾气势足 / 落地 1m 材质吻合 / 无发紫发灰碎网格），第 3 轮未收敛立即熔断回查上游。
+   - 独立 `Model="flash"` 逐条硬审 5 问（小图剪影认得清 / 穹顶开间不胖碎 / 入口牌匾气势足 / 落地 1m 材质吻合 / 无发紫发灰碎网格）+**顺街 45° 视角四线平行核验**（建筑立面 ↔ 合院边 ↔ 车行道 ↔ 围墙/外路 0 楔形挤偏），第 3 轮未收敛立即熔断回查上游。

@@ -1296,3 +1296,196 @@ export function auditDoorsAndPlazaOverlap({
   }
   return { errors };
 }
+
+/**
+ * 16) 区块主轴与平行度楔形偏斜审计（CORRIDOR_FACADE_ROAD_WEDGE / CORRIDOR_BOUNDARY_ROAD_WEDGE / CORRIDOR_ROAD_PAIR_WEDGE）
+ *
+ * 自动捕获 OSM 描边与折线化简导致的 1.5°–9.0°“似平行实歪斜”长楔形错位，并输出主导正交基准轴 masterAxes[]。
+ */
+export function auditCorridorParallelism({
+  roads = [],
+  buildings = [],
+  campusBoundary = [],
+  outsideRoads = [],
+  box = null,
+  minRoadLen = 28,
+  minBldgEdgeLen = 18,
+  minBoundaryLen = 35,
+  maxDistM = 34,
+  minOverlapM = 14,
+  minDriftDeg = 1.5,
+  maxDriftDeg = 9.0,
+} = {}) {
+  const warnings = [];
+  const inBox = (ax, az, bx, bz) => {
+    if (!Array.isArray(box) || box.length !== 4) return true;
+    const [x0, z0, x1, z1] = box;
+    const mx = (ax + bx) * 0.5, mz = (az + bz) * 0.5;
+    const pad = 25;
+    return (
+      (ax >= x0 - pad && ax <= x1 + pad && az >= z0 - pad && az <= z1 + pad) ||
+      (bx >= x0 - pad && bx <= x1 + pad && bz >= z0 - pad && bz <= z1 + pad) ||
+      (mx >= x0 - pad && mx <= x1 + pad && mz >= z0 - pad && mz <= z1 + pad)
+    );
+  };
+  const normDeg180 = (dx, dz) => (((Math.atan2(dx, dz) * 180) / Math.PI) % 180 + 180) % 180;
+  const angleDiff180 = (a, b) => {
+    let d = Math.abs(a - b);
+    return d > 90 ? 180 - d : d;
+  };
+  const makeSeg = (kind, id, label, ax, az, bx, bz) => {
+    const dx = bx - ax, dz = bz - az;
+    const len = Math.hypot(dx, dz);
+    if (len < 1e-4) return null;
+    return { kind, id, label: label || id, ax, az, bx, bz, len, ux: dx / len, uz: dz / len, deg180: normDeg180(dx, dz) };
+  };
+
+  const roadSegs = [];
+  for (let ri = 0; ri < roads.length; ri++) {
+    const r = roads[ri];
+    const pts = r?.pts || r?.sampled || [];
+    const rid = r?.id || `road_${ri}`;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i], b = pts[i + 1];
+      if (!a || !b || !inBox(a[0], a[1], b[0], b[1])) continue;
+      const seg = makeSeg('road', rid, r?.name || rid, a[0], a[1], b[0], b[1]);
+      if (seg && seg.len >= minRoadLen) roadSegs.push(seg);
+    }
+  }
+
+  const bldgSegs = [];
+  for (let bi = 0; bi < buildings.length; bi++) {
+    const b = buildings[bi];
+    const pts = b?.polyPts || b?.poly || b?.pts || [];
+    const bid = b?.id || `bldg_${bi}`;
+    const bname = b?.name && b.name !== bid ? `${bid}(${b.name})` : bid;
+    if (pts.length < 3) continue;
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i], c = pts[(i + 1) % pts.length];
+      if (!a || !c || !inBox(a[0], a[1], c[0], c[1])) continue;
+      const seg = makeSeg('building', bid, bname, a[0], a[1], c[0], c[1]);
+      if (seg && seg.len >= minBldgEdgeLen) bldgSegs.push(seg);
+    }
+  }
+
+  const fenceSegs = [];
+  if (Array.isArray(campusBoundary) && campusBoundary.length >= 3) {
+    for (let i = 0; i < campusBoundary.length; i++) {
+      const a = campusBoundary[i], c = campusBoundary[(i + 1) % campusBoundary.length];
+      if (!a || !c || !inBox(a[0], a[1], c[0], c[1])) continue;
+      const seg = makeSeg('boundary', `fence_${i}`, `campusBoundary[${i}]`, a[0], a[1], c[0], c[1]);
+      if (seg && seg.len >= minBoundaryLen) fenceSegs.push(seg);
+    }
+  }
+
+  const outRoadSegs = [];
+  for (let oi = 0; oi < outsideRoads.length; oi++) {
+    const r = outsideRoads[oi];
+    const pts = r?.p || r?.pts || [];
+    const oid = r?.id || `outsideRoad_${oi}`;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i], b = pts[i + 1];
+      if (!a || !b || !inBox(a[0], a[1], b[0], b[1])) continue;
+      const seg = makeSeg('outside_road', oid, oid, a[0], a[1], b[0], b[1]);
+      if (seg && seg.len >= minRoadLen) outRoadSegs.push(seg);
+    }
+  }
+
+  const bins = new Float64Array(45);
+  const binSum = new Float64Array(45);
+  for (const s of [...roadSegs, ...bldgSegs]) {
+    const d90 = s.deg180 >= 90 ? s.deg180 - 90 : s.deg180;
+    const bi = Math.min(44, Math.floor(d90 / 2));
+    bins[bi] += s.len;
+    binSum[bi] += d90 * s.len;
+  }
+  const masterAxes = [];
+  for (let i = 0; i < 45; i++) {
+    if (bins[i] < 25) continue;
+    const prev = bins[(i + 44) % 45], next = bins[(i + 1) % 45];
+    if (bins[i] >= prev && bins[i] >= next) {
+      const wTot = bins[i] + prev * 0.5 + next * 0.5;
+      const meanDeg = binSum[i] / bins[i];
+      masterAxes.push({ thetaDeg: +meanDeg.toFixed(2), perpDeg: +(meanDeg + 90).toFixed(2), weightM: +wTot.toFixed(1) });
+    }
+  }
+  masterAxes.sort((a, b) => b.weightM - a.weightM);
+
+  const evalPair = (a, b, distLimit, ovLimit, minWedgeM) => {
+    const diff = angleDiff180(a.deg180, b.deg180);
+    if (diff < minDriftDeg || diff > maxDriftDeg) return null;
+    const nx = a.uz, nz = -a.ux;
+    const t0 = (b.ax - a.ax) * a.ux + (b.az - a.az) * a.uz;
+    const t1 = (b.bx - a.ax) * a.ux + (b.bz - a.az) * a.uz;
+    const p0 = (b.ax - a.ax) * nx + (b.az - a.az) * nz;
+    const p1 = (b.bx - a.ax) * nx + (b.bz - a.az) * nz;
+    const tLo = Math.max(0, Math.min(t0, t1));
+    const tHi = Math.min(a.len, Math.max(t0, t1));
+    const ov = tHi - tLo;
+    if (ov < ovLimit) return null;
+    const tMid = (tLo + tHi) * 0.5;
+    const denom = Math.abs(t1 - t0) > 1e-4 ? (t1 - t0) : 1;
+    const frac = Math.max(0, Math.min(1, (tMid - t0) / denom));
+    const sepM = Math.abs(p0 + (p1 - p0) * frac);
+    if (sepM > distLimit || sepM < 1.5) return null;
+    const wedgeM = ov * Math.sin((diff * Math.PI) / 180);
+    if (wedgeM < minWedgeM) return null;
+    return {
+      diffDeg: +diff.toFixed(2),
+      sepM: +sepM.toFixed(1),
+      overlapM: +ov.toFixed(1),
+      wedgeM: +wedgeM.toFixed(2),
+      mx: +(a.ax + a.ux * tMid).toFixed(1),
+      mz: +(a.az + a.uz * tMid).toFixed(1),
+    };
+  };
+
+  const bestByPair = new Map();
+  const record = (code, key, item) => {
+    const prev = bestByPair.get(key);
+    if (!prev || item.wedgeM > prev.wedgeM) bestByPair.set(key, { code, ...item });
+  };
+
+  for (const bs of bldgSegs) {
+    for (const rs of roadSegs) {
+      const m = evalPair(rs, bs, maxDistM, minOverlapM, 0.75);
+      if (!m) continue;
+      record('CORRIDOR_FACADE_ROAD_WEDGE', `BR:${bs.id}|${rs.id}`, {
+        id: `${bs.id}×${rs.id}`,
+        ...m,
+        detail: `建筑 ${bs.label} (${bs.deg180.toFixed(1)}°) 与相邻道路 ${rs.label} (${rs.deg180.toFixed(1)}°) 存在 ${m.diffDeg}° 平行偏斜（重迭 ${m.overlapM}m / 间距 ${m.sepM}m / 楔形挤差 ${m.wedgeM}m @ (${m.mx},${m.mz})），开工前请锁死同一区块基准轴！`,
+      });
+    }
+  }
+  for (const fs of fenceSegs) {
+    for (const rs of roadSegs) {
+      const m = evalPair(rs, fs, maxDistM, Math.max(24, minOverlapM), 1.0);
+      if (!m) continue;
+      record('CORRIDOR_BOUNDARY_ROAD_WEDGE', `FR:${fs.id}|${rs.id}`, {
+        id: `${fs.id}×${rs.id}`,
+        ...m,
+        detail: `校园围墙 ${fs.label} (${fs.deg180.toFixed(1)}°) 与相邻道路 ${rs.label} (${rs.deg180.toFixed(1)}°) 存在 ${m.diffDeg}° 平行偏斜（重迭 ${m.overlapM}m / 间距 ${m.sepM}m / 楔形挤差 ${m.wedgeM}m @ (${m.mx},${m.mz})），请补插围墙平行锚点消除长楔形绿带！`,
+      });
+    }
+  }
+  const allParRoads = [...roadSegs, ...outRoadSegs];
+  for (let i = 0; i < roadSegs.length; i++) {
+    for (let j = i + 1; j < allParRoads.length; j++) {
+      const a = roadSegs[i], b = allParRoads[j];
+      if (a.id === b.id) continue;
+      const m = evalPair(a, b, 46, 28, 1.2);
+      if (!m) continue;
+      record('CORRIDOR_ROAD_PAIR_WEDGE', `RR:${a.id}|${b.id}`, {
+        id: `${a.id}×${b.id}`,
+        ...m,
+        detail: `平行道路 ${a.label} (${a.deg180.toFixed(1)}°) 与 ${b.label} (${b.deg180.toFixed(1)}°) 存在 ${m.diffDeg}° 平行偏斜（重迭 ${m.overlapM}m / 间距 ${m.sepM}m / 楔形挤差 ${m.wedgeM}m @ (${m.mx},${m.mz})），请对齐同一平行轴！`,
+      });
+    }
+  }
+
+  for (const w of bestByPair.values()) {
+    warnings.push({ code: w.code, id: w.id, detail: w.detail, diffDeg: w.diffDeg, sepM: w.sepM, overlapM: w.overlapM, wedgeM: w.wedgeM, mx: w.mx, mz: w.mz });
+  }
+  warnings.sort((a, b) => b.wedgeM - a.wedgeM);
+  return { warnings, masterAxes: masterAxes.slice(0, 3) };
+}

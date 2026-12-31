@@ -23,9 +23,9 @@ Use this skill whenever creating a new 3D campus map, upgrading an existing camp
 > - [`references/interior_and_cocreation_paradigm.md`](./references/interior_and_cocreation_paradigm.md) (multi-floor 1:1 interiors, LRU caching, same-pose photo critique & git-worktree AI co-creation sandbox)
 
 ## Absolute Non-Negotiable Redlines
-1. **Two-Step Sequence Lock (`① Build Foundation Base → ② Sculpt Landmarks`)**:
-   - NEVER jump into L1 facade carving or furniture scattering on an unaligned, dangling-road, or unapproved campus base. Lock the basemap (`<2m`), clean old ghosts, align road/court axes, enforce `≤5.0m` building accessibility, and compile clean lawns BEFORE sculpting landmarks.
-   - If you discover skewed foundations, dead-end stubs, or overlapping ghost meshes while sculpting a building, STOP and fix the foundation base first.
+1. **Two-Step Sequence Lock (`① Build Foundation Base → ② Sculpt Landmarks`) + Master-Axis Parallel Lock**:
+   - NEVER jump into L1 facade carving or furniture scattering on an unaligned, dangling-road, or unapproved campus base. Lock the basemap (`<2m`), clean old ghosts, **run `auditCorridorParallelism` (`logic_gate.mjs`) to eliminate `1.5°–9.0°` OSM skew across roads, long building facades, courtyard edges, and boundary fences**, enforce `≤5.0m` building accessibility, and compile clean lawns BEFORE sculpting landmarks.
+   - If you discover skewed foundations, wedge-pinched corridors, dead-end stubs, or overlapping ghost meshes while sculpting a building, STOP and fix the foundation base first.
 2. **Official Plan × Multi-Season Satellite Base Lock — NEVER Hallucinate Coordinates**:
    - Every map MUST pass an approved external basemap lock (`basemap_lock.json`, `<1.5–2.0m` error; self-generated `*-minimap-base.*` files are rejected!) AND either:
      - **Small/medium sites**: `specs/site-plan.svg` compiled via `compile-site --overlay=<basemap> --min-align=0.70 --min-hardscape-iou=0.65` (generates `site_overlay_lock.json` with `sha256` hash lock); OR

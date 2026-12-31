@@ -29,6 +29,7 @@ import {
   auditBridgeDryLandOverhang,
   auditBenchesAlignment,
   auditDoorsAndPlazaOverlap,
+  auditCorridorParallelism,
 } from './spatial_logic_rules.mjs';
 
 const argv = process.argv.slice(2);
@@ -247,6 +248,15 @@ async function runGate2AStatic(mapId) {
       internalDrives: plan.internalDrives || [],
     });
     for (const e of (dpRes?.errors || [])) errors.push(`${e.code}:${e.id}:${e.detail}`);
+  }
+  // v5.1 Corridor Parallelism & Master-Axis Wedge Audit (warns on 1.5°–9.0° OSM skew between roads, facades & fences)
+  if ((plan.roads?.length || 0) > 0 && (bldgList.length > 0 || (plan.campusBoundary?.length || 0) >= 3)) {
+    const parRes = auditCorridorParallelism({
+      roads: plan.roads || [],
+      buildings: bldgList,
+      campusBoundary: plan.campusBoundary || plan.redlinePoly || [],
+    });
+    for (const w of (parRes?.warnings || [])) warnings.push(`${w.code}:${w.id}:${w.detail}`);
   }
 
   for (const dk of (plan.decks || [])) {
