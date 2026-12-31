@@ -4,6 +4,8 @@ import { sampleSatBiome } from './campus-sat-ground.js';
 import {
   makeOrganicClumpPoly,
   buildGreenGardenCloverDandelions,
+  createCloverDandelionSharedMaterials,
+  createCloverDandelionWarmupMeshes,
 } from './campus-clover-dandelions.js';
 
 /**
@@ -33,6 +35,18 @@ const ACTIVE_CHUNK_RADIUS = 112.0; // > 84m grass shader fade-out, zero popping
 const EVICT_CHUNK_RADIUS = 176.0;
 const MAX_CACHED_CHUNKS = 64;
 const SHADOW_MARGIN = 26.0;
+
+// 全校通用 96m×96m 动态景观分块参数（为全部 860+ 高校及大校非硬编码绿地流式补齐花簇/四叶草/蒲公英/花瓣雨/落叶雨，离开自动休眠与 LRU 回收）
+const DYNAMIC_SCENIC_SIZE = 96.0;
+const DYNAMIC_SCENIC_ACTIVE_R = 138.0;
+const DYNAMIC_SCENIC_EVICT_R = 224.0;
+const MAX_CACHED_DYNAMIC_SCENIC = 14;
+const DYNAMIC_FLOWER_PALETTES = [
+  [0, 1, 4, 7, 3], // 白雏菊 + 矢车菊蓝 + 双小白星 + 淡粉小花 + 金黄蒲公英
+  [7, 0, 2, 4, 1], // 淡粉花境 + 白雏菊 + 丁香紫 + 矢车菊蓝
+  [0, 3, 7, 4, 2], // 阳光蒲公英 + 淡粉 + 白雏菊 + 薰衣草紫
+  [0, 1, 2, 3, 4], // 清新蓝紫野雏菊 + 金黄蒲公英
+];
 
 const SKIP_ALL_RE = /PikminFlora|UniversalFlora|SkyDome|SkySphere|Cloud|StarField|SunDisc|MoonDisc|ClickMoveRing|Waterfowl|Bird|Koi|Reflection|Foam|Ripple|Caustic|GrassTufts|PetalRain|FallingLeaves|SnowParticle|PlayerRoot|RemotePlayer|Pedestrian/i;
 const TREE_OBJ_RE = /^(?:wc_|Hangzhou_CozyVeg_|Shahe_.*Tree|Shahe_Cypress|Shahe_CentennialCedar|Campus_T3ssel8r_LushShrubs)/i;
@@ -101,13 +115,20 @@ function chunkKey(cx, cz) {
 }
 
 function isWaterMaterialOrName(obj, name) {
-  if (/Water|Pool|Pond|Lake|Canal|River/i.test(name)) return true;
+  if (obj && obj.userData && (obj.userData.isWater || obj.userData._isWater)) return true;
   const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
   for (let i = 0; i < mats.length; i++) {
     const m = mats[i];
     if (!m) continue;
     if (m.userData && (m.userData._isWater || m.userData.isWater)) return true;
     if (m.uniforms && (m.uniforms.uWaterColor || m.uniforms.uShallowColor || m.uniforms.uDepthTex)) return true;
+  }
+  if (name && !/(?:BasePlate|OutsideContextGround|OrganicLawns|EnclavePlates|PondIslands|WaterBank|Revetment|Road|Sidewalk|Footway|Curb|Apron|Bridge|Wall|Building|Bldg)/i.test(name)) {
+    // 去掉校园前缀（如 Westlake_）再按水体后缀词匹配，彻底避免 Westlake_CampusBasePlate 等校名含 Lake/River/Water 误判为水面！
+    const suffix = name.includes('_') ? name.slice(name.indexOf('_') + 1) : name;
+    if (/(?:^|_)(?:Water|OutsideWater|WaterBody|WaterBodies|WaterSurface|Pool|Pond|Lake|Canal|River|Stream|Moat)(?:$|_|Mesh|Surface|\d)/i.test(suffix)) {
+      return true;
+    }
   }
   return false;
 }
@@ -116,6 +137,7 @@ function buildTriangleSpatialBins(obj, ranges, padMargin) {
   const geo = obj.geometry;
   const posAttr = geo.attributes.position;
   const idxAttr = geo.index;
+  if (!posAttr || !posAttr.array || (idxAttr && !idxAttr.array)) return null;
   const worldMat = obj.matrixWorld;
   const vA = new THREE.Vector3();
   const vB = new THREE.Vector3();
@@ -243,7 +265,12 @@ function classifyUniversalScene(scene, isHiddenInHierarchy, hasAncestorMatching)
         const isUnifiedCozy = /^wc_|^Hangzhou_CozyVeg_/i.test(name) ||
           (ud.campusGeneratedTree && !isCanopy && !/Pit|Soil|Curb|Trunk/i.test(name));
         const nameBlossom = BLOSSOM_NAME_RE.test(name);
+        const nameShrub = /shrub/i.test(name);
         const hasInstCol = !!obj.instanceColor;
+        const palAttrRaw = geo.getAttribute('aPalette');
+        const palAttr = (palAttrRaw && palAttrRaw.isInstancedBufferAttribute && palAttrRaw.count >= obj.count)
+          ? palAttrRaw
+          : null;
 
         for (let i = 0; i < obj.count; i++) {
           obj.getMatrixAt(i, instMat);
@@ -253,12 +280,14 @@ function classifyUniversalScene(scene, isHiddenInHierarchy, hasAncestorMatching)
           const yBot = Math.max(0.0, tmpP.y + geoMinY * sy);
           const yTop = Math.max(yBot + 0.5, tmpP.y + geoMaxY * sy);
           const rEst = geoHalfXZ * Math.max(Math.abs(tmpS.x), Math.abs(tmpS.z));
-          let isBlossom = nameBlossom;
+          const palId = palAttr ? Math.round(palAttr.getX(i)) : -1;
+          const isShrub = nameShrub || yTop < 2.55;
+          let isBlossom = nameBlossom || palId === 5;
           if (!isBlossom && hasInstCol) {
             obj.getColorAt(i, tmpCol);
             if (tmpCol.r > 0.72 && tmpCol.r > tmpCol.g + 0.09 && tmpCol.b > 0.45) isBlossom = true;
           }
-          const rec = { x: tmpP.x, y: tmpP.y, z: tmpP.z, yBot, yTop, rEst, isCanopy, isUnifiedCozy, isBlossom };
+          const rec = { x: tmpP.x, y: tmpP.y, z: tmpP.z, yBot, yTop, rEst, isCanopy, isUnifiedCozy, isBlossom, isShrub, palId };
           trees.push(rec);
           pushCell(treesByCell, rec.x, rec.z, rec);
         }
@@ -468,6 +497,32 @@ function rasterizeRegionGrid(classified, bounds, opts = {}) {
     const geo = obj.geometry;
     const posAttr = geo.attributes.position;
     const idxAttr = geo.index;
+    if (!posAttr || !posAttr.array || (idxAttr && !idxAttr.array)) {
+      if (mode === 1 && entry.worldBox) {
+        const wb = entry.worldBox;
+        const spanX = wb.max.x - wb.min.x;
+        const spanZ = wb.max.z - wb.min.z;
+        // 仅对紧凑独立建筑体（<= 42m）回退 AABB 禁植，避免跨区大合批框把大片草坪整块遮空
+        if (spanX <= 42 && spanZ <= 42 && wb.max.x >= minX && wb.min.x <= maxX && wb.max.z >= minZ && wb.min.z <= maxZ) {
+          const ix0 = Math.max(0, Math.floor((wb.min.x - minX) / cell));
+          const ix1 = Math.min(gridW - 1, Math.floor((wb.max.x - minX) / cell));
+          const iz0 = Math.max(0, Math.floor((wb.min.z - minZ) / cell));
+          const iz1 = Math.min(gridH - 1, Math.floor((wb.max.z - minZ) / cell));
+          const belowTol = entry.isWaterNamed ? 0.14 : 0.012;
+          for (let iz = iz0; iz <= iz1; iz++) {
+            const rowOff = iz * gridW;
+            for (let ix = ix0; ix <= ix1; ix++) {
+              const idx = rowOff + ix;
+              const ly = lawnY[idx];
+              if (ly > -100.0 && wb.max.y >= ly - belowTol && wb.min.y <= ly + 2.35) {
+                blocked[idx] = 1;
+              }
+            }
+          }
+        }
+      }
+      return;
+    }
     const castShadowFlag = !!obj.castShadow;
 
     // 优先使用预分桶三角形索引，极速跳过无关区域的数万三角形
@@ -748,12 +803,15 @@ function buildScenicAccentSpot({
   sharedFlowerMat,
   sharedPetalMat,
   sharedLeafMat,
+  sharedCloverMats = null,
   geometries,
   materials,
   textures,
   canvas,
   helpers,
   cloverExclusionPolys,
+  excludeRegions = [],
+  cloverOwnerKey = null,
   isMobile = false,
 }) {
   const {
@@ -764,6 +822,23 @@ function buildScenicAccentSpot({
     pointInPolyXZ,
     distToPolyEdgeXZ,
   } = helpers;
+
+  const isExcludedAccentPt = (wx, wz) => {
+    for (let i = 0; i < excludeRegions.length; i++) {
+      const r = excludeRegions[i];
+      if (!r) continue;
+      if (r.type === 'circle') {
+        const dx = wx - r.cx;
+        const dz = wz - r.cz;
+        const d2 = dx * dx + dz * dz;
+        const rMin = r.rMin || 0;
+        if (d2 >= rMin * rMin && d2 <= r.rMax * r.rMax) return true;
+      } else if (wx >= r.minX && wx <= r.maxX && wz >= r.minZ && wz <= r.maxZ) {
+        return true;
+      }
+    }
+    return false;
+  };
 
   const grid = rasterizeRegionGrid(classified, spot.bounds, {
     cell: isMobile ? 1.0 : 0.72,
@@ -786,7 +861,7 @@ function buildScenicAccentSpot({
 
   const stats = { flowerSprites: 0, flowerClusters: 0, clovers: 0, dandelionPuffs: 0, dandelionYellows: 0, petals: 0, leaves: 0 };
 
-  // 收集该景观点范围内的实存大树（用于贴树冠飘花瓣/落叶，绝不空降建筑顶部）
+  // 收集该景观点范围内的实存大树与花境灌木（用于贴树冠飘花瓣/落叶，绝不空降建筑顶部）
   const spotTrees = [];
   const tcx0 = Math.floor(b.minX / CHUNK_SIZE);
   const tcx1 = Math.floor(b.maxX / CHUNK_SIZE);
@@ -798,8 +873,11 @@ function buildScenicAccentSpot({
       if (!list) continue;
       for (let i = 0; i < list.length; i++) {
         const tr = list[i];
-        if (tr.x >= b.minX + 2 && tr.x <= b.maxX - 2 && tr.z >= b.minZ + 2 && tr.z <= b.maxZ - 2 && tr.yTop >= 2.8) {
-          spotTrees.push(tr);
+        if (tr.x >= b.minX + 2 && tr.x <= b.maxX - 2 && tr.z >= b.minZ + 2 && tr.z <= b.maxZ - 2) {
+          if (isExcludedAccentPt(tr.x, tr.z)) continue;
+          if (tr.yTop >= 2.8 || (tr.isBlossom && tr.yTop >= 0.8)) {
+            spotTrees.push(tr);
+          }
         }
       }
     }
@@ -839,21 +917,30 @@ function buildScenicAccentSpot({
       return ratio + shadePref * 0.25;
     };
 
+    const ggSpec = helpers.GREEN_GARDEN_FLORA_SPEC;
+    const ggDand = ggSpec.dandelion;
+    const ggClus = ggSpec.universalCluster;
+
     if (spot.autoClovers && spot.autoClovers.count > 0) {
       const cfg = spot.autoClovers;
-      const minGap2 = (cfg.minGap || 18.0) * (cfg.minGap || 18.0);
+      const safeCount = Math.min(ggDand.maxPatchesPerSpot, cfg.count);
+      const safeRx = Math.min(ggDand.maxPatchRx, cfg.rx || 2.8);
+      const safeRz = Math.min(ggDand.maxPatchRz, cfg.rz || 2.1);
+      const safeMinGap = Math.max(ggDand.minPatchGap, cfg.minGap || 18.0);
+      const minGap2 = safeMinGap * safeMinGap;
       const candidates = [];
       const stride = Math.max(3.2, Math.min(6.5, Math.sqrt((b.maxX - b.minX) * (b.maxZ - b.minZ)) / 28));
       for (let wz0 = b.minZ + 4.0; wz0 <= b.maxZ - 4.0; wz0 += stride) {
         for (let wx0 = b.minX + 4.0; wx0 <= b.maxX - 4.0; wx0 += stride) {
           const wx = wx0 + (rnd() - 0.5) * stride * 0.7;
           const wz = wz0 + (rnd() - 0.5) * stride * 0.7;
-          let sc = evalClearingScore(wx, wz, cfg.rx, cfg.rz);
+          if (isExcludedAccentPt(wx, wz)) continue;
+          let sc = evalClearingScore(wx, wz, safeRx, safeRz);
           if (sc > 0) {
             if (cfg.preferEdge) {
               // 优先选贴近步道/广场/树影 4.5~6.5m 内的观赏草坪，让四叶草与蒲公英随步可见！
               let nearPathEdge = false;
-              const probeR = Math.max(cfg.rx, cfg.rz) + 2.6;
+              const probeR = Math.max(safeRx, safeRz) + 2.6;
               for (let a = 0; a < 8; a++) {
                 const ang = (a / 8) * Math.PI * 2;
                 const nc = sampleGrid(grid, wx + Math.cos(ang) * probeR, wz + Math.sin(ang) * probeR);
@@ -866,7 +953,7 @@ function buildScenicAccentSpot({
         }
       }
       candidates.sort((u, v) => v.score - u.score);
-      for (let ci = 0; ci < candidates.length && resolvedCloverPatches.length < cfg.count; ci++) {
+      for (let ci = 0; ci < candidates.length && resolvedCloverPatches.length < safeCount; ci++) {
         const cand = candidates[ci];
         let clash = false;
         for (let k = 0; k < cloverCenters.length; k++) {
@@ -877,14 +964,15 @@ function buildScenicAccentSpot({
         if (clash) continue;
         cloverCenters.push([cand.x, cand.z]);
         const idx = resolvedCloverPatches.length;
-        const poly = makeOrganicClumpPoly(cand.x, cand.z, cfg.rx, cfg.rz, (rnd() - 0.5) * 1.4, spot.seed + idx * 17);
-        resolvedCloverPatches.push({
+        const poly = makeOrganicClumpPoly(cand.x, cand.z, safeRx, safeRz, (rnd() - 0.5) * 1.4, spot.seed + idx * 17);
+        resolvedCloverPatches.push(helpers.normalizeGreenGardenCloverPatch({
           id: `${spot.id}_clover_${idx}`,
           cloverCount: cfg.cloverCount || 76,
           puffCount: cfg.puffCount || 5,
           yellowCount: cfg.yellowCount || 2,
+          sizeScale: cfg.sizeScale,
           poly,
-        });
+        }));
         // 记录四叶草多边形与包围盒供草地平铺块避让
         let pMinX = Infinity, pMaxX = -Infinity, pMinZ = Infinity, pMaxZ = -Infinity;
         for (let p = 0; p < poly.length; p++) {
@@ -893,7 +981,7 @@ function buildScenicAccentSpot({
           if (poly[p][1] < pMinZ) pMinZ = poly[p][1];
           if (poly[p][1] > pMaxZ) pMaxZ = poly[p][1];
         }
-        cloverExclusionPolys.push({ poly, minX: pMinX, maxX: pMaxX, minZ: pMinZ, maxZ: pMaxZ });
+        cloverExclusionPolys.push({ poly, minX: pMinX, maxX: pMaxX, minZ: pMinZ, maxZ: pMaxZ, ownerKey: cloverOwnerKey });
       }
     }
 
@@ -911,6 +999,7 @@ function buildScenicAccentSpot({
         grid,
         sampleGrid,
         sharedUniforms,
+        sharedMats: sharedCloverMats,
         ggSphere: spotSphere,
         geometries,
         materials,
@@ -920,8 +1009,8 @@ function buildScenicAccentSpot({
         prefix: spot.prefix,
         regionBounds: spot.bounds,
         seed: spot.seed + 77,
-        maxSeeds: cCfg.maxSeeds || 160,
-        minHeadGap: cCfg.minHeadGap || 0.85,
+        maxSeeds: Math.min(200, cCfg.maxSeeds || 160),
+        minHeadGap: Math.max(ggDand.minHeadGapFloor, Number.isFinite(cCfg.minHeadGap) ? cCfg.minHeadGap : ggDand.minHeadGap),
         registerWindowHelper: false,
       });
       stats.clovers = cloverHandle?.stats?.clovers || 0;
@@ -930,24 +1019,25 @@ function buildScenicAccentSpot({
     }
 
     // ------------------------------------------------------------------
-    // B) 有选择性的手绘小花簇 & 景观点缀小花境（1 DrawCall / 景观点）
+    // B) 有选择性的手绘小花簇 & 景观点缀小花境（1 DrawCall / 景观点，100% 绿园唯一真源 0.14~0.36m 比例尺！）
     // ------------------------------------------------------------------
     if (spot.autoFlowers && sharedFlowerMat) {
       const fCfg = spot.autoFlowers;
       const flowerItems = [];
       const flowerCenters = [];
-      const minGap = fCfg.minGap || 3.6;
+      const minGap = Math.max(ggClus.minGapFloor, fCfg.minGap || 3.6);
       const minGap2 = minGap * minGap;
       const pal = fCfg.palette || [0, 7, 1, 3, 4];
 
       // 优先选择草坪边缘（贴近步道/花坛/树影，但不压边）作为自然观赏花簇点位
       const edgeCandidates = [];
       const openCandidates = [];
-      const fStride = Math.max(2.0, minGap * 0.72);
+      const fStride = Math.max(2.2, minGap * 0.72);
       for (let wz0 = b.minZ + 2.0; wz0 <= b.maxZ - 2.0; wz0 += fStride) {
         for (let wx0 = b.minX + 2.0; wx0 <= b.maxX - 2.0; wx0 += fStride) {
           const wx = wx0 + (rnd() - 0.5) * fStride * 0.75;
           const wz = wz0 + (rnd() - 0.5) * fStride * 0.75;
+          if (isExcludedAccentPt(wx, wz)) continue;
           const c = sampleGrid(grid, wx, wz);
           if (!c || c.y < -100.0 || c.b1 || isInsideLocalClover(wx, wz)) continue;
           // 探测 1.5m 外是否邻近步道/树干/水岸（草坪边缘观花最出片）
@@ -966,7 +1056,7 @@ function buildScenicAccentSpot({
       openCandidates.sort((u, v) => v.w - u.w);
       const mergedCands = [...edgeCandidates, ...openCandidates];
 
-      const targetClusters = fCfg.clusters || 16;
+      const targetClusters = Math.min(ggClus.maxClustersPerSpot, fCfg.clusters || 16);
       for (let ci = 0; ci < mergedCands.length && flowerCenters.length < targetClusters; ci++) {
         const cand = mergedCands[ci];
         let tooClose = false;
@@ -982,24 +1072,24 @@ function buildScenicAccentSpot({
         const cB = pal[(pal.indexOf(cA) + 1 + Math.floor(rnd() * Math.max(1, pal.length - 1))) % pal.length];
         const bouquetTypes = [cA, cA, cB, cB, 4];
 
-        // 底座 2~3 株翠绿蕨叶/三叶草
+        // 底座 2~3 株翠绿蕨叶/三叶草（统一走绿园原版 0.16~0.33m 尺寸）
         const folCount = 2 + Math.floor(rnd() * 2);
         for (let fi = 0; fi < folCount; fi++) {
           const fa = (fi / folCount) * Math.PI * 2 + rnd() * 1.1;
-          const fr = 0.20 + rnd() * 0.50;
+          const fr = 0.20 + rnd() * 0.48;
           const fx = cand.x + Math.cos(fa) * fr;
           const fz = cand.z + Math.sin(fa) * fr;
           const fc = sampleGrid(grid, fx, fz);
           if (!fc || fc.y < -100.0 || fc.b1 || isInsideLocalClover(fx, fz)) continue;
           const isFern = rnd() < 0.62;
-          const sz = isFern ? (0.37 + rnd() * 0.13) : (0.32 + rnd() * 0.10);
-          flowerItems.push({ x: fx, y: fc.y - 0.012, z: fz, w: sz, h: sz, p: rnd(), sd: fc.shadeDay, ss: fc.shadeSun, type: isFern ? 5 : 6 });
+          const fSz = helpers.pickGreenGardenFoliageSize(rnd, isFern, 1.0);
+          flowerItems.push({ x: fx, y: fc.y - 0.011, z: fz, w: fSz.w, h: fSz.h, p: rnd(), sd: fc.shadeDay, ss: fc.shadeSun, type: isFern ? 5 : 6 });
         }
 
-        // 6~9 朵（可配置增密）清新水彩小花（与绿园花簇丰润度对齐，疏朗有呼吸感）
-        const flMin = Array.isArray(fCfg.flPerCluster) ? fCfg.flPerCluster[0] : 6;
-        const flMax = Array.isArray(fCfg.flPerCluster) ? fCfg.flPerCluster[1] : 9;
-        const flRad = fCfg.clusterRadius || 0.84;
+        // 5~7 朵清新水彩小花（统一走绿园唯一真源 0.14~0.36m 多尺度比例！）
+        const flMin = Math.min(ggClus.maxFlPerCluster - 1, Array.isArray(fCfg.flPerCluster) ? fCfg.flPerCluster[0] : 5);
+        const flMax = Math.min(ggClus.maxFlPerCluster, Array.isArray(fCfg.flPerCluster) ? fCfg.flPerCluster[1] : 7);
+        const flRad = Math.min(ggClus.maxClusterRadius, fCfg.clusterRadius || 0.84);
         const flCount = flMin + Math.floor(rnd() * Math.max(1, flMax - flMin + 1));
         const localPts = [];
         for (let fi = 0; fi < flCount; fi++) {
@@ -1013,35 +1103,36 @@ function buildScenicAccentSpot({
             if (!tc || tc.y < -100.0 || tc.b1 || isInsideLocalClover(tx, tz)) continue;
             let hit = false;
             for (let j = 0; j < localPts.length; j++) {
-              if ((localPts[j][0] - tx) ** 2 + (localPts[j][1] - tz) ** 2 < 0.21 * 0.21) { hit = true; break; }
+              if ((localPts[j][0] - tx) ** 2 + (localPts[j][1] - tz) ** 2 < 0.18 * 0.18) { hit = true; break; }
             }
             if (!hit) { fx = tx; fz = tz; fc = tc; break; }
           }
           if (!fc) continue;
           localPts.push([fx, fz]);
           const type = bouquetTypes[Math.floor(rnd() * bouquetTypes.length)];
-          const baseSz = type === 4 ? (0.33 + rnd() * 0.09) : (0.37 + rnd() * 0.14);
+          const sz = helpers.pickGreenGardenFlowerSize(rnd, type, 0.55, 1.0);
           flowerItems.push({
-            x: fx, y: fc.y - 0.012, z: fz,
-            w: baseSz, h: baseSz * (1.02 + rnd() * 0.16),
+            x: fx, y: fc.y - 0.010, z: fz,
+            w: sz.w, h: sz.h,
             p: rnd(), sd: fc.shadeDay, ss: fc.shadeSun, type,
           });
         }
       }
 
-      // 浪漫花园/水岸景观点再配多处精致羽化有机野花甸（与四叶草团错开）
+      // 浪漫花园/水岸景观点：统一调用绿园唯一真源 helpers.populateGreenGardenEcoDrift（带自然绿毯留白溪流！）
       if (fCfg.withMeadow && openCandidates.length > 0) {
-        const maxMeadows = fCfg.meadowCount || 2;
-        const mRx = fCfg.meadowRx || 4.4;
-        const mRz = fCfg.meadowRz || 3.2;
-        const mStep = fCfg.meadowStep || 0.62;
-        const mMinGap = fCfg.meadowMinGap || 12.0;
+        const maxMeadows = Math.min(ggClus.maxMeadowsPerSpot, fCfg.meadowCount || 2);
+        const mRx = Math.min(ggClus.maxMeadowRx, fCfg.meadowRx || 4.4);
+        const mRz = Math.min(ggClus.maxMeadowRz, fCfg.meadowRz || 3.2);
+        const mMinGap = Math.max(12.0, fCfg.meadowMinGap || 12.0);
         const meadowCenters = [];
         const meadowPool = [...edgeCandidates.slice(0, Math.min(edgeCandidates.length, maxMeadows * 8)), ...openCandidates];
         let meadowsPlaced = 0;
+        const sampleUniversalGridFn = (wx, wz) => sampleGrid(grid, wx, wz);
+        const isUniversalMeadowBlocked = (fc) => (!fc || fc.y < -100.0 || fc.b2);
         for (let oi = 0; oi < meadowPool.length && meadowsPlaced < maxMeadows; oi++) {
           const oc = meadowPool[oi];
-          if (evalClearingScore(oc.x, oc.z, Math.min(4.8, mRx * 0.85), Math.min(3.6, mRz * 0.85)) < 0.66) continue;
+          if (evalClearingScore(oc.x, oc.z, Math.min(4.4, mRx * 0.85), Math.min(3.4, mRz * 0.85)) < 0.66) continue;
           let clash = false;
           for (let k = 0; k < cloverCenters.length; k++) {
             if (Math.hypot(cloverCenters[k][0] - oc.x, cloverCenters[k][1] - oc.z) < Math.max(7.2, mRx + 2.0)) { clash = true; break; }
@@ -1056,26 +1147,23 @@ function buildScenicAccentSpot({
           meadowsPlaced++;
           const mPoly = makeOrganicClumpPoly(oc.x, oc.z, mRx, mRz, (rnd() - 0.5) * 1.4, spot.seed + 500 + meadowsPlaced);
           const scanR = Math.max(mRx, mRz) * 1.3;
-          for (let wz0 = oc.z - scanR; wz0 <= oc.z + scanR; wz0 += mStep) {
-            for (let wx0 = oc.x - scanR; wx0 <= oc.x + scanR; wx0 += mStep) {
-              const wx = wx0 + (rnd() - 0.5) * mStep * 0.8;
-              const wz = wz0 + (rnd() - 0.5) * mStep * 0.8;
-              if (!pointInPolyXZ(wx, wz, mPoly)) continue;
+          helpers.populateGreenGardenEcoDrift({
+            bounds: { minX: oc.x - scanR, maxX: oc.x + scanR, minZ: oc.z - scanR, maxZ: oc.z + scanR },
+            testMask: (wx, wz) => {
+              const inside = pointInPolyXZ(wx, wz, mPoly);
               const ed = distToPolyEdgeXZ(wx, wz, mPoly);
-              const prob = (0.42 + 0.44 * Math.min(1.0, ed / 1.1)) * (0.76 + 0.34 * valueNoise2D(wx * 0.38, wz * 0.38));
-              if (rnd() > prob) continue;
-              const fc = sampleGrid(grid, wx, wz);
-              if (!fc || fc.y < -100.0 || fc.b2 || isInsideLocalClover(wx, wz)) continue;
-              const isFol = rnd() < 0.22;
-              const type = isFol ? (rnd() < 0.6 ? 5 : 6) : pal[Math.floor(rnd() * pal.length)];
-              const sz = isFol ? (0.34 + rnd() * 0.11) : (0.38 + rnd() * 0.14);
-              flowerItems.push({
-                x: wx, y: fc.y - 0.012, z: wz,
-                w: sz, h: sz * (isFol ? 1.0 : (1.03 + rnd() * 0.16)),
-                p: rnd(), sd: fc.shadeDay, ss: fc.shadeSun, type,
-              });
-            }
-          }
+              if (!inside) return ed > 0.55 ? 0 : 0.40 * (1.0 - ed / 0.55);
+              return 0.50 + 0.50 * Math.min(1.0, ed / 1.1);
+            },
+            sampleGridFn: sampleUniversalGridFn,
+            isBlockedFn: isUniversalMeadowBlocked,
+            isCloverFn: isInsideLocalClover,
+            rnd,
+            flowerItems,
+            densityMul: 0.70,
+            ecoBoost: 0.0,
+            denseCore: false,
+          });
         }
       }
 
@@ -1129,11 +1217,17 @@ function buildScenicAccentSpot({
     }
   }
 
-  // 辅助：在景观点内挑选间隔舒朗的实存树冠（优先开花树或临草坪大树）
-  const pickAnchoredTrees = (maxTrees, minSpacing, preferBlossom) => {
+  // 辅助：在景观点内挑选间隔舒朗的实存树冠（优先开花树或临草坪大树，自动排除矮灌木避免树叶从脚边落下）
+  const pickAnchoredTrees = (maxTrees, minSpacing, preferBlossom, opts = {}) => {
+    const blossomOnly = !!opts.blossomOnly;
+    const nonBlossomOnly = !!opts.nonBlossomOnly;
+    const allowShrub = !!opts.allowShrub;
     const scored = [];
     for (let i = 0; i < spotTrees.length; i++) {
       const tr = spotTrees[i];
+      if (!allowShrub && (tr.isShrub || tr.yTop < 2.8)) continue;
+      if (blossomOnly && !tr.isBlossom) continue;
+      if (nonBlossomOnly && tr.isBlossom) continue;
       const nearLawn = !grid.empty && (() => {
         const c = sampleGrid(grid, tr.x + 1.8, tr.z + 1.8) || sampleGrid(grid, tr.x - 1.8, tr.z - 1.8);
         return c && c.y > -100.0;
@@ -1203,71 +1297,78 @@ function buildScenicAccentSpot({
   };
 
   // ------------------------------------------------------------------
-  // C) 精选花瓣雨（仅浪漫花园/海棠/水岸节点，贴实存花树冠自然飘落）
+  // C) 精选花瓣雨（统一调用绿园唯一真源 helpers.makeGreenGardenPetalItem，克制诗意零放大！）
   // ------------------------------------------------------------------
   if (spot.autoPetals && sharedPetalMat) {
     const pCfg = spot.autoPetals;
+    const ggP = helpers.GREEN_GARDEN_FLORA_SPEC.petal;
     const petalItems = [];
-    const trees = pickAnchoredTrees(pCfg.maxTrees || 7, pCfg.minSpacing || 7.0, true);
+    const safeMaxTrees = Math.min(ggP.maxTrees, pCfg.maxTrees || 7);
+    let trees = pickAnchoredTrees(safeMaxTrees, Math.max(5.5, pCfg.minSpacing || 7.0), true, {
+      blossomOnly: !!pCfg.blossomOnly,
+    });
+    let fromShrubFallback = false;
+    if (trees.length === 0 && pCfg.blossomOnly && pCfg.allowBlossomShrub) {
+      trees = pickAnchoredTrees(Math.min(4, safeMaxTrees), Math.max(4.5, (pCfg.minSpacing || 6.0) * 0.75), true, {
+        blossomOnly: true,
+        allowShrub: true,
+      });
+      fromShrubFallback = trees.length > 0;
+    }
     if (trees.length > 0) {
-      const perTree = pCfg.perTree || 15;
+      const perTree = fromShrubFallback ? Math.min(8, pCfg.perTree || 8) : Math.min(ggP.maxPerTree, pCfg.perTree || 14);
       for (let ti = 0; ti < trees.length; ti++) {
         const tr = trees[ti];
-        const rad = Math.max(2.6, Math.min(6.2, tr.rEst * 1.15));
-        const fallH = Math.max(4.5, Math.min(8.8, tr.yTop - tr.y + 0.5));
+        const rad = fromShrubFallback
+          ? Math.max(1.8, Math.min(3.4, tr.rEst * 1.45))
+          : Math.max(2.6, Math.min(6.2, tr.rEst * 1.15));
+        const fallH = fromShrubFallback
+          ? Math.max(2.6, Math.min(4.2, tr.yTop - tr.y + 1.8))
+          : Math.max(4.5, Math.min(8.8, tr.yTop - tr.y + 0.5));
         for (let k = 0; k < perTree; k++) {
           const a = rnd() * Math.PI * 2;
           const r = Math.sqrt(rnd()) * rad;
-          petalItems.push({
-            x: tr.x + Math.cos(a) * r,
-            y: Math.max(0.14, tr.y),
-            z: tr.z + Math.sin(a) * r,
-            pH: fallH * (0.85 + rnd() * 0.25),
-            speed: 0.175 + rnd() * 0.085,
-            phase: rnd(),
-            size: 0.105 + rnd() * 0.055,
-            swayAmp: 0.12 + rnd() * 0.13,
-            swayFreq: 2.0 + rnd() * 1.1,
-            spinSpeed: (rnd() > 0.5 ? 1 : -1) * (1.8 + rnd() * 1.6),
-            windDrift: 1.45 + rnd() * 0.65,
-            col: PETAL_PALETTE[Math.floor(rnd() * PETAL_PALETTE.length)],
-          });
+          petalItems.push(helpers.makeGreenGardenPetalItem(
+            rnd,
+            tr.x + Math.cos(a) * r,
+            Math.max(0.14, tr.y),
+            tr.z + Math.sin(a) * r,
+            fallH,
+            PETAL_PALETTE
+          ));
         }
       }
-    } else if (!grid.empty) {
-      // 无树兜底：贴已验证草坪中心轻撒
-      const cnt = pCfg.fallbackCount || 48;
+    } else if (!grid.empty && !pCfg.noFallback) {
+      // 无树兜底：贴已验证草坪中心轻撒（受绿园上限约束）
+      const cnt = Math.min(ggP.maxFallback, pCfg.fallbackCount || 48);
       for (let k = 0; k < cnt; k++) {
         const a = rnd() * Math.PI * 2;
-        const r = Math.sqrt(rnd()) * 14.0;
-        petalItems.push({
-          x: cx + Math.cos(a) * r,
-          y: 0.18,
-          z: cz + Math.sin(a) * r,
-          pH: 5.8 + rnd() * 2.0,
-          speed: 0.175 + rnd() * 0.085,
-          phase: rnd(),
-          size: 0.105 + rnd() * 0.055,
-          swayAmp: 0.12 + rnd() * 0.13,
-          swayFreq: 2.0 + rnd() * 1.1,
-          spinSpeed: (rnd() > 0.5 ? 1 : -1) * (1.8 + rnd() * 1.6),
-          windDrift: 1.45 + rnd() * 0.65,
-          col: PETAL_PALETTE[Math.floor(rnd() * PETAL_PALETTE.length)],
-        });
+        const r = Math.sqrt(rnd()) * 12.0;
+        petalItems.push(helpers.makeGreenGardenPetalItem(
+          rnd,
+          cx + Math.cos(a) * r,
+          0.18,
+          cz + Math.sin(a) * r,
+          5.8 + rnd() * 1.8,
+          PETAL_PALETTE
+        ));
       }
     }
     stats.petals = mountParticleRain(petalItems, sharedPetalMat, `${spot.prefix}_FallingPetals`);
   }
 
   // ------------------------------------------------------------------
-  // D) 精选春秋双季飘落树叶雨（仅林荫大道/历史草坪/书院庭院节点，贴实存乔木树冠）
+  // D) 精选春秋双季飘落树叶雨（统一调用绿园唯一真源 helpers.makeGreenGardenLeafItem）
   // ------------------------------------------------------------------
   if (spot.autoLeaves && sharedLeafMat) {
     const lCfg = spot.autoLeaves;
+    const ggL = helpers.GREEN_GARDEN_FLORA_SPEC.leaf;
     const leafItems = [];
-    const trees = pickAnchoredTrees(lCfg.maxTrees || 8, lCfg.minSpacing || 9.0, false);
+    const trees = pickAnchoredTrees(Math.min(ggL.maxTrees, lCfg.maxTrees || 8), Math.max(6.5, lCfg.minSpacing || 9.0), false, {
+      nonBlossomOnly: !!lCfg.nonBlossomOnly,
+    });
     if (trees.length > 0) {
-      const perTree = lCfg.perTree || 10;
+      const perTree = Math.min(ggL.maxPerTree, lCfg.perTree || 10);
       for (let ti = 0; ti < trees.length; ti++) {
         const tr = trees[ti];
         const rad = Math.max(2.8, Math.min(6.4, tr.rEst * 1.15));
@@ -1275,41 +1376,29 @@ function buildScenicAccentSpot({
         for (let k = 0; k < perTree; k++) {
           const a = rnd() * Math.PI * 2;
           const r = Math.sqrt(rnd()) * rad;
-          leafItems.push({
-            x: tr.x + Math.cos(a) * r,
-            y: Math.max(0.14, tr.y),
-            z: tr.z + Math.sin(a) * r,
-            pH: fallH * (0.84 + rnd() * 0.26),
-            speed: 0.160 + rnd() * 0.080,
-            phase: rnd(),
-            size: 0.130 + rnd() * 0.060,
-            swayAmp: 0.14 + rnd() * 0.14,
-            swayFreq: 1.9 + rnd() * 1.1,
-            spinSpeed: (rnd() > 0.5 ? 1 : -1) * (1.7 + rnd() * 1.6),
-            windDrift: 1.45 + rnd() * 0.65,
-            col: LEAF_PALETTE_SPRING[Math.floor(rnd() * LEAF_PALETTE_SPRING.length)],
-          });
+          leafItems.push(helpers.makeGreenGardenLeafItem(
+            rnd,
+            tr.x + Math.cos(a) * r,
+            Math.max(0.14, tr.y),
+            tr.z + Math.sin(a) * r,
+            fallH,
+            LEAF_PALETTE_SPRING
+          ));
         }
       }
-    } else if (!grid.empty) {
-      const cnt = lCfg.fallbackCount || 56;
+    } else if (!grid.empty && !lCfg.noFallback) {
+      const cnt = Math.min(ggL.maxFallback, lCfg.fallbackCount || 52);
       for (let k = 0; k < cnt; k++) {
         const a = rnd() * Math.PI * 2;
-        const r = Math.sqrt(rnd()) * 16.0;
-        leafItems.push({
-          x: cx + Math.cos(a) * r,
-          y: 0.18,
-          z: cz + Math.sin(a) * r,
-          pH: 6.2 + rnd() * 2.2,
-          speed: 0.160 + rnd() * 0.080,
-          phase: rnd(),
-          size: 0.130 + rnd() * 0.060,
-          swayAmp: 0.14 + rnd() * 0.14,
-          swayFreq: 1.9 + rnd() * 1.1,
-          spinSpeed: (rnd() > 0.5 ? 1 : -1) * (1.7 + rnd() * 1.6),
-          windDrift: 1.45 + rnd() * 0.65,
-          col: LEAF_PALETTE_SPRING[Math.floor(rnd() * LEAF_PALETTE_SPRING.length)],
-        });
+        const r = Math.sqrt(rnd()) * 14.0;
+        leafItems.push(helpers.makeGreenGardenLeafItem(
+          rnd,
+          cx + Math.cos(a) * r,
+          0.18,
+          cz + Math.sin(a) * r,
+          6.2 + rnd() * 2.0,
+          LEAF_PALETTE_SPRING
+        ));
       }
     }
     stats.leaves = mountParticleRain(leafItems, sharedLeafMat, `${spot.prefix}_FallingLeaves`);
@@ -1327,14 +1416,21 @@ function buildScenicAccentSpot({
 }
 
 // ---------------------------------------------------------------------------
-// 5. 顶层全校统一草地平铺 + 精选景观点挂载控制器
+// 5. 顶层全校统一草地平铺 + 精选景观点与全校动态景观分块挂载控制器
 // ---------------------------------------------------------------------------
 function detectCampusSeasonAutumn(scene) {
   if (!scene) return 0.0;
-  const names = ['Campus_CozyTrees', 'Tsinghua_CozyTrees', 'PKU_CozyTrees', 'Zone_HangzhouCozyPlanting', 'Stu_CozyTrees'];
-  for (let i = 0; i < names.length; i++) {
-    const obj = scene.getObjectByName(names[i]);
-    if (obj && obj.userData && obj.userData.season === 'autumn') return 1.0;
+  // 仅扫描顶层及次层容器（约 20~60 节点），绝不调用 scene.getObjectByName 遍历全校 11,000+ 节点
+  const topChildren = scene.children || [];
+  for (let i = 0; i < topChildren.length; i++) {
+    const ch = topChildren[i];
+    if (!ch || !ch.visible) continue;
+    if (ch.userData && ch.userData.season === 'autumn') return 1.0;
+    const sub = ch.children || [];
+    for (let j = 0; j < sub.length; j++) {
+      const s = sub[j];
+      if (s && s.visible && s.userData && s.userData.season === 'autumn') return 1.0;
+    }
   }
   return 0.0;
 }
@@ -1370,25 +1466,35 @@ export function mountUniversalCampusFlora(scene, {
   materials.push(sharedGrassMat);
 
   const scenicConfigs = includeScenicAccents ? (SCENIC_ACCENT_SPOTS[campusId] || []) : [];
+  const useDynamicScenic = Boolean(includeScenicAccents);
+  const dynamicExcludeRegions = [
+    ...excludeRegions,
+    ...scenicConfigs.map((s) => s.bounds).filter(Boolean),
+  ];
+
   let sharedFlowerMat = null;
   let sharedPetalMat = null;
   let sharedLeafMat = null;
 
-  if (scenicConfigs.length > 0) {
+  if (scenicConfigs.length > 0 || useDynamicScenic) {
     const atlas = helpers.createPikminFlowerAtlasTexture();
     if (atlas) {
       textures.push(atlas);
       sharedFlowerMat = helpers.createPikminFlowerMaterial(atlas, sharedUniforms);
       materials.push(sharedFlowerMat);
     }
-    if (scenicConfigs.some((s) => !!s.autoPetals)) {
+    if (useDynamicScenic || scenicConfigs.some((s) => !!s.autoPetals)) {
       sharedPetalMat = helpers.createPikminPetalRainMaterial(sharedUniforms);
       materials.push(sharedPetalMat);
     }
-    if (scenicConfigs.some((s) => !!s.autoLeaves)) {
+    if (useDynamicScenic || scenicConfigs.some((s) => !!s.autoLeaves)) {
       sharedLeafMat = helpers.createAvenueFallingLeavesMaterial(sharedUniforms, seasonAutumnUniform);
       materials.push(sharedLeafMat);
     }
+  }
+  const sharedCloverMats = createCloverDandelionSharedMaterials(sharedUniforms);
+  if (sharedCloverMats?.materials?.length) {
+    materials.push(...sharedCloverMats.materials);
   }
 
   const rootGroup = new THREE.Group();
@@ -1423,11 +1529,17 @@ export function mountUniversalCampusFlora(scene, {
   let classified = null;
   const chunkCache = new Map(); // key -> { cx, cz, mesh, geo, empty, lastUsed, blades }
   const builtScenicMap = new Map(); // spot.id -> builtRecord
+  const dynamicScenicCache = new Map(); // dkey -> { key, tx, tz, centerX, centerZ, empty, built, geos, mats, texs, lastUsed }
   const cloverExclusionPolys = [];
   let frameTick = 0;
   let lastRefX = Infinity;
   let lastRefZ = Infinity;
   let disposed = false;
+
+  let campusSeed = 20261226;
+  for (let i = 0; i < String(campusId).length; i++) {
+    campusSeed = (Math.imul(campusSeed, 16777619) ^ String(campusId).charCodeAt(i)) >>> 0;
+  }
 
   const stats = {
     campusId,
@@ -1435,12 +1547,224 @@ export function mountUniversalCampusFlora(scene, {
     tiledGrassBlades: 0,
     scenicSpotsTotal: scenicConfigs.length,
     scenicSpotsBuilt: 0,
+    dynamicScenicTiles: 0,
     flowerSprites: 0,
     clovers: 0,
     dandelionPuffs: 0,
     dandelionYellows: 0,
     petals: 0,
     leaves: 0,
+  };
+
+  const invalidateGrassChunksForCloverRange = (startIdx) => {
+    for (let ci = startIdx; ci < cloverExclusionPolys.length; ci++) {
+      const cp = cloverExclusionPolys[ci];
+      const ecx0 = Math.floor(cp.minX / CHUNK_SIZE);
+      const ecx1 = Math.floor(cp.maxX / CHUNK_SIZE);
+      const ecz0 = Math.floor(cp.minZ / CHUNK_SIZE);
+      const ecz1 = Math.floor(cp.maxZ / CHUNK_SIZE);
+      for (let ecz = ecz0; ecz <= ecz1; ecz++) {
+        for (let ecx = ecx0; ecx <= ecx1; ecx++) {
+          const k = chunkKey(ecx, ecz);
+          const oldRec = chunkCache.get(k);
+          if (oldRec && !oldRec.empty) {
+            if (oldRec.mesh && oldRec.mesh.parent) oldRec.mesh.parent.remove(oldRec.mesh);
+            if (oldRec.geo) { try { oldRec.geo.dispose(); } catch {} }
+            stats.tiledGrassChunks = Math.max(0, stats.tiledGrassChunks - 1);
+            stats.tiledGrassBlades = Math.max(0, stats.tiledGrassBlades - oldRec.blades);
+            chunkCache.delete(k);
+          }
+        }
+      }
+    }
+  };
+
+  const buildDynamicScenicTile = (tx, tz) => {
+    const key = `dyn_${tx}_${tz}`;
+    const minX = tx * DYNAMIC_SCENIC_SIZE;
+    const maxX = minX + DYNAMIC_SCENIC_SIZE;
+    const minZ = tz * DYNAMIC_SCENIC_SIZE;
+    const maxZ = minZ + DYNAMIC_SCENIC_SIZE;
+    const centerX = minX + DYNAMIC_SCENIC_SIZE * 0.5;
+    const centerZ = minZ + DYNAMIC_SCENIC_SIZE * 0.5;
+
+    // 快速跳过无草坪也无树的纯校外区域（避免浪费光栅化预算）
+    let hasAnyLawnOrTree = false;
+    const lcx0 = Math.floor(minX / CHUNK_SIZE);
+    const lcx1 = Math.floor(maxX / CHUNK_SIZE);
+    const lcz0 = Math.floor(minZ / CHUNK_SIZE);
+    const lcz1 = Math.floor(maxZ / CHUNK_SIZE);
+    for (let cz = lcz0; cz <= lcz1 && !hasAnyLawnOrTree; cz++) {
+      for (let cx = lcx0; cx <= lcx1 && !hasAnyLawnOrTree; cx++) {
+        const list = classified.treesByCell.get(chunkKey(cx, cz));
+        if (list && list.length > 0) hasAnyLawnOrTree = true;
+      }
+    }
+    if (!hasAnyLawnOrTree && Array.isArray(classified.lawnEntries)) {
+      for (let i = 0; i < classified.lawnEntries.length; i++) {
+        const item = classified.lawnEntries[i];
+        const wb = item.worldBox;
+        if (!wb || (wb.max.x >= minX && wb.min.x <= maxX && wb.max.z >= minZ && wb.min.z <= maxZ)) {
+          hasAnyLawnOrTree = true;
+          break;
+        }
+      }
+    }
+    if (!hasAnyLawnOrTree) {
+      const rec = { key, tx, tz, centerX, centerZ, empty: true, built: null, geos: [], mats: [], texs: [], lastUsed: frameTick };
+      dynamicScenicCache.set(key, rec);
+      return rec;
+    }
+
+    const tileSeed = ((tx * 73856093) ^ (tz * 19349663) ^ campusSeed) >>> 0;
+    const palIdx = Math.abs((tx * 31 + tz * 17 + (campusSeed & 63))) % DYNAMIC_FLOWER_PALETTES.length;
+    const spotCfg = {
+      id: key,
+      prefix: `DynScenic_${tx}_${tz}`,
+      bounds: { minX, maxX, minZ, maxZ },
+      center: [centerX, centerZ],
+      sleepR: DYNAMIC_SCENIC_ACTIVE_R + DYNAMIC_SCENIC_SIZE * 0.72,
+      seed: tileSeed,
+      autoFlowers: {
+        clusters: isMobileFlora ? 10 : 16,
+        minGap: 4.0,
+        flPerCluster: isMobileFlora ? [5, 7] : [6, 9],
+        clusterRadius: 0.85,
+        palette: DYNAMIC_FLOWER_PALETTES[palIdx],
+        withMeadow: true,
+        meadowCount: 1,
+        meadowRx: 3.8,
+        meadowRz: 2.7,
+        meadowStep: isMobileFlora ? 0.74 : 0.62,
+      },
+      autoClovers: {
+        count: isMobileFlora ? 1 : 2,
+        rx: 2.3,
+        rz: 1.75,
+        cloverCount: isMobileFlora ? 54 : 68,
+        puffCount: 5,
+        yellowCount: 2,
+        minGap: 20.0,
+        preferEdge: true,
+        maxSeeds: isMobileFlora ? 72 : 110,
+      },
+      autoPetals: {
+        maxTrees: 5,
+        perTree: isMobileFlora ? 10 : 14,
+        minSpacing: 6.2,
+        blossomOnly: true,
+        allowBlossomShrub: true,
+        noFallback: true,
+      },
+      autoLeaves: {
+        maxTrees: 6,
+        perTree: isMobileFlora ? 7 : 9,
+        minSpacing: 10.5,
+        nonBlossomOnly: true,
+        noFallback: true,
+      },
+    };
+
+    const tileGeos = [];
+    const tileMats = [];
+    const tileTexs = [];
+    const prevCloverLen = cloverExclusionPolys.length;
+    const built = buildScenicAccentSpot({
+      spot: spotCfg,
+      classified,
+      sharedUniforms,
+      sharedFlowerMat,
+      sharedPetalMat,
+      sharedLeafMat,
+      sharedCloverMats,
+      geometries: tileGeos,
+      materials: tileMats,
+      textures: tileTexs,
+      canvas,
+      helpers,
+      cloverExclusionPolys,
+      excludeRegions: dynamicExcludeRegions,
+      cloverOwnerKey: key,
+      isMobile: isMobileFlora,
+    });
+
+    const totalItems = built.stats.flowerSprites + built.stats.clovers + built.stats.dandelionPuffs + built.stats.petals + built.stats.leaves;
+    if (totalItems === 0) {
+      if (built.cloverHandle && typeof built.cloverHandle.dispose === 'function') {
+        try { built.cloverHandle.dispose(); } catch {}
+      }
+      for (let i = 0; i < tileGeos.length; i++) { try { tileGeos[i].dispose(); } catch {} }
+      for (let i = 0; i < tileMats.length; i++) { try { tileMats[i].dispose(); } catch {} }
+      for (let i = 0; i < tileTexs.length; i++) { try { tileTexs[i].dispose(); } catch {} }
+      const rec = { key, tx, tz, centerX, centerZ, empty: true, built: null, geos: [], mats: [], texs: [], lastUsed: frameTick };
+      dynamicScenicCache.set(key, rec);
+      return rec;
+    }
+
+    scenicRootGroup.add(built.group);
+    const rec = { key, tx, tz, centerX, centerZ, empty: false, built, geos: tileGeos, mats: tileMats, texs: tileTexs, lastUsed: frameTick };
+    dynamicScenicCache.set(key, rec);
+    stats.dynamicScenicTiles++;
+    stats.flowerSprites += built.stats.flowerSprites;
+    stats.clovers += built.stats.clovers;
+    stats.dandelionPuffs += built.stats.dandelionPuffs;
+    stats.dandelionYellows += built.stats.dandelionYellows;
+    stats.petals += built.stats.petals;
+    stats.leaves += built.stats.leaves;
+
+    if (cloverExclusionPolys.length > prevCloverLen) {
+      invalidateGrassChunksForCloverRange(prevCloverLen);
+    }
+    return rec;
+  };
+
+  const disposeDynamicScenicRec = (rec) => {
+    if (!rec || rec.empty) return;
+    if (rec.built) {
+      if (rec.built.cloverHandle && typeof rec.built.cloverHandle.dispose === 'function') {
+        try { rec.built.cloverHandle.dispose(); } catch {}
+      }
+      if (rec.built.group && rec.built.group.parent) {
+        rec.built.group.parent.remove(rec.built.group);
+      }
+      stats.dynamicScenicTiles = Math.max(0, stats.dynamicScenicTiles - 1);
+      stats.flowerSprites = Math.max(0, stats.flowerSprites - rec.built.stats.flowerSprites);
+      stats.clovers = Math.max(0, stats.clovers - rec.built.stats.clovers);
+      stats.dandelionPuffs = Math.max(0, stats.dandelionPuffs - rec.built.stats.dandelionPuffs);
+      stats.dandelionYellows = Math.max(0, stats.dandelionYellows - rec.built.stats.dandelionYellows);
+      stats.petals = Math.max(0, stats.petals - rec.built.stats.petals);
+      stats.leaves = Math.max(0, stats.leaves - rec.built.stats.leaves);
+    }
+    for (let i = 0; i < rec.geos.length; i++) { try { rec.geos[i].dispose(); } catch {} }
+    for (let i = 0; i < rec.mats.length; i++) { try { rec.mats[i].dispose(); } catch {} }
+    for (let i = 0; i < rec.texs.length; i++) { try { rec.texs[i].dispose(); } catch {} }
+    for (let i = cloverExclusionPolys.length - 1; i >= 0; i--) {
+      if (cloverExclusionPolys[i].ownerKey === rec.key) cloverExclusionPolys.splice(i, 1);
+    }
+  };
+
+  const evictDistantDynamicScenicIfNeeded = (refX, refZ) => {
+    let nonEmptyCount = 0;
+    for (const rec of dynamicScenicCache.values()) {
+      if (!rec.empty) nonEmptyCount++;
+    }
+    if (nonEmptyCount <= MAX_CACHED_DYNAMIC_SCENIC) return;
+    const evictR2 = DYNAMIC_SCENIC_EVICT_R * DYNAMIC_SCENIC_EVICT_R;
+    const candidates = [];
+    for (const rec of dynamicScenicCache.values()) {
+      if (rec.empty) continue;
+      const dx = rec.centerX - refX;
+      const dz = rec.centerZ - refZ;
+      if (dx * dx + dz * dz > evictR2) candidates.push(rec);
+    }
+    candidates.sort((a, b) => a.lastUsed - b.lastUsed);
+    let toRemove = nonEmptyCount - MAX_CACHED_DYNAMIC_SCENIC;
+    for (let i = 0; i < candidates.length && toRemove > 0; i++) {
+      const rec = candidates[i];
+      disposeDynamicScenicRec(rec);
+      dynamicScenicCache.delete(rec.key);
+      toRemove--;
+    }
   };
 
   const isExcludedFromUniversalGrass = (wx, wz) => {
@@ -1655,12 +1979,15 @@ export function mountUniversalCampusFlora(scene, {
     const hasPlayer = !!(playerPos && Number.isFinite(playerPos.x));
     const refX = hasCam ? camera.position.x : (hasPlayer ? playerPos.x : 0);
     const refZ = hasCam ? camera.position.z : (hasPlayer ? playerPos.z : 0);
+    const highAerialSkipBuild = hasCam && camera.position.y > 72.0;
+    const movingFastNow = Math.hypot(refX - lastRefX, refZ - lastRefZ) > 0.08;
     lastRefX = refX;
     lastRefZ = refZ;
 
-    // 1) 先按需构建并更新附近精选景观点（单帧最多 1 处，移动端延后至稳定帧再构建，彻底杜绝首帧/传送瞬时卡顿）
+    // 1) 先按需构建并更新附近精选景观点（跑动/拖拽期间降频退让，杜绝边走边 CPU 三角光栅化抢占帧预算）
     let scenicBuiltThisFrame = 0;
-    const allowScenicBuild = frameTick >= (isMobileFlora ? 24 : 10);
+    const scenicCadenceOk = isMobileFlora ? ((frameTick % 4) === 0) : (!movingFastNow || (frameTick % 4) === 0);
+    const allowScenicBuild = !highAerialSkipBuild && scenicCadenceOk && frameTick >= (isMobileFlora ? 24 : 10);
     const maxScenicBuilds = allowScenicBuild ? 1 : 0;
     for (let i = 0; i < scenicConfigs.length; i++) {
       const cfg = scenicConfigs[i];
@@ -1687,6 +2014,7 @@ export function mountUniversalCampusFlora(scene, {
           sharedFlowerMat,
           sharedPetalMat,
           sharedLeafMat,
+          sharedCloverMats,
           geometries,
           materials,
           textures,
@@ -1707,26 +2035,7 @@ export function mountUniversalCampusFlora(scene, {
         stats.leaves += built.stats.leaves;
         // 若新注册的四叶草团落于已构建草块内，则失效重生成该草块以杜绝草签穿插四叶草
         if (cloverExclusionPolys.length > prevCloverLen) {
-          for (let ci = prevCloverLen; ci < cloverExclusionPolys.length; ci++) {
-            const cp = cloverExclusionPolys[ci];
-            const ecx0 = Math.floor(cp.minX / CHUNK_SIZE);
-            const ecx1 = Math.floor(cp.maxX / CHUNK_SIZE);
-            const ecz0 = Math.floor(cp.minZ / CHUNK_SIZE);
-            const ecz1 = Math.floor(cp.maxZ / CHUNK_SIZE);
-            for (let ecz = ecz0; ecz <= ecz1; ecz++) {
-              for (let ecx = ecx0; ecx <= ecx1; ecx++) {
-                const k = chunkKey(ecx, ecz);
-                const oldRec = chunkCache.get(k);
-                if (oldRec && !oldRec.empty) {
-                  if (oldRec.mesh && oldRec.mesh.parent) oldRec.mesh.parent.remove(oldRec.mesh);
-                  if (oldRec.geo) { try { oldRec.geo.dispose(); } catch {} }
-                  stats.tiledGrassChunks = Math.max(0, stats.tiledGrassChunks - 1);
-                  stats.tiledGrassBlades = Math.max(0, stats.tiledGrassBlades - oldRec.blades);
-                  chunkCache.delete(k);
-                }
-              }
-            }
-          }
+          invalidateGrassChunksForCloverRange(prevCloverLen);
         }
       }
 
@@ -1738,13 +2047,14 @@ export function mountUniversalCampusFlora(scene, {
       }
     }
 
-    // 2) 再按需流式构建并休眠 64m×64m 全绿地平铺草块
+    // 2) 收集待构建的 64m×64m 全绿地平铺草块（高空俯瞰 >72m 时草签已淡出，暂停新建草块防瞬时掉帧）
     const needed = [];
     const activeR2 = (ACTIVE_CHUNK_RADIUS + CHUNK_SIZE * 0.72) ** 2;
     const minCx = Math.floor((refX - ACTIVE_CHUNK_RADIUS) / CHUNK_SIZE);
     const maxCx = Math.floor((refX + ACTIVE_CHUNK_RADIUS) / CHUNK_SIZE);
     const minCz = Math.floor((refZ - ACTIVE_CHUNK_RADIUS) / CHUNK_SIZE);
     const maxCz = Math.floor((refZ + ACTIVE_CHUNK_RADIUS) / CHUNK_SIZE);
+    let nearestGrassD2 = Infinity;
 
     for (let cz = minCz; cz <= maxCz; cz++) {
       for (let cx = minCx; cx <= maxCx; cx++) {
@@ -1758,22 +2068,73 @@ export function mountUniversalCampusFlora(scene, {
         const rec = chunkCache.get(key);
         if (rec) {
           rec.lastUsed = frameTick;
-        } else {
+        } else if (!highAerialSkipBuild) {
           needed.push({ cx, cz, d2 });
+          if (d2 < nearestGrassD2) nearestGrassD2 = d2;
         }
       }
     }
 
-    if (needed.length > 0 && scenicBuiltThisFrame === 0 && (!isMobileFlora || (frameTick % 3) === 0)) {
-      // 严控每帧草块光栅化时间预算（≤4.0ms；移动端每 3 帧最多 1 块，桌面最多 2 块，首帧/传送零卡死！）
+    // 1b) 全校 96m×96m 动态景观分块流式挂载（与近景草块交替调度，既不饿死草块也不拖慢花草/四叶草/蒲公英/花瓣落叶加载）
+    const preferGrassThisFrame = needed.length > 0 && (nearestGrassD2 < 78.0 * 78.0 || (frameTick & 1) === 0);
+    if (useDynamicScenic) {
+      const dynActiveR2 = (DYNAMIC_SCENIC_ACTIVE_R + DYNAMIC_SCENIC_SIZE * 0.72) ** 2;
+      const minTx = Math.floor((refX - DYNAMIC_SCENIC_ACTIVE_R) / DYNAMIC_SCENIC_SIZE);
+      const maxTx = Math.floor((refX + DYNAMIC_SCENIC_ACTIVE_R) / DYNAMIC_SCENIC_SIZE);
+      const minTz = Math.floor((refZ - DYNAMIC_SCENIC_ACTIVE_R) / DYNAMIC_SCENIC_SIZE);
+      const maxTz = Math.floor((refZ + DYNAMIC_SCENIC_ACTIVE_R) / DYNAMIC_SCENIC_SIZE);
+      const dynNeeded = [];
+
+      for (let tz = minTz; tz <= maxTz; tz++) {
+        for (let tx = minTx; tx <= maxTx; tx++) {
+          const dcx = (tx + 0.5) * DYNAMIC_SCENIC_SIZE;
+          const dcz = (tz + 0.5) * DYNAMIC_SCENIC_SIZE;
+          const dx = dcx - refX;
+          const dz = dcz - refZ;
+          const d2 = dx * dx + dz * dz;
+          if (d2 > dynActiveR2) continue;
+          const key = `dyn_${tx}_${tz}`;
+          const rec = dynamicScenicCache.get(key);
+          if (rec) {
+            rec.lastUsed = frameTick;
+          } else {
+            dynNeeded.push({ tx, tz, d2 });
+          }
+        }
+      }
+
+      if (!preferGrassThisFrame && dynNeeded.length > 0 && scenicBuiltThisFrame < maxScenicBuilds && (!isMobileFlora || (frameTick % 4) === 0)) {
+        dynNeeded.sort((a, b) => a.d2 - b.d2);
+        buildDynamicScenicTile(dynNeeded[0].tx, dynNeeded[0].tz);
+        scenicBuiltThisFrame++;
+        evictDistantDynamicScenicIfNeeded(refX, refZ);
+      }
+
+      for (const rec of dynamicScenicCache.values()) {
+        if (rec.empty || !rec.built) continue;
+        const dx = rec.centerX - refX;
+        const dz = rec.centerZ - refZ;
+        const vis = (dx * dx + dz * dz) <= dynActiveR2;
+        if (rec.built.group.visible !== vis) rec.built.group.visible = vis;
+        if (vis && rec.built.cloverHandle) {
+          rec.built.cloverHandle.update(elapsed, camera, playerPos, dt);
+        }
+      }
+    }
+
+    const grassCadenceOk = isMobileFlora
+      ? ((frameTick % 3) === 0)
+      : (movingFastNow ? ((frameTick % 4) === 0) : ((frameTick & 1) === 0));
+    if (needed.length > 0 && scenicBuiltThisFrame === 0 && grassCadenceOk) {
+      // 严控每帧草块光栅化时间预算（跑动时每 4 帧最多 1 块，静止每 2 帧最多 1 块，彻底消除跑动中 CPU 光栅掉帧！）
       needed.sort((a, b) => a.d2 - b.d2);
       const chunkT0 = performance.now();
-      const maxPerFrame = isMobileFlora ? 1 : 2;
+      const maxPerFrame = 1;
       let builtCount = 0;
       for (let i = 0; i < needed.length && builtCount < maxPerFrame; i++) {
         buildGrassChunk(needed[i].cx, needed[i].cz);
         builtCount++;
-        if ((performance.now() - chunkT0) >= 4.0) break;
+        if ((performance.now() - chunkT0) >= 2.8) break;
       }
       evictDistantChunksIfNeeded(refX, refZ);
     }
@@ -1796,6 +2157,10 @@ export function mountUniversalCampusFlora(scene, {
       }
     }
     builtScenicMap.clear();
+    for (const rec of dynamicScenicCache.values()) {
+      disposeDynamicScenicRec(rec);
+    }
+    dynamicScenicCache.clear();
     for (const rec of chunkCache.values()) {
       if (rec.geo) { try { rec.geo.dispose(); } catch {} }
     }
@@ -1836,9 +2201,14 @@ export function mountUniversalCampusFlora(scene, {
       warmGrp.add(im);
     };
     addDummy(sharedGrassMat, true, [['aSpec', 4], ['aShadeSun', 1]]);
-    addDummy(sharedFlowerMat, false, [['aFlowerSpec', 4], ['aFlowerUv', 4], ['aShadeSun', 1]]);
+    addDummy(sharedFlowerMat, false, [['aSpec', 4], ['aUvRect', 4], ['aShadeSun', 1]]);
     addDummy(sharedPetalMat, true, [['aPetalA', 4], ['aPetalB', 4]]);
     addDummy(sharedLeafMat, true, [['aPetalA', 4], ['aPetalB', 4]]);
+    let cloverWarm = null;
+    try {
+      cloverWarm = createCloverDandelionWarmupMeshes(sharedUniforms, sharedCloverMats);
+      for (let i = 0; i < cloverWarm.meshes.length; i++) warmGrp.add(cloverWarm.meshes[i]);
+    } catch {}
     if (!warmGrp.children.length) return () => {};
     rootGroup.add(warmGrp);
     return () => {
@@ -1846,6 +2216,7 @@ export function mountUniversalCampusFlora(scene, {
       for (let i = 0; i < tmpGeos.length; i++) {
         try { tmpGeos[i].dispose(); } catch {}
       }
+      try { cloverWarm?.dispose?.(); } catch {}
     };
   };
 

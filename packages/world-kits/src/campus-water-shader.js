@@ -333,12 +333,16 @@ export function buildMultiWaterDepthTex(cacheKey, bounds, {
       ctx.fill('evenodd');
       ctx.clip('evenodd');
 
-      // 根据水体自身宽度自适应浅水碧绿渐变带（确保近岸清晰透出水底草地、中心沉静深湖蓝！）
+      // 根据水体自身宽度与池盆类型自适应水深渐变带：
+      //   - wb.deepPit=true（③ 中式园林直壁深坑叠石池）：近岸直落深水，仅留 0.65–1.45m 清透近石水韵，绝无宽缓草坡滩涂感！
+      //   - 默认（① 自然草坡湖泊/河道）：宽缓浅水碧绿渐进透底过渡至沉静深湖蓝。
       const minSpan = Math.min(wb.bbox.maxX - wb.bbox.minX, wb.bbox.maxZ - wb.bbox.minZ);
       const isNarrowCanal = minSpan < 44;
-      const bands = isNarrowCanal
-        ? [[4.6, 172], [2.9, 114], [1.65, 62], [0.80, 22]]
-        : [[11.5, 176], [7.0, 118], [3.8, 66], [1.7, 24]];
+      const bands = wb.deepPit
+        ? [[4.5, 192], [2.5, 148], [1.35, 102], [0.60, 68]]
+        : (isNarrowCanal
+          ? [[4.6, 172], [2.9, 114], [1.65, 62], [0.80, 22]]
+          : [[11.5, 176], [7.0, 118], [3.8, 66], [1.7, 24]]);
 
       for (const [widthM, rVal] of bands) {
         ctx.strokeStyle = `rgb(${rVal}, 0, 0)`;
@@ -419,10 +423,10 @@ export function buildMultiWaterDepthTex(cacheKey, bounds, {
 }
 
 // =========================================================================
-// 统一水彩水体着色器（与 hibuaa shahe-water.js 100% 同源，兼容 logarithmicDepthBuffer）
+// 统一水彩水体着色器（全站唯一真源：沙河 / 杭州 / 白马湖 / 北大 / 清华 / 864 所通用校统一导入！）
 // =========================================================================
 
-const CAMPUS_WATER_VERT = /* glsl */ `
+export const CAMPUS_WATER_VERT = /* glsl */ `
   #include <common>
   #include <logdepthbuf_pars_vertex>
   uniform mat4 uMirrorMatrix;
@@ -439,7 +443,7 @@ const CAMPUS_WATER_VERT = /* glsl */ `
   }
 `;
 
-const CAMPUS_WATER_FRAG = /* glsl */ `
+export const CAMPUS_WATER_FRAG = /* glsl */ `
   #include <common>
   #include <logdepthbuf_pars_fragment>
   uniform float uTime;
@@ -514,9 +518,9 @@ const CAMPUS_WATER_FRAG = /* glsl */ `
     float fresnel = pow(1.0 - NdotV, 2.65);
     float grazing = smoothstep(0.48, 0.12, NdotV);
 
-    vec3 skyZenith  = vec3(0.055, 0.240, 0.475);
-    vec3 skyHorizon = mix(vec3(0.165, 0.405, 0.585), vec3(0.68, 0.42, 0.36), duskMask * 0.65);
-    vec3 skyFallback = mix(skyZenith, skyHorizon, pow(1.0 - NdotV, 1.55));
+    vec3 skyZenith  = vec3(0.16, 0.44, 0.72);
+    vec3 skyHorizon = mix(vec3(0.38, 0.68, 0.86), vec3(0.74, 0.48, 0.40), duskMask * 0.65);
+    vec3 skyFallback = mix(skyZenith, skyHorizon, pow(1.0 - NdotV, 1.45));
 
     vec3 reflCol = skyFallback;
     if (uHasMirror > 0.01) {
@@ -545,7 +549,7 @@ const CAMPUS_WATER_FRAG = /* glsl */ `
         : mix(c0, cDiag, 0.56);
       vec3 mirrorTint = isMirrorPool > 0.5
         ? mix(vec3(0.95, 0.98, 1.00), vec3(1.02, 0.96, 0.93), duskMask * 0.55)
-        : mix(vec3(0.80, 0.92, 0.92), vec3(0.96, 0.86, 0.82), duskMask * 0.45);
+        : mix(vec3(0.92, 0.98, 0.98), vec3(1.00, 0.90, 0.84), duskMask * 0.45);
       vec3 mirrorStyled = mirrorRaw * mirrorTint;
       float edgeFade = smoothstep(0.0, 0.035, mUv.x) * smoothstep(1.0, 0.965, mUv.x)
                      * smoothstep(0.0, 0.035, mUv.y) * smoothstep(1.0, 0.965, mUv.y);
@@ -593,24 +597,24 @@ const CAMPUS_WATER_FRAG = /* glsl */ `
       alpha = clamp(mix(steepAlpha, grazeAlpha, mirrorFresnel), 0.42, 0.90);
       alpha = max(alpha, max(fountainRing * 0.72, archEdgeGlint * 0.85));
     } else {
-      // 自然生态湖泊 / 运河 / 湿地（纯净浅淡绿 → 翠青 → 深湖蓝渐变 + 水底草地透底 + 岸边呼吸白边与白点装饰！）
-      float shallowBand = smoothstep(0.02, 0.42, depth);
-      float deepBand    = smoothstep(0.22, 0.88, depth);
-      vec3 pureShallowGreen = vec3(0.32, 0.78, 0.54);
-      vec3 pureMidTeal      = vec3(0.08, 0.50, 0.62);
-      vec3 pureDeepBlue     = vec3(0.020, 0.28, 0.56);
+      // 自然生态湖泊 / 运河 / 湿地（清亮明净浅碧绿 → 清透青绿 → 明朗深湖蓝 + 浅水模糊透见池底 + 清澈倒影，绝不发乌！）
+      float shallowBand = smoothstep(0.02, 0.46, depth);
+      float deepBand    = smoothstep(0.24, 0.90, depth);
+      vec3 pureShallowGreen = vec3(0.30, 0.78, 0.56);
+      vec3 pureMidTeal      = vec3(0.11, 0.54, 0.64);
+      vec3 pureDeepBlue     = vec3(0.055, 0.36, 0.56);
       vec3 waterBase = mix(pureShallowGreen, pureMidTeal, shallowBand);
       waterBase      = mix(waterBase, pureDeepBlue, deepBand);
-      float shallowGlow = smoothstep(0.32, 0.02, depth) * dayMask;
-      waterBase += vec3(0.045, 0.105, 0.060) * shallowGlow;
+      float shallowGlow = smoothstep(0.36, 0.02, depth) * dayMask;
+      waterBase += vec3(0.062, 0.140, 0.075) * shallowGlow;
       waterBase = mix(waterBase, waterBase * vec3(1.06, 0.92, 0.84) + vec3(0.04, 0.015, 0.01), duskMask * 0.42);
 
-      float openWaterMask = smoothstep(0.10, 0.42, depth);
+      float openWaterMask = smoothstep(0.08, 0.40, depth);
       float reflStrength = clamp(
-        mix(0.10, 0.18, uHasMirror) * (1.0 - vIsOrtho * 0.25) + mix(0.46, 0.62, uHasMirror) * fresnel + 0.10 * grazing * uHasMirror,
+        mix(0.14, 0.28, uHasMirror) * (1.0 - vIsOrtho * 0.20) + mix(0.45, 0.60, uHasMirror) * fresnel + 0.10 * grazing * uHasMirror,
         0.0,
-        0.80
-      ) * mix(0.24, 1.0, openWaterMask);
+        0.84
+      ) * mix(0.28, 1.0, openWaterMask);
       col = mix(waterBase, reflCol, reflStrength);
 
       vec3 halfV = normalize(uSunDir + viewDir);
@@ -651,7 +655,7 @@ const CAMPUS_WATER_FRAG = /* glsl */ `
       float whiteDots = clamp(dotOpen * 0.92 + dotShore * 0.88, 0.0, 1.0) * fineFade;
       vec3 foamCol = mix(vec3(0.96, 0.99, 1.00), vec3(1.00, 0.93, 0.84), duskMask * 0.65);
       foamCol = mix(vec3(0.32, 0.44, 0.64), foamCol, mix(0.25, 1.0, dayMask));
-      float totalDeco = clamp(foamRibbon * 0.38 + whiteDots * 0.86, 0.0, 0.90);
+      float totalDeco = clamp(foamRibbon * 0.36 + whiteDots * 0.72, 0.0, 0.84);
       col = mix(col, foamCol, totalDeco);
 
       vec3 envMul = mix(vec3(0.34, 0.44, 0.66), mix(vec3(1.0), uEnvTint, 0.42), dayMask);
@@ -659,7 +663,7 @@ const CAMPUS_WATER_FRAG = /* glsl */ `
       float fogF = smoothstep(uFogNear, uFogFar, dist);
       col = mix(col, uFogColor, fogF);
 
-      float baseAlpha = mix(0.16, 0.82, smoothstep(0.04, 0.78, depth));
+      float baseAlpha = mix(0.14, 0.74, smoothstep(0.04, 0.86, depth));
       alpha = max(baseAlpha, max(totalDeco * mix(0.55, 0.96, dayMask), fountainRing * 0.80));
     }
 

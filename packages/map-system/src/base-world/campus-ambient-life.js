@@ -471,6 +471,7 @@ export function populateCampusAmbientLife({
         const px = cx + tx * u + nx * v;
         const pz = cz + tz * u + nz * v;
         if (!isInsideAnyCampus(px, pz)) return false;
+        if (noParkingZones.length > 0 && noParkingZones.some((z) => px >= z.minX && px <= z.maxX && pz >= z.minZ && pz <= z.maxZ)) return false;
         if (checkLawn && isOnCampusLawn && isOnCampusLawn(px, pz)) return false;
         if (isWet(px, pz) || (waterwayIndex && waterwayIndex.nearAny(px, pz, 2.0))) return false;
         if (nearExactBuilding(px, pz, bldgPad)) return false;

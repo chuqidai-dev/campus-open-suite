@@ -1,8 +1,8 @@
 {
   "name": "campus-open-suite",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "private": true,
-  "description": "Compliance-first, zero-dependency modular 3D stylized watercolor-pixel campus engine & procedural articulated avatar suite (Workflow v5.0 Two-Step Build & Landscape Thinking, First-Person Roaming, HLOD & Layer-7 Shadow Proxies, Shared Base World & Interior Kit, FaceDNA v3, local MC skin decoder, plug-and-play maps/games/outfits).",
+  "description": "Compliance-first, zero-dependency modular 3D stylized watercolor-pixel campus engine & procedural articulated avatar suite (Workflow v5.1 Two-Step Build, Entrance-First Sculpting & 2.1m Eye-Level Gate, 360° Uninterrupted Chinese-Garden Waterfronts, Corridor Parallelism Audit, hiunigo-pack/1.0 Ground-Building Separation, First-Person Roaming, HLOD & Layer-7 Shadow Proxies, Shared Base World & Interior Kit, FaceDNA v3, local MC skin decoder, plug-and-play maps/games/outfits).",
   "type": "module",
   "license": "SEE LICENSE IN LICENSE",
   "workspaces": [

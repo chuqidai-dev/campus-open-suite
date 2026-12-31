@@ -1,19 +1,19 @@
 #!/usr/bin/env node
 /**
- * Gate 4 — Quantitative L1 Building Fidelity Gate & 18m/40m Close-Up Shot Generator
- * (`building_fidelity_gate.mjs`, Workflow v4.6)
+ * Gate 4 — Quantitative L1 Building Fidelity Gate & 2.1m Entrance / 18m / 40m Close-Up Shot Generator
+ * (`building_fidelity_gate.mjs`, Workflow v5.1 / Gate v3.8 Archetype & Entrance-Aware)
  *
- * Prevents untextured plastic box buildings or aerial-only inspection blind spots by grading
- * every L1 building file on 6 hard engineering gates:
+ * Prevents untextured plastic box buildings, afterthought doorways, or aerial-only inspection blind spots by grading
+ * every L1 building file on 6 hard engineering gates + main-entrance craft verification:
  *   A) Dedicated procedural/micro-texture craft (texCraft >= 2)
  *   B) Sculpted non-box geometry richness (customGeo >= 6)
  *   C) 5-layer facade articulation (>= 4/5) + structural density (>= 55) + palette depth (>= 8)
  *   D) Physical glass tri-time compliance (_isWindowGlass / _isSkylightGlass / shared MAT.glass*)
- *   E) 6-facade anti-filler thickness check (non-L3 subblocks must not be thin stubs)
+ *   E) 6-facade anti-filler thickness check + L1 main-entrance craft check (MODEST_ENTRANCE_CRAFT)
  *   F) Clean Roofline Hard Lock (ROOFTOP_EQUIPMENT_FORBIDDEN — zero rooftop solar/AC/HVAC/penthouse clutter)
  *
- * Also supports `--emit-closeup-spec=<out.json>` to generate 18m face-level close-ups +
- * 45° corner hero + 40m 45° midrange street/plaza seam shots for `verify_shot.mjs --spec-file=...`.
+ * Also supports `--emit-closeup-spec=<out.json>` to generate 2.1m eye-level 10.5m main-entrance shots +
+ * 18m face-level close-ups + 45° corner hero + 40m 45° midrange street/plaza seam shots for `verify_shot.mjs --spec-file=...`.
  *
  * Usage:
  *   node packages/workflow-tools/src/building_fidelity_gate.mjs --file=<building.js>[,b.js]
@@ -196,9 +196,16 @@ export function auditBuildingFile(absPath, tier = 'L1', archetypeOverride = 'aut
     fails.push('MISSING_PHYSICAL_GLASS_TAG: glass/window materials must tag `_isWindowGlass = true` / `_isSkylightGlass = true` or reuse physical glass presets.');
   }
 
-  // Gate E: 6-facade anti-filler thickness
+  // Gate E: 6-facade anti-filler thickness + L1 main-entrance craft check
   if (isL1 && thinFacades.length > 0) {
     fails.push(`THIN_FACADE_SUBBLOCK: non-L3 subblocks are too thin (< 3 calls): ${thinFacades.join(', ')}`);
+  }
+  if (isL1 && !usesBlueprintCompiler && archetype === 'building') {
+    const hasDoorFrameOrHandle = /\b(?:winWhiteFrame|doorFrame|doorZ|doorW|doorBay|isDoorBay|pullHandle|handleX|handleZ|vestibule|portico)\b|门套|门斗|双开玻璃门|拉手|门扇/i.test(raw);
+    const hasStepsOrRamp = /\b(?:step|stair|platTopY|platY|apron)\b|台阶|踏步|门厅平台|迎宾前坪/i.test(raw);
+    if (!hasDoorFrameOrHandle || !hasStepsOrRamp) {
+      warns.push(`MODEST_ENTRANCE_CRAFT: incomplete main-entrance craft (portal/double-door frame & handles=${hasDoorFrameOrHandle ? 'OK' : 'MISSING'}, above-curb steps/apron=${hasStepsOrRamp ? 'OK' : 'MISSING'}) — L1 main entrances are the 1.7m player's closest focal anchor and MUST pass a y=2.1m 10m eye-level close-up!`);
+    }
   }
 
   // Gate F: Clean Roofline Hard Lock (zero exemptions)
@@ -268,6 +275,18 @@ export function buildCloseupShotSpecs(name, bounds, compareRefs = []) {
     return (hit && hit.path && fs.existsSync(hit.path)) ? hit.path : undefined;
   };
   return [
+    {
+      file: `${safeId}_entrance_eye_south_10m.png`,
+      label: `${safeId} · 2.1m Eye-Level South Entrance 10m Close-Up`,
+      pos: [cx, 2.1, +(bounds.maxZ + 10.5).toFixed(1)],
+      target: [cx, 2.2, +(bounds.maxZ - 1.5).toFixed(1)],
+    },
+    {
+      file: `${safeId}_entrance_eye_north_10m.png`,
+      label: `${safeId} · 2.1m Eye-Level North Entrance 10m Close-Up`,
+      pos: [cx, 2.1, +(bounds.minZ - 10.5).toFixed(1)],
+      target: [cx, 2.2, +(bounds.minZ + 1.5).toFixed(1)],
+    },
     {
       file: `${safeId}_closeup_south_18m.png`,
       label: `${safeId} · 18m South Close-Up`,
@@ -381,7 +400,7 @@ if (import.meta.url === `file://${process.argv[1].replace(/\\/g, '/')}` || proce
   const reports = targets.map((t) => ({ id: t.id, ...auditBuildingFile(t.absPath, t.tier, archetypeCli) }));
   const failCount = reports.filter((r) => !r.passed).length;
 
-  console.log(`\n=== [Gate 4 · Archetype-Aware L1 Building Fidelity Gate] (${reports.length} targets) ===`);
+  console.log(`\n=== [Gate 4 · Archetype & Entrance-Aware L1 Building Fidelity Gate v3.8] (${reports.length} targets) ===`);
   for (const r of reports) {
     const icon = r.passed ? 'PASS' : 'FAIL';
     const m = r.metrics || {};
@@ -411,7 +430,7 @@ if (import.meta.url === `file://${process.argv[1].replace(/\\/g, '/')}` || proce
     if (specs.length) {
       fs.mkdirSync(path.dirname(path.resolve(emitSpecPath)), { recursive: true });
       fs.writeFileSync(emitSpecPath, JSON.stringify(specs, null, 2) + '\n', 'utf8');
-      console.log(`\nSAVED_CLOSEUP_SHOT_SPEC: ${path.resolve(emitSpecPath)} (${specs.length} 18m/40m shots)`);
+      console.log(`\nSAVED_CLOSEUP_SHOT_SPEC: ${path.resolve(emitSpecPath)} (${specs.length} 2.1m-entrance/18m/40m shots)`);
     }
   }
 

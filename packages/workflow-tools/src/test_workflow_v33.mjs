@@ -846,12 +846,13 @@ export function buildPlainBox() {
   ]);
   const closeupSpecs = fs.existsSync(closeupSpecOut) ? JSON.parse(fs.readFileSync(closeupSpecOut, 'utf8')) : [];
   assertCase(
-    'T37 building_fidelity_gate blocks plain box + rooftop HVAC, passes starter-template & emits 7 18m/40m closeup shots',
+    'T37 building_fidelity_gate blocks plain box + rooftop HVAC, passes starter-template & emits 9 (2.1m entrance + 18m/40m) closeup shots',
     t37Fail.code !== 0 &&
     t37Fail.out.includes('ROOFTOP_EQUIPMENT_FORBIDDEN') &&
     t37Pass.code === 0 &&
     t37Pass.out.includes('BUILDING_FIDELITY_GATE_RESULT: PASS') &&
-    closeupSpecs.length === 7,
+    closeupSpecs.length === 9 &&
+    closeupSpecs.some((s) => s.file.includes('_entrance_eye_south_10m') && s.pos?.[1] === 2.1),
     `failExit=${t37Fail.code} passExit=${t37Pass.code} shots=${closeupSpecs.length}`
   );
 
@@ -1048,7 +1049,30 @@ export function buildPlainBox() {
     `facade=${hasFacadeWedge} fence=${hasFenceWedge} road=${hasRoadWedge} alignedWarn=${alignedRes.warnings.length}`
   );
 
-  console.log(`\nWORKFLOW_V50_SELFTEST_SUMMARY: PASSED=${passed}, FAILED=${failed}`);
+  // T47: v1.6.1 Entrance-First gate (MODEST_ENTRANCE_CRAFT + 2.1m eye-level close-ups), 360° Chinese-garden waterfront bank & noParkingZones bike guard
+  const { auditBuildingFile: auditBldg47, buildCloseupShotSpecs: buildShots47 } = await import(pathToFileURL(path.join(TOOLS_DIR, 'building_fidelity_gate.mjs')).href);
+  const { buildContinuousChineseGardenBank } = await import(pathToFileURL(path.join(REPO_ROOT, 'packages', 'world-kits', 'src', 'campus-waterfront-kit.js')).href);
+  const noEntryFile = path.join(sDir, 'no_entrance_bldg.js');
+  fs.writeFileSync(noEntryFile, `
+export function buildNoEntry() {
+  const tex = new THREE.DataTexture(new Uint8Array(16), 2, 2);
+  const m = new THREE.MeshStandardMaterial({ map: tex, color: 0xffffff });
+  return { m };
+}
+`, 'utf8');
+  const noEntryAudit = auditBldg47(noEntryFile, 'L1', 'building');
+  const hasEntranceWarn = noEntryAudit.warns.some((w) => w.includes('MODEST_ENTRANCE_CRAFT'));
+  const eyeSpecs = buildShots47('demo_hall', { minX: -20, maxX: 20, minZ: -10, maxZ: 10 });
+  const eyeCount = eyeSpecs.filter((s) => s.file.includes('_entrance_eye_') && s.pos?.[1] === 2.1).length;
+  const ambientSrc = fs.readFileSync(path.join(REPO_ROOT, 'packages', 'map-system', 'src', 'base-world', 'campus-ambient-life.js'), 'utf8');
+  const hasNoParkBikeGuard = /isHardscapeRectClean[\s\S]{0,1400}noParkingZones\.some/.test(ambientSrc);
+  assertCase(
+    'T47 v1.6.1 Entrance-First gate (MODEST_ENTRANCE_CRAFT + 2x 2.1m eye shots) + 360° Chinese-garden bank export + noParkingZones bike guard',
+    hasEntranceWarn && eyeCount === 2 && typeof buildContinuousChineseGardenBank === 'function' && hasNoParkBikeGuard,
+    `entWarn=${hasEntranceWarn} eyeCount=${eyeCount} bankFn=${typeof buildContinuousChineseGardenBank} noParkBike=${hasNoParkBikeGuard}`
+  );
+
+  console.log(`\nWORKFLOW_V51_SELFTEST_SUMMARY: PASSED=${passed}, FAILED=${failed}`);
   process.exitCode = failed === 0 ? 0 : 1;
 } finally {
   try { fs.rmSync(TMP_MAP_DIR, { recursive: true, force: true }); } catch {}

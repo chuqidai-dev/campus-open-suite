@@ -65,10 +65,10 @@ export const COZY_SHAPE_MAP = {
   shrub:      { shape: 'shrub',      variants: 4, foliageType: 'evergreen_shrub',   category: '常绿灌木', deciduous: false, wasAutumnYellow: false, wasAutumnColored: false, autumnColor: 'evergreen', springPal: 'evergreen_jade', autumnPal: 'evergreen_jade', pal: 'evergreen_jade', palId: 3, barkId: 0, tint: [1.00, 1.00, 1.00] },
   shrub_blossom:  { shape: 'shrub',          variants: 4, foliageType: 'evergreen_shrub',   category: '花境灌木', deciduous: false, wasAutumnYellow: false, wasAutumnColored: false, autumnColor: 'pink',      springPal: 'blossom_pink',   autumnPal: 'blossom_pink',   pal: 'blossom_pink',   palId: 5, barkId: 0, tint: [1.00, 1.00, 1.00] },
   shrub_gold:     { shape: 'shrub',          variants: 4, foliageType: 'evergreen_shrub',   category: '花境灌木', deciduous: false, wasAutumnYellow: true,  wasAutumnColored: true,  autumnColor: 'yellow',    springPal: 'fresh_green',    autumnPal: 'autumn_gold',    pal: 'fresh_green',    palId: 1, barkId: 0, tint: [1.04, 1.02, 0.96] },
-  bamboo:         { shape: 'bamboo',         variants: 2, foliageType: 'evergreen_broad',   category: '江南竹丛', deciduous: false, wasAutumnYellow: false, wasAutumnColored: false, autumnColor: 'evergreen', springPal: 'fresh_green',    autumnPal: 'fresh_green',    pal: 'fresh_green',    palId: 0, barkId: 0, tint: [0.98, 1.04, 0.96] },
+  bamboo:         { shape: 'bamboo',         variants: 3, foliageType: 'evergreen_broad',   category: '江南竹丛', deciduous: false, wasAutumnYellow: false, wasAutumnColored: false, autumnColor: 'evergreen', springPal: 'fresh_green',    autumnPal: 'fresh_green',    pal: 'fresh_green',    palId: 0, barkId: 0, tint: [0.98, 1.04, 0.96] },
   palm:           { shape: 'palm',           variants: 2, foliageType: 'evergreen_broad',   category: '南方棕榈', deciduous: false, wasAutumnYellow: false, wasAutumnColored: false, autumnColor: 'evergreen', springPal: 'evergreen_jade', autumnPal: 'evergreen_jade', pal: 'evergreen_jade', palId: 3, barkId: 0, tint: [1.02, 1.04, 0.98] },
   cycad:          { shape: 'cycad',          variants: 2, foliageType: 'evergreen_shrub',   category: '苏铁矮棕', deciduous: false, wasAutumnYellow: false, wasAutumnColored: false, autumnColor: 'evergreen', springPal: 'evergreen_jade', autumnPal: 'evergreen_jade', pal: 'evergreen_jade', palId: 3, barkId: 0, tint: [0.96, 1.02, 0.98] },
-  weeping_willow: { shape: 'weeping_willow', variants: 3, foliageType: 'deciduous',         category: '滨水垂柳', deciduous: true,  wasAutumnYellow: true,  wasAutumnColored: true,  autumnColor: 'yellow',    springPal: 'willow_tender',  autumnPal: 'autumn_gold',    pal: 'willow_tender',  palId: 6, barkId: 0, tint: [1.00, 1.00, 1.00] },
+  weeping_willow: { shape: 'weeping_willow', variants: 5, foliageType: 'deciduous',         category: '滨水垂柳', deciduous: true,  wasAutumnYellow: true,  wasAutumnColored: true,  autumnColor: 'yellow',    springPal: 'willow_tender',  autumnPal: 'autumn_gold',    pal: 'willow_tender',  palId: 6, barkId: 0, tint: [1.00, 1.00, 1.00] },
 };
 
 function mulberry32(seed) {
@@ -601,16 +601,52 @@ function addOilPineUmbrellaPad(b, cx, cz, yBot, padH, padR, sides, crownHMin, cr
   }
 }
 
-// 3c. 水彩像素风【垂柳】v4.0 专属原语（与全校雕塑块面阔叶/松柏 100% 同源的低多边形体块语言）：
-//     - addWillowCurvedLimb：硬朗 6 棱折弯分杈老柳干与主弧枝（简洁雕塑体块、拒绝细碎写实树杈！）
-//     - addWillowPixelBar：等宽方形长条体块柳条（全程 100% 等宽正方截面 + 平切方头 + 4 段利落折弯 + 硬朗块面法线，
-//       既具中国水墨垂柳的曲干拂水意境，又与全校像素水彩几何体块画风浑然一体！）
-function addWillowCurvedLimb(b, rawPts, rawRadii, sides = 6, lobeStart = 1) {
+// 3c. 水彩像素风【垂柳】v4.5 专属原语（柔顺曲干古柳皮 × 流云拱顶阔笔水彩垂幔，100% 同源全校水彩语言，0 新增 DrawCall 0 闪烁）：
+//     - addWillowCurvedLimb：无扭转 10 棱柔顺雕塑曲干与自然外张根基 + 柔弧拱枝领口（flatMix=0.04 彻底清零竖向硬棱折缝！）
+//     - addWillowWatercolorDrape：6 棱柔滑弯月「阔笔水彩垂幔」（宽肩自然叠合 + flatMix=0.08 温润水彩体积，告别折纸斜折！）
+//     - addWillowPixelBar：柔和外缘拂风细柳丝（紧贴外幕点缀灵动垂梢，零悬空散条！）
+function addWillowCurvedLimb(b, rawPts, rawRadii, sides = 10, lobeStart = 1, opts = {}) {
   if (!rawPts || rawPts.length < 2) return;
-  const ctrlPts = rawPts;
-  const radii = rawRadii;
+  const subdiv = opts.subdiv ?? 3;
+  const chStart = opts.chStart ?? 0.0;
+  const chEnd = opts.chEnd ?? 1.0;
+  const kindVal = opts.kind ?? 0.14;
+  const flatMix = opts.flatMix ?? 0.04;
+  const baseFlute = opts.baseFlute ?? 0.0;
+  const flutePhase = opts.flutePhase ?? 0.4;
+
+  // Catmull-Rom 加密平滑脊线与半径（全程无扭转平行传输标架，彻底杜绝折纸斜缝与分段台阶！）
+  const ctrlPts = [];
+  const radii = [];
+  const chVals = [];
+  const fracs = [];
+  const nRaw = rawPts.length;
+  for (let seg = 0; seg < nRaw - 1; seg++) {
+    const p0 = rawPts[Math.max(0, seg - 1)];
+    const p1 = rawPts[seg];
+    const p2 = rawPts[seg + 1];
+    const p3 = rawPts[Math.min(nRaw - 1, seg + 2)];
+    const r0 = rawRadii[Math.max(0, seg - 1)];
+    const r1 = rawRadii[seg];
+    const r2 = rawRadii[seg + 1];
+    const r3 = rawRadii[Math.min(nRaw - 1, seg + 2)];
+    const steps = (seg === nRaw - 2) ? subdiv : subdiv - 1;
+    for (let k = 0; k <= steps; k++) {
+      const t = k / subdiv;
+      const t2 = t * t, t3 = t2 * t;
+      const px = 0.5 * ((2 * p1[0]) + (-p0[0] + p2[0]) * t + (2 * p0[0] - 5 * p1[0] + 4 * p2[0] - p3[0]) * t2 + (-p0[0] + 3 * p1[0] - 3 * p2[0] + p3[0]) * t3);
+      const py = 0.5 * ((2 * p1[1]) + (-p0[1] + p2[1]) * t + (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2 + (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * t3);
+      const pz = 0.5 * ((2 * p1[2]) + (-p0[2] + p2[2]) * t + (2 * p0[2] - 5 * p1[2] + 4 * p2[2] - p3[2]) * t2 + (-p0[2] + 3 * p1[2] - 3 * p2[2] + p3[2]) * t3);
+      const rr = Math.max(0.025, 0.5 * ((2 * r1) + (-r0 + r2) * t + (2 * r0 - 5 * r1 + 4 * r2 - r3) * t2 + (-r0 + 3 * r1 - 3 * r2 + r3) * t3));
+      const frac = (seg + t) / (nRaw - 1);
+      ctrlPts.push([px, py, pz]);
+      radii.push(rr);
+      chVals.push(chStart + (chEnd - chStart) * frac);
+      fracs.push(frac);
+    }
+  }
+
   const nPts = ctrlPts.length;
-  // Build clean polygonal tangents + parallel-transport orthogonal basis (U, V)
   const tangents = [];
   for (let i = 0; i < nPts; i++) {
     const pPrev = ctrlPts[Math.max(0, i - 1)];
@@ -640,6 +676,8 @@ function addWillowCurvedLimb(b, rawPts, rawRadii, sides = 6, lobeStart = 1) {
 
     const p = ctrlPts[i];
     const r = radii[i];
+    const baseT = Math.max(0, 1.0 - fracs[i] / 0.28);
+    const fluteAmp = baseFlute * baseT * baseT;
     const ring = [];
     for (let s = 0; s < sides; s++) {
       const a = (s / sides) * Math.PI * 2;
@@ -647,34 +685,47 @@ function addWillowCurvedLimb(b, rawPts, rawRadii, sides = 6, lobeStart = 1) {
       const nx = ux * ca + vx * sa;
       const ny = uy * ca + vy * sa;
       const nz = uz * ca + vz * sa;
-      ring.push([p[0] + nx * r, p[1] + ny * r, p[2] + nz * r, nx, ny, nz]);
+      // 仅贴地 28% 处柔顺外张 4 股树根微楞，主干与分枝零折纸起皱！
+      const rEff = r * (1.0 + fluteAmp * Math.cos(a * 4.0 + flutePhase));
+      ring.push([p[0] + nx * rEff, p[1] + ny * rEff, p[2] + nz * rEff, nx, ny, nz]);
     }
     rings.push(ring);
   }
 
   for (let i = 0; i < nPts - 1; i++) {
     const rA = rings[i], rB = rings[i + 1];
+    const chA = chVals[i], chB = chVals[i + 1];
     const lobeId = lobeStart + i;
     for (let s = 0; s < sides; s++) {
       const sn = (s + 1) % sides;
       const a0 = rA[s], a1 = rA[sn], b0 = rB[s], b1 = rB[sn];
-      const i00 = pushVert(b, a0[0], a0[1], a0[2], a0[3], a0[4], a0[5], a0[3], a0[4], a0[5], a0[3], a0[4], a0[5], 0.0, 0.0, lobeId);
-      const i10 = pushVert(b, a1[0], a1[1], a1[2], a1[3], a1[4], a1[5], a1[3], a1[4], a1[5], a1[3], a1[4], a1[5], 0.0, 0.0, lobeId);
-      const i01 = pushVert(b, b0[0], b0[1], b0[2], b0[3], b0[4], b0[5], b0[3], b0[4], b0[5], b0[3], b0[4], b0[5], 0.0, 0.0, lobeId);
-      const i11 = pushVert(b, b1[0], b1[1], b1[2], b1[3], b1[4], b1[5], b1[3], b1[4], b1[5], b1[3], b1[4], b1[5], 0.0, 0.0, lobeId);
       const ex1 = a1[0] - a0[0], ey1 = a1[1] - a0[1], ez1 = a1[2] - a0[2];
       const ex2 = b0[0] - a0[0], ey2 = b0[1] - a0[1], ez2 = b0[2] - a0[2];
-      const crx = ey1 * ez2 - ez1 * ey2, cry = ez1 * ex2 - ex1 * ez2, crz = ex1 * ey2 - ey1 * ex2;
+      let fnx = ey1 * ez2 - ez1 * ey2, fny = ez1 * ex2 - ex1 * ez2, fnz = ex1 * ey2 - ey1 * ex2;
       const mx = a0[3] + a1[3] + b0[3] + b1[3], my = a0[4] + a1[4] + b0[4] + b1[4], mz = a0[5] + a1[5] + b0[5] + b1[5];
-      if (crx * mx + cry * my + crz * mz >= 0) b.idx.push(i00, i10, i01, i10, i11, i01);
+      const flip = (fnx * mx + fny * my + fnz * mz) < 0;
+      if (flip) { fnx = -fnx; fny = -fny; fnz = -fnz; }
+      const fl = Math.hypot(fnx, fny, fnz) || 1;
+      fnx /= fl; fny /= fl; fnz /= fl;
+      const emitV = (v, chv) => {
+        let lnx = v[3] * (1 - flatMix) + fnx * flatMix;
+        let lny = v[4] * (1 - flatMix) + fny * flatMix;
+        let lnz = v[5] * (1 - flatMix) + fnz * flatMix;
+        const ll = Math.hypot(lnx, lny, lnz) || 1;
+        lnx /= ll; lny /= ll; lnz /= ll;
+        return pushVert(b, v[0], v[1], v[2], lnx, lny, lnz, v[3], v[4], v[5], lnx, lny, lnz, kindVal, chv, lobeId);
+      };
+      const i00 = emitV(a0, chA), i10 = emitV(a1, chA), i01 = emitV(b0, chB), i11 = emitV(b1, chB);
+      if (!flip) b.idx.push(i00, i10, i01, i10, i11, i01);
       else b.idx.push(i00, i01, i10, i10, i01, i11);
     }
   }
   const lastPt = ctrlPts[nPts - 1];
   const lastT = tangents[nPts - 1];
   const lastRing = rings[nPts - 1];
-  const cIdx = pushVert(b, lastPt[0], lastPt[1], lastPt[2], lastT[0], lastT[1], lastT[2], lastT[0], lastT[1], lastT[2], lastT[0], lastT[1], lastT[2], 0.0, 0.0, lobeStart + nPts);
-  const rimIdxs = lastRing.map((v) => pushVert(b, v[0], v[1], v[2], lastT[0], lastT[1], lastT[2], lastT[0], lastT[1], lastT[2], lastT[0], lastT[1], lastT[2], 0.0, 0.0, lobeStart + nPts));
+  const lastCh = chVals[nPts - 1];
+  const cIdx = pushVert(b, lastPt[0], lastPt[1], lastPt[2], lastT[0], lastT[1], lastT[2], lastT[0], lastT[1], lastT[2], lastT[0], lastT[1], lastT[2], kindVal, lastCh, lobeStart + nPts);
+  const rimIdxs = lastRing.map((v) => pushVert(b, v[0], v[1], v[2], lastT[0], lastT[1], lastT[2], lastT[0], lastT[1], lastT[2], lastT[0], lastT[1], lastT[2], kindVal, lastCh, lobeStart + nPts));
   for (let s = 0; s < sides; s++) {
     const sn = (s + 1) % sides;
     const p0 = lastRing[s], p1 = lastRing[sn];
@@ -686,6 +737,140 @@ function addWillowCurvedLimb(b, rawPts, rawRadii, sides = 6, lobeStart = 1) {
   }
 }
 
+function addWillowWatercolorDrape(b, rootPt, dirAng, {
+  archOut = 1.05,
+  archUp = 0.55,
+  dropH = 3.2,
+  windX = 0.36,
+  windZ = 0.12,
+  sideDrift = 0.14,
+  halfW = 0.34,
+  halfT = 0.17,
+  kind = 1.13,
+  flatMix = 0.08,
+}, crownCenter, crownHMin, crownHMax, lobeId) {
+  const invSpan = 1 / Math.max(0.2, crownHMax - crownHMin);
+  const ux0 = Math.cos(dirAng), uz0 = Math.sin(dirAng);
+  const px0 = -uz0, pz0 = ux0;
+
+  // 7 站柔美喷泉拱瀑曲线：宽肩自然叠合形成连续流云拱顶 → 中段温润垂幕 → 水彩阔笔柔顺收梢
+  const centers = [
+    [rootPt[0] - ux0 * archOut * 0.18, Math.max(crownHMin, rootPt[1] + archUp * 0.24), rootPt[2] - uz0 * archOut * 0.18],
+    [rootPt[0] + ux0 * archOut * 0.26, Math.max(crownHMin, rootPt[1] + archUp * 1.02), rootPt[2] + uz0 * archOut * 0.26],
+    [rootPt[0] + ux0 * archOut * 0.68 + windX * 0.06, Math.max(crownHMin, rootPt[1] + archUp * 0.62 - dropH * 0.06), rootPt[2] + uz0 * archOut * 0.68 + windZ * 0.06],
+    [rootPt[0] + ux0 * archOut * 0.96 + windX * 0.20 + px0 * sideDrift * 0.24, Math.max(crownHMin, rootPt[1] - dropH * 0.30), rootPt[2] + uz0 * archOut * 0.96 + windZ * 0.20 + pz0 * sideDrift * 0.24],
+    [rootPt[0] + ux0 * archOut * 1.03 + windX * 0.46 + px0 * sideDrift * 0.54, Math.max(crownHMin, rootPt[1] - dropH * 0.58), rootPt[2] + uz0 * archOut * 1.03 + windZ * 0.46 + pz0 * sideDrift * 0.54],
+    [rootPt[0] + ux0 * archOut * 1.06 + windX * 0.78 + px0 * sideDrift * 0.82, Math.max(crownHMin, rootPt[1] - dropH * 0.83), rootPt[2] + uz0 * archOut * 1.06 + windZ * 0.78 + pz0 * sideDrift * 0.82],
+    [rootPt[0] + ux0 * archOut * 1.07 + windX * 1.02 + px0 * sideDrift * 1.00, Math.max(crownHMin, rootPt[1] - dropH), rootPt[2] + uz0 * archOut * 1.07 + windZ * 1.02 + pz0 * sideDrift * 1.00],
+  ];
+  const wProf = [0.78, 1.24, 1.22, 0.98, 0.74, 0.48, 0.24];
+  const tProf = [0.68, 1.02, 0.96, 0.80, 0.60, 0.40, 0.20];
+
+  const tangents = [];
+  for (let s = 0; s < centers.length; s++) {
+    const pPrev = centers[Math.max(0, s - 1)];
+    const pNext = centers[Math.min(centers.length - 1, s + 1)];
+    let tx = pNext[0] - pPrev[0], ty = pNext[1] - pPrev[1], tz = pNext[2] - pPrev[2];
+    const tl = Math.hypot(tx, ty, tz) || 1;
+    tangents.push([tx / tl, ty / tl, tz / tl]);
+  }
+
+  let ax = px0, ay = 0, az = pz0;
+  const rings = [];
+  // 6 棱柔和弯月叶簇截面：外脊饱满受光、两侧柔翼过渡、内腹轻收含青蓝阴影（零生硬方棒！）
+  const prof6 = [
+    [ 0.00,  1.00],
+    [ 0.86,  0.34],
+    [ 0.74, -0.52],
+    [ 0.00, -0.88],
+    [-0.74, -0.52],
+    [-0.86,  0.34],
+  ];
+  for (let s = 0; s < centers.length; s++) {
+    const T = tangents[s];
+    const dot = ax * T[0] + ay * T[1] + az * T[2];
+    ax -= T[0] * dot; ay -= T[1] * dot; az -= T[2] * dot;
+    const al = Math.hypot(ax, ay, az) || 1;
+    ax /= al; ay /= al; az /= al;
+    // 确保 bx/by/bz 始终朝向树冠外上方（拱顶向上、垂面朝外）
+    let bx = T[1] * az - T[2] * ay;
+    let by = T[2] * ax - T[0] * az;
+    let bz = T[0] * ay - T[1] * ax;
+    const outRefX = ux0 * 0.75, outRefY = s <= 2 ? 0.85 : 0.15, outRefZ = uz0 * 0.75;
+    if (bx * outRefX + by * outRefY + bz * outRefZ < 0) { bx = -bx; by = -by; bz = -bz; }
+
+    const c = centers[s];
+    const hw = halfW * wProf[s];
+    const ht = halfT * tProf[s];
+    const ring = [];
+    for (let k = 0; k < 6; k++) {
+      const u = prof6[k][0] * hw;
+      const v = prof6[k][1] * ht;
+      ring.push([c[0] + ax * u + bx * v, c[1] + ay * u + by * v, c[2] + az * u + bz * v]);
+    }
+    rings.push(ring);
+  }
+
+  const emitFaceVert = (p, ctr, fnx, fny, fnz) => {
+    let snx = p[0] - ctr[0], sny = p[1] - ctr[1], snz = p[2] - ctr[2];
+    const snl = Math.hypot(snx, sny, snz) || 1;
+    snx /= snl; sny /= snl; snz /= snl;
+    let lnx = snx * (1 - flatMix) + fnx * flatMix;
+    let lny = sny * (1 - flatMix) + fny * flatMix;
+    let lnz = snz * (1 - flatMix) + fnz * flatMix;
+    const lnl = Math.hypot(lnx, lny, lnz) || 1;
+    lnx /= lnl; lny /= lnl; lnz /= lnl;
+
+    let cnx = p[0] - crownCenter[0];
+    let cny = (p[1] - crownCenter[1]) * 0.78 + 0.34;
+    let cnz = p[2] - crownCenter[2];
+    const cnl = Math.hypot(cnx, cny, cnz) || 1;
+    cnx /= cnl; cny /= cnl; cnz /= cnl;
+
+    const ch = THREE.MathUtils.clamp((p[1] - crownHMin) * invSpan, 0, 1);
+    return pushVert(b, p[0], p[1], p[2], lnx, lny, lnz, cnx, cny, cnz, lnx, lny, lnz, kind, ch, lobeId);
+  };
+
+  for (let s = 0; s < rings.length - 1; s++) {
+    const rA = rings[s], rB = rings[s + 1];
+    const cA = centers[s], cB = centers[s + 1];
+    for (let k = 0; k < 6; k++) {
+      const kn = (k + 1) % 6;
+      const p00 = rA[k], p10 = rA[kn], p01 = rB[k], p11 = rB[kn];
+      const ex1 = p10[0] - p00[0], ey1 = p10[1] - p00[1], ez1 = p10[2] - p00[2];
+      const ex2 = p01[0] - p00[0], ey2 = p01[1] - p00[1], ez2 = p01[2] - p00[2];
+      let fnx = ey1 * ez2 - ez1 * ey2, fny = ez1 * ex2 - ex1 * ez2, fnz = ex1 * ey2 - ey1 * ex2;
+      const mx = (p00[0] + p10[0] + p01[0] + p11[0]) * 0.25 - (cA[0] + cB[0]) * 0.5;
+      const my = (p00[1] + p10[1] + p01[1] + p11[1]) * 0.25 - (cA[1] + cB[1]) * 0.5;
+      const mz = (p00[2] + p10[2] + p01[2] + p11[2]) * 0.25 - (cA[2] + cB[2]) * 0.5;
+      if (fnx * mx + fny * my + fnz * mz < 0) { fnx = -fnx; fny = -fny; fnz = -fnz; }
+      const fnl = Math.hypot(fnx, fny, fnz) || 1;
+      fnx /= fnl; fny /= fnl; fnz /= fnl;
+      const i00 = emitFaceVert(p00, cA, fnx, fny, fnz);
+      const i10 = emitFaceVert(p10, cA, fnx, fny, fnz);
+      const i01 = emitFaceVert(p01, cB, fnx, fny, fnz);
+      const i11 = emitFaceVert(p11, cB, fnx, fny, fnz);
+      const crx = ey1 * ez2 - ez1 * ey2, cry = ez1 * ex2 - ex1 * ez2, crz = ex1 * ey2 - ey1 * ex2;
+      if (crx * fnx + cry * fny + crz * fnz >= 0) b.idx.push(i00, i10, i01, i10, i11, i01);
+      else b.idx.push(i00, i01, i10, i10, i01, i11);
+    }
+  }
+  const emitCap6 = (ring, ctr, outDir) => {
+    const cIdx = emitFaceVert(ctr, ctr, outDir[0], outDir[1], outDir[2]);
+    const rIdxs = ring.map((p) => emitFaceVert(p, ctr, outDir[0], outDir[1], outDir[2]));
+    for (let k = 0; k < 6; k++) {
+      const kn = (k + 1) % 6;
+      const ex1 = ring[k][0] - ctr[0], ey1 = ring[k][1] - ctr[1], ez1 = ring[k][2] - ctr[2];
+      const ex2 = ring[kn][0] - ctr[0], ey2 = ring[kn][1] - ctr[1], ez2 = ring[kn][2] - ctr[2];
+      const crx = ey1 * ez2 - ez1 * ey2, cry = ez1 * ex2 - ex1 * ez2, crz = ex1 * ey2 - ey1 * ex2;
+      if (crx * outDir[0] + cry * outDir[1] + crz * outDir[2] >= 0) b.idx.push(cIdx, rIdxs[k], rIdxs[kn]);
+      else b.idx.push(cIdx, rIdxs[kn], rIdxs[k]);
+    }
+  };
+  emitCap6(rings[0], centers[0], [-tangents[0][0], -tangents[0][1], -tangents[0][2]]);
+  emitCap6(rings[rings.length - 1], centers[centers.length - 1], tangents[tangents.length - 1]);
+}
+
 function addWillowPixelBar(b, rootPt, dirAng, {
   archOut = 0.85,
   archUp = 0.28,
@@ -693,27 +878,26 @@ function addWillowPixelBar(b, rootPt, dirAng, {
   windX = 0.42,
   windZ = 0.14,
   sideDrift = 0.14,
-  halfS = 0.115, // 等宽正方形截面半边长（全程 100% 恒定等宽！绝不削尖！）
+  halfS = 0.115,
   kind = 1.12,
-  flatMix = 0.96,
+  flatMix = 0.42,
 }, crownCenter, crownHMin, crownHMax, lobeId) {
   const invSpan = 1 / Math.max(0.2, crownHMax - crownHMin);
   const ux0 = Math.cos(dirAng), uz0 = Math.sin(dirAng);
   const px0 = -uz0, pz0 = ux0;
 
-  // 6 站（5 段利落低模折面）100% 等宽方形长条体块：
-  //   站 0 → 1 → 2：双折柔拱冠肩（消除单拐角发肿尖顶，同时保持干脆像素折面棱线！）
-  //   站 2 → 3 → 4 → 5：等宽正方形长条顺风垂落至平切方头收尾（全程恒宽、零削尖！）
+  // 7 站轻盈拂风外缘柳丝：柔和外扬收细，点缀阔笔水彩垂幔外轮廓的灵动飘逸感！
   const centers = [
     [rootPt[0], rootPt[1], rootPt[2]],
-    [rootPt[0] + ux0 * archOut * 0.34, Math.max(crownHMin, rootPt[1] + archUp * 0.86), rootPt[2] + uz0 * archOut * 0.34],
-    [rootPt[0] + ux0 * archOut * 0.74 + windX * 0.08, Math.max(crownHMin, rootPt[1] + archUp * 0.72 - dropH * 0.06), rootPt[2] + uz0 * archOut * 0.74 + windZ * 0.08],
-    [rootPt[0] + ux0 * archOut * 0.96 + windX * 0.22 + px0 * sideDrift * 0.28, Math.max(crownHMin, rootPt[1] - dropH * 0.30), rootPt[2] + uz0 * archOut * 0.96 + windZ * 0.22 + pz0 * sideDrift * 0.28],
-    [rootPt[0] + ux0 * archOut * 1.01 + windX * 0.58 + px0 * sideDrift * 0.68, Math.max(crownHMin, rootPt[1] - dropH * 0.66), rootPt[2] + uz0 * archOut * 1.01 + windZ * 0.58 + pz0 * sideDrift * 0.68],
-    [rootPt[0] + ux0 * archOut * 1.02 + windX * 1.00 + px0 * sideDrift * 1.00, Math.max(crownHMin, rootPt[1] - dropH), rootPt[2] + uz0 * archOut * 1.02 + windZ * 1.00 + pz0 * sideDrift * 1.00],
+    [rootPt[0] + ux0 * archOut * 0.30, Math.max(crownHMin, rootPt[1] + archUp * 0.88), rootPt[2] + uz0 * archOut * 0.30],
+    [rootPt[0] + ux0 * archOut * 0.68 + windX * 0.06, Math.max(crownHMin, rootPt[1] + archUp * 0.68 - dropH * 0.05), rootPt[2] + uz0 * archOut * 0.68 + windZ * 0.06],
+    [rootPt[0] + ux0 * archOut * 0.94 + windX * 0.18 + px0 * sideDrift * 0.24, Math.max(crownHMin, rootPt[1] - dropH * 0.26), rootPt[2] + uz0 * archOut * 0.94 + windZ * 0.18 + pz0 * sideDrift * 0.24],
+    [rootPt[0] + ux0 * archOut * 1.00 + windX * 0.44 + px0 * sideDrift * 0.56, Math.max(crownHMin, rootPt[1] - dropH * 0.54), rootPt[2] + uz0 * archOut * 1.00 + windZ * 0.44 + pz0 * sideDrift * 0.56],
+    [rootPt[0] + ux0 * archOut * 1.03 + windX * 0.76 + px0 * sideDrift * 0.84, Math.max(crownHMin, rootPt[1] - dropH * 0.80), rootPt[2] + uz0 * archOut * 1.03 + windZ * 0.76 + pz0 * sideDrift * 0.84],
+    [rootPt[0] + ux0 * archOut * 1.05 + windX * 1.05 + px0 * sideDrift * 1.05, Math.max(crownHMin, rootPt[1] - dropH), rootPt[2] + uz0 * archOut * 1.05 + windZ * 1.05 + pz0 * sideDrift * 1.05],
   ];
+  const widthProfile = [0.76, 1.04, 0.96, 0.82, 0.64, 0.46, 0.30];
 
-  // Segment unit directions for exact miter-compensated constant square cross-section (capped <= 1.14 so elbows never bulge)
   const segDirs = [];
   for (let s = 0; s < centers.length - 1; s++) {
     const dx = centers[s + 1][0] - centers[s][0];
@@ -755,9 +939,9 @@ function addWillowPixelBar(b, rootPt, dirAng, {
     const bz = T[0] * ay - T[1] * ax;
 
     const c = centers[s];
-    // 100% 恒定等宽正方形截面（转角处 B 轴沿弯曲面自动斜接补偿，保证折弯处绝不捏扁！）
-    const hw = halfS;
-    const ht = halfS * miterScales[s];
+    const wScale = widthProfile[s];
+    const hw = halfS * wScale * 1.06;
+    const ht = halfS * wScale * 0.90 * miterScales[s];
     rings.push([
       [c[0] + ax * hw + bx * ht, c[1] + ay * hw + by * ht, c[2] + az * hw + bz * ht],
       [c[0] - ax * hw + bx * ht, c[1] - ay * hw + by * ht, c[2] - az * hw + bz * ht],
@@ -940,7 +1124,7 @@ function addSculptedCozyShrub(b, R, H, rng, variantIdx = 0) {
 
 // =========================================================================
 // 5. 4 大精简原画风形状家族生成器（共� 7 套共享几何，原版 30 套削� 77%� // =========================================================================
-export function generateCozyTreeVariant(speciesOrShape, seed = 1001) {
+export function generateCozyTreeVariant(speciesOrShape, seed = 1001, explicitVariant = -1) {
   const mapped = COZY_SHAPE_MAP[speciesOrShape];
   const shape = mapped ? mapped.shape : speciesOrShape;
   const nom = COZY_SPECIES_NOMINAL[shape === 'broadleaf' ? 'huai' : (COZY_SPECIES_NOMINAL[shape] ? shape : 'huai')];
@@ -1081,32 +1265,171 @@ export function generateCozyTreeVariant(speciesOrShape, seed = 1001) {
         ];
     addOrganicPolyCanopy(b, 0, baseY, 0, R, crownMin, crownMax, blocks, a0, 60, rng, { flatMix: 0.56 });
   } else if (shape === 'bamboo') {
-    // 原型 5 · 江南修竹丛（5-6 根微倾纤细竹竿 + 错层水彩多面体轻盈竹叶云，100% 复用 Campus_CozyTrees 水彩主着色器）
-    const culmCount = 5 + (Math.abs(seed) % 2);
+    // 原型 5 · 江南剑叶水墨翠竹 v2.0（3 套高低疏密生态竹丛 × 青翠分节立体竹节环竹竿 × 6 面实体微拱折面剑叶簇，100% 复用 Campus_CozyTrees 单一 InstancedMesh、0 新增 DrawCall、~900 面/丛！）
+    const vIdx = (Number.isInteger(explicitVariant) && explicitVariant >= 0)
+      ? (explicitVariant % 3)
+      : (Math.abs(seed) % 3);
     const rot0 = rng() * Math.PI * 2;
-    const crownMin = H * 0.34;
-    const crownMax = H * 1.04;
-    for (let i = 0; i < culmCount; i++) {
-      const a = rot0 + (i / culmCount) * Math.PI * 2 + (rng() - 0.5) * 0.42;
-      const baseD = R * (0.10 + rng() * 0.18);
-      const topD = R * (0.28 + rng() * 0.34);
-      const chH = H * (0.76 + rng() * 0.22);
-      const bx = Math.cos(a) * baseD, bz = Math.sin(a) * baseD;
-      const mx = Math.cos(a) * (baseD + topD) * 0.48, mz = Math.sin(a) * (baseD + topD) * 0.48;
-      const tx = Math.cos(a) * topD, tz = Math.sin(a) * topD;
-      const r0 = 0.075 + rng() * 0.022;
-      addTrunkCylinder(b, bx, -0.10, bz, mx, chH * 0.52, mz, r0, r0 * 0.78, 6, 1 + i * 2);
-      addTrunkCylinder(b, mx, chH * 0.50, mz, tx, chH * 0.94, tz, r0 * 0.78, r0 * 0.48, 6, 2 + i * 2);
-    }
-    addHemisphereRootBase(b, R * 0.16, rng, { preset: Math.abs(seed) % 4, reachScale: 1.05, sizeScale: 0.75, yBot: -0.10, minHeight: 0.11 });
-    const bBlocks = [
-      [ 0.30,  0.22,  0.10, 0.54, 0.72, 0.92, false],
-      [-0.32,  0.14, -0.14, 0.52, 0.70, 0.94, true],
-      [ 0.04, -0.16,  0.34, 0.48, 0.68, 0.90, false],
-      [-0.14, -0.22, -0.32, 0.46, 0.66, 0.92, false],
-      [ 0.02,  0.52, -0.04, 0.50, 0.68, 0.96, true],
+    const crownMin = H * 0.42;
+    const crownMax = H * 1.06;
+
+    // 1) 辅助：青翠分节竹竿段（kind=0.60）+ 立体微鼓浅青竹节环（kind=0.68），全 5 棱平滑着色、0 棕色木棍！
+    const emitBambooTube = (x0, y0, z0, x1, y1, z1, r0, r1, kindVal, ch0, ch1, lobeId) => {
+      const segs = 5;
+      const dx = x1 - x0, dy = y1 - y0, dz = z1 - z0;
+      const dl = Math.hypot(dx, dy, dz) || 1;
+      const ux = dx / dl, uy = dy / dl, uz = dz / dl;
+      const ref = Math.abs(uy) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+      let tx = ref[1] * uz - ref[2] * uy;
+      let ty = ref[2] * ux - ref[0] * uz;
+      let tz = ref[0] * uy - ref[1] * ux;
+      const tl = Math.hypot(tx, ty, tz) || 1;
+      tx /= tl; ty /= tl; tz /= tl;
+      const bx = uy * tz - uz * ty, by = uz * tx - ux * tz, bz = ux * ty - uy * tx;
+      const base = b.pos.length / 3;
+      for (let i = 0; i <= segs; i++) {
+        const a = (i / segs) * Math.PI * 2;
+        const ca = Math.cos(a), sa = Math.sin(a);
+        const nx = tx * ca + bx * sa, ny = ty * ca + by * sa, nz = tz * ca + bz * sa;
+        pushVert(b, x0 + nx * r0, y0 + ny * r0, z0 + nz * r0, nx, ny, nz, nx, ny, nz, nx, ny, nz, kindVal, ch0, lobeId);
+        pushVert(b, x1 + nx * r1, y1 + ny * r1, z1 + nz * r1, nx, ny, nz, nx, ny, nz, nx, ny, nz, kindVal, ch1, lobeId);
+      }
+      for (let i = 0; i < segs; i++) {
+        const a0 = base + i * 2, a1 = a0 + 1, b0 = a0 + 2, b1 = a0 + 3;
+        b.idx.push(a0, a1, b0, b0, a1, b1);
+      }
+    };
+
+    // 2) 辅助：实体双面 6 三角微拱立体剑形竹叶（4 面折脊受光顶面 + 2 面清黛暗底面，FrontSide 全角度无缺失、无 alphaTest 过绘！）
+    const emitSwordLeaf = (ox, oy, oz, yaw, pitch, roll, len, wid, droop, chFrac, lobeId) => {
+      const cy = Math.cos(yaw), sy = Math.sin(yaw);
+      const cp = Math.cos(pitch), sp = Math.sin(pitch);
+      const cr = Math.cos(roll), sr = Math.sin(roll);
+      const toW = (lx, ly, lz) => {
+        // 先绕 Z 滚转、再绕 X 俯仰、最后绕 Y 偏航
+        const rx = lx * cr - ly * sr;
+        const ry = lx * sr + ly * cr;
+        const px = rx;
+        const py = ry * cp - lz * sp;
+        const pz = ry * sp + lz * cp;
+        return [ox + px * cy + pz * sy, oy + py, oz - px * sy + pz * cy];
+      };
+      const p0 = toW(0, 0, 0);                        // 叶柄根
+      const pL = toW(-wid * 0.5, 0.03, len * 0.42);   // 左肩
+      const pM = toW(0,          0.08, len * 0.44);   // 立体中脊（微拱防扁平！）
+      const pR = toW( wid * 0.5, 0.03, len * 0.42);   // 右肩
+      const pT = toW(0,         -droop, len);         // 柔垂尖梢
+      const pB = toW(0,          0.01, len * 0.42);   // 底面薄脊（微偏移防前后共面闪烁！）
+
+      const pushTri = (a, c, d, flipN = false) => {
+        const ex1 = c[0] - a[0], ey1 = c[1] - a[1], ez1 = c[2] - a[2];
+        const ex2 = d[0] - a[0], ey2 = d[1] - a[1], ez2 = d[2] - a[2];
+        let nx = ey1 * ez2 - ez1 * ey2;
+        let ny = ez1 * ex2 - ex1 * ez2;
+        let nz = ex1 * ey2 - ey1 * ex2;
+        const nl = Math.hypot(nx, ny, nz) || 1;
+        nx /= nl; ny /= nl; nz /= nl;
+        if (flipN) { nx = -nx; ny = -ny; nz = -nz; }
+        const crN = flipN ? [0, -0.85, 0] : [0, 0.85, 0];
+        const i0 = pushVert(b, a[0], a[1], a[2], nx, ny, nz, nx, ny, nz, crN[0], crN[1], crN[2], 0.88, chFrac, lobeId);
+        const i1 = pushVert(b, c[0], c[1], c[2], nx, ny, nz, nx, ny, nz, crN[0], crN[1], crN[2], 0.88, chFrac, lobeId);
+        const i2 = pushVert(b, d[0], d[1], d[2], nx, ny, nz, nx, ny, nz, crN[0], crN[1], crN[2], 0.88, chFrac, lobeId);
+        b.idx.push(i0, i1, i2);
+      };
+      // 4 片折脊向阳顶面（法线朝 +Y，迎太阳呈清亮嫩翠）
+      pushTri(p0, pM, pL, false);
+      pushTri(p0, pR, pM, false);
+      pushTri(pL, pM, pT, false);
+      pushTri(pM, pR, pT, false);
+      // 2 片青黛背阴底面（法线朝 -Y，仰视与背光呈温润青黛影）
+      pushTri(p0, pL, pB, false);
+      pushTri(p0, pB, pR, false);
+      pushTri(pL, pT, pB, false);
+      pushTri(pB, pT, pR, false);
+    };
+
+    // 3) 3 套差异化生态竹丛编排（V0 挺拔庭院竹丛 6 竿 / V1 宽舒滨水竹林 7 竿 / V2 纤秀亭畔新竹 5 竿）
+    const culmPresets = [
+      // V0 · 庭院挺拔主竹丛（6 竿高低错落）
+      [
+        [ 0.02,  0.00,  0.05, -0.03, 1.00, 0.078],
+        [-0.17,  0.08, -0.38,  0.22, 0.90, 0.070],
+        [ 0.16,  0.10,  0.39,  0.24, 0.84, 0.066],
+        [-0.05, -0.15, -0.14, -0.38, 0.95, 0.074],
+        [ 0.20, -0.11,  0.46, -0.24, 0.75, 0.060],
+        [-0.21, -0.09, -0.46, -0.19, 0.70, 0.056],
+      ],
+      // V1 · 滨水宽舒茂密竹丛（7 竿微展外倾）
+      [
+        [ 0.00,  0.02,  0.06, -0.04, 1.04, 0.080],
+        [-0.18,  0.10, -0.44,  0.25, 0.92, 0.072],
+        [ 0.18,  0.11,  0.44,  0.26, 0.86, 0.068],
+        [-0.06, -0.16, -0.16, -0.42, 0.96, 0.074],
+        [ 0.22, -0.12,  0.50, -0.26, 0.78, 0.062],
+        [-0.23, -0.10, -0.50, -0.20, 0.72, 0.058],
+        [ 0.04,  0.19,  0.12,  0.46, 0.80, 0.064],
+      ],
+      // V2 · 纤秀年轻小竹丛（5 竿清瘦通透）
+      [
+        [ 0.00,  0.00,  0.04,  0.02, 0.86, 0.066],
+        [-0.15,  0.09, -0.34,  0.20, 0.78, 0.060],
+        [ 0.15,  0.08,  0.34,  0.20, 0.74, 0.058],
+        [-0.04, -0.14, -0.12, -0.34, 0.82, 0.062],
+        [ 0.16, -0.10,  0.36, -0.22, 0.66, 0.054],
+      ],
     ];
-    addOrganicPolyCanopy(b, 0, H * 0.68, 0, R, crownMin, crownMax, bBlocks, rot0, 70, rng, { flatMix: 0.62 });
+    const culms = culmPresets[vIdx];
+    const cR0 = Math.cos(rot0), sR0 = Math.sin(rot0);
+    const rotXZ = (lx, lz) => [lx * cR0 + lz * sR0, -lx * sR0 + lz * cR0];
+    let lobe = 1;
+
+    for (let ci = 0; ci < culms.length; ci++) {
+      const [bxF, bzF, txF, tzF, hF, rBase] = culms[ci];
+      const [bx, bz] = rotXZ(bxF * R, bzF * R);
+      const [tx, tz] = rotXZ(txF * R, tzF * R);
+      const chH = H * hF;
+      const rTop = rBase * 0.48;
+      const nSegs = 5;
+
+      // 逐节生成微拱抛物线青竹竿 + 浅青凸起竹节环（梢顶严收于最高叶簇下 0.06m，0 裸棍戳出！）
+      for (let si = 0; si < nSegs; si++) {
+        const t0 = si / nSegs, t1 = (si + 1) / nSegs;
+        const b0 = t0 * t0, b1 = t1 * t1;
+        const px0 = bx + (tx - bx) * b0, pz0 = bz + (tz - bz) * b0, py0 = si === 0 ? -0.12 : t0 * chH;
+        const px1 = bx + (tx - bx) * b1, pz1 = bz + (tz - bz) * b1, py1 = t1 * chH;
+        const sr0 = rBase + (rTop - rBase) * t0;
+        const sr1 = rBase + (rTop - rBase) * t1;
+        emitBambooTube(px0, py0, pz0, px1, py1, pz1, sr0, sr1, 0.60, t0, t1, lobe++);
+        if (si > 0) {
+          const ringR = sr0 * 1.24;
+          emitBambooTube(px0, py0 - 0.032, pz0, px0 + (px1 - px0) * 0.04, py0 + 0.032, pz0 + (pz1 - pz0) * 0.04, ringR, ringR, 0.68, t0, t0, lobe++);
+        }
+      }
+
+      // 沿竹竿中上段 4 个竹节位伸出放射立体剑形竹叶扇簇（下深翠、中清绿、梢顶嫩黄绿，灵动飘逸！）
+      const nodeFracs = [0.50, 0.68, 0.84, 0.99];
+      for (let ni = 0; ni < nodeFracs.length; ni++) {
+        const u = nodeFracs[ni];
+        const b2 = u * u;
+        const nx = bx + (tx - bx) * b2;
+        const nz = bz + (tz - bz) * b2;
+        const ny = chH * u;
+        const chFrac = THREE.MathUtils.clamp((ny - crownMin) / Math.max(0.2, crownMax - crownMin), 0.0, 1.0);
+        const leafCnt = ni === 3 ? 5 : 4;
+        const baseYaw = rng() * Math.PI * 2;
+        const lenScale = (ni >= 2 ? 0.54 : 0.42) * R;
+        const widScale = (ni >= 2 ? 0.135 : 0.112) * R;
+        for (let k = 0; k < leafCnt; k++) {
+          const lyaw = baseYaw + (k / leafCnt) * Math.PI * 2 + (rng() - 0.5) * 0.42;
+          const lpitch = 0.16 + (3 - ni) * 0.08 + (rng() - 0.5) * 0.16;
+          const lroll = (rng() - 0.5) * 0.24;
+          const llen = lenScale * (0.86 + rng() * 0.28);
+          const lwid = widScale * (0.88 + rng() * 0.24);
+          const ldroop = llen * (0.20 + rng() * 0.10);
+          emitSwordLeaf(nx, ny, nz, lyaw, lpitch, lroll, llen, lwid, ldroop, chFrac, lobe++);
+        }
+      }
+    }
   } else if (shape === 'palm' || shape === 'cycad') {
     // 原型 6 · 南方棕榈 / 大王椰子 / 苏铁矮棕（弧曲折面水彩羽叶冠 + 分节微弧棕榈干，100% 同源 Campus_CozyTrees 水彩主着色器）
     const isCycad = shape === 'cycad';
@@ -1183,113 +1506,263 @@ export function generateCozyTreeVariant(speciesOrShape, seed = 1001) {
     // 中心丰满叶心块（杜绝顶部空洞）
     addFacetedPolyBlock(b, cx0, crownY + (isCycad ? H * 0.18 : H * 0.08), cz0, R * 0.24, H * (isCycad ? 0.16 : 0.08), R * 0.24, crownCenter, crownMin, crownMax, lobe++, rng, { flatMix: 0.64 });
   } else if (shape === 'weeping_willow') {
-    // 原型 7 · 水彩像素体块【垂柳】v4.0
-    //   - 彻底脱离写实细碎柳丝，对齐全校「雕塑多面体块面 + 像素水彩」统一风格！
-    //   - 规范倾角朝向局部 +X（配合 rotY = atan2(-dz, dx) 自动向水面或路面优雅探斜！）
-    //   - 3 套简洁硬朗的 6 棱折弯分杈主干（仅保留 4–5 根粗壮清晰的标志分杈，留白见干！）
-    //   - ~36–40 根「等宽方形长条体块」（全程 100% 恒定正方截面 0.24–0.36m + 平切方头 + 4 段利落折弯，
-    //     以粗细两档像素阶梯错落成簇垂挂，内层冷青翠影 + 外层暖阳嫩绿，高/极致全画质统一呈现！）
-    const variantIdx = Math.abs(seed) % 3;
-    const rootPreset = (Math.abs(seed) + 1) % 4;
-    const rLower = Math.max(0.25, R * 0.100);
+    // 原型 7 · 水彩像素画风【5 套斜干探水 × 长斜展 8 棱圆柱大枝 × 半球树根 × v4.6 水彩垂幔】v4.8
+    //   - 严格响应用户双重要求：① 树干/大枝 100% 统一为全站 CozyTrees 8 棱阶梯圆柱 + 圆润半球树根 + 暖木着色（kind=0.0/0.5）；
+    //     ② 注入垂柳独有的「14°–24° 斜干探水 + 30°–42° 长斜展圆柱主枝（枝下疏朗垂帘、长臂横逸构图）」独特东方园林美感！
+    const variantIdx = (Number.isInteger(explicitVariant) && explicitVariant >= 0)
+      ? (explicitVariant % 5)
+      : (Math.abs(seed) % 5);
 
-    // 统一春风拂势（顺着探水/探路 +X 方向微斜）
-    const breezeX = R * (0.14 + variantIdx * 0.02);
-    const breezeZ = R * (variantIdx === 1 ? -0.07 : 0.07);
+    const archScales = [
+      { hM: 0.96, rM: 1.14, rFac: 0.102, minLeadY: 0.14, minBackY: 0.20, breeze: 0.15, capScale: 1.04, drapeW: 1.06 }, // V0 临水斜干探水古柳（24°斜干）
+      { hM: 1.10, rM: 0.94, rFac: 0.094, minLeadY: 0.34, minBackY: 0.40, breeze: 0.10, capScale: 0.94, drapeW: 0.96 }, // V1 高干微倾庭院柳（14°斜干）
+      { hM: 0.96, rM: 1.12, rFac: 0.100, minLeadY: 0.20, minBackY: 0.26, breeze: 0.12, capScale: 0.94, drapeW: 0.98 }, // V2 双臂斜展拱门柳（左右长斜主枝！）
+      { hM: 0.78, rM: 0.76, rFac: 0.088, minLeadY: 0.24, minBackY: 0.30, breeze: 0.11, capScale: 0.84, drapeW: 0.92 }, // V3 纤秀斜倾年轻小柳（18°斜干）
+      { hM: 1.04, rM: 1.04, rFac: 0.098, minLeadY: 0.18, minBackY: 0.24, breeze: 0.12, capScale: 1.02, drapeW: 1.02 }, // V4 盛年斜展圆冠柳（16°斜干）
+    ];
+    const sc = archScales[variantIdx];
+    const wH = H * sc.hM;
+    const wR = R * sc.rM;
+    const rBase = Math.max(0.14, wR * sc.rFac);
+    const rootPreset = (Math.abs(seed) + variantIdx) % 4;
 
-    addHemisphereRootBase(b, rLower * 0.94, rng, { preset: rootPreset, reachScale: 0.86, sizeScale: 0.72, yBot: -0.14 });
+    const breezeX = wR * sc.breeze;
+    const breezeZ = wR * (variantIdx === 2 ? -0.04 : 0.04);
 
-    // 1) 三套简洁雕塑感折弯分杈老干骨架（朝 +X 探斜，4–5 根粗朗主杈，零细碎写实树枝！）
+    // 垂直于斜干轴向的 8 棱阶梯领口环（让 CozyTrees 招牌两节圆柱阶台 0mm 严贴斜干！）
+    const addTiltedCollar = (p0, p1, rOut, rIn, segs, lid) => {
+      const dx = p1[0] - p0[0], dy = p1[1] - p0[1], dz = p1[2] - p0[2];
+      const len = Math.hypot(dx, dy, dz) || 1;
+      const tx = dx / len, ty = dy / len, tz = dz / len;
+      const ux = Math.abs(ty) < 0.99 ? 0 : 1, uy = Math.abs(ty) < 0.99 ? 1 : 0;
+      let rx = uy * tz, ry = -ux * tz, rz = ux * ty - uy * tx;
+      const rl = Math.hypot(rx, ry, rz) || 1;
+      rx /= rl; ry /= rl; rz /= rl;
+      const fx = ty * rz - tz * ry, fy = tz * rx - tx * rz, fz = tx * ry - ty * rx;
+      const baseIdx = b.pos.length / 3;
+      for (let i = 0; i <= segs; i++) {
+        const a = (i / segs) * Math.PI * 2;
+        const ca = Math.cos(a), sa = Math.sin(a);
+        const ox = rx * ca + fx * sa, oy = ry * ca + fy * sa, oz = rz * ca + fz * sa;
+        pushVert(b, p1[0] + ox * rOut, p1[1] + oy * rOut, p1[2] + oz * rOut, tx, ty, tz, tx, ty, tz, tx, ty, tz, 0.0, 0.62, lid);
+        pushVert(b, p1[0] + ox * rIn,  p1[1] + oy * rIn,  p1[2] + oz * rIn,  tx, ty, tz, tx, ty, tz, tx, ty, tz, 0.0, 0.62, lid);
+      }
+      for (let i = 0; i < segs; i++) {
+        const a = baseIdx + i * 2, c = baseIdx + (i + 1) * 2;
+        b.idx.push(a, c, a + 1, c, c + 1, a + 1);
+      }
+    };
+
+    // 连续微拱圆柱大枝链（每节均为全站同源 addTrunkCylinder，节间微重叠 0.07m 零裂缝；末段内收 72% 严藏于垂帘内部，绝不露棕头！）
+    const addCylChain = (pts, radii, segs, lidStart) => {
+      for (let i = 0; i < pts.length - 1; i++) {
+        const a = pts[i], c = pts[i + 1];
+        const isLast = i === pts.length - 2;
+        const frac = isLast ? 0.72 : 1.0;
+        const ex = a[0] + (c[0] - a[0]) * frac;
+        const ey = a[1] + (c[1] - a[1]) * frac;
+        const ez = a[2] + (c[2] - a[2]) * frac;
+        const dx = ex - a[0], dy = ey - a[1], dz = ez - a[2];
+        const dl = Math.hypot(dx, dy, dz) || 1;
+        const back = i > 0 ? Math.min(0.08, dl * 0.14) : 0;
+        addTrunkCylinder(
+          b,
+          a[0] - (dx / dl) * back, a[1] - (dy / dl) * back, a[2] - (dz / dl) * back,
+          ex, ey, ez,
+          radii[i], isLast ? radii[i + 1] * 0.70 : radii[i + 1], segs, lidStart + i
+        );
+      }
+    };
+
+    // 统一两段阶梯斜干基座 + 圆润半球树根
+    const buildInclinedSteppedTrunk = (pMid, pTop, rLo, rUp, rootScale = 1.0) => {
+      const pBot = [0, -0.10, 0];
+      addTrunkCylinder(b, pBot[0], pBot[1], pBot[2], pMid[0], pMid[1], pMid[2], rLo, rLo * 0.95, 8, 1);
+      addTiltedCollar(pBot, pMid, rLo * 0.95, rUp * 0.94, 8, 1);
+      const dx = pTop[0] - pMid[0], dy = pTop[1] - pMid[1], dz = pTop[2] - pMid[2];
+      const dl = Math.hypot(dx, dy, dz) || 1;
+      addTrunkCylinder(
+        b,
+        pMid[0] - (dx / dl) * 0.05, pMid[1] - (dy / dl) * 0.05, pMid[2] - (dz / dl) * 0.05,
+        pTop[0], pTop[1], pTop[2],
+        rUp, rUp * 0.84, 8, 2
+      );
+      addHemisphereRootBase(b, rLo, rng, { preset: rootPreset, sizeScale: rootScale });
+    };
+
     let limbList = [];
-    let crownCenter = [R * 0.30, H * 0.60, 0];
+    let crownCenter = [wR * 0.22, wH * 0.56, 0];
+    let domeBillows = [];
 
     if (variantIdx === 0) {
-      // Variant 0 · 临水斜探（经典 S 形折弯主干 + 探水主臂 + 高冠主杈 + 左右两回枝）
-      const trunkPts = [
-        [0, -0.14, 0],
-        [R * 0.14, H * 0.18, R * 0.03],
-        [R * 0.34, H * 0.41, R * 0.01],
+      // V0 · 临水斜干探水古柳（24° 优雅斜干 + 远伸探水圆柱长主枝 + 反拱平衡侧枝！）
+      const rLo = rBase * 1.12, rUp = rLo * 0.70;
+      const pMid = [wR * 0.16, wH * 0.24, wR * 0.02];
+      const pTop = [wR * 0.36, wH * 0.42, wR * 0.03];
+      buildInclinedSteppedTrunk(pMid, pTop, rLo, rUp, 1.06);
+
+      // 探水长主臂（沿 +X 斜伸至 0.92wR，清晰展现斜枝横水之韵！）
+      const bWater = [pTop, [wR * 0.64, wH * 0.53, wR * 0.02], [wR * 0.92, wH * 0.55, 0]];
+      // 反拱背岸主臂（自斜干上肩向左上方斜扬平衡重心！）
+      const bBack  = [[wR * 0.26, wH * 0.34, wR * 0.02], [-wR * 0.02, wH * 0.50, -wR * 0.03], [-wR * 0.34, wH * 0.57, -wR * 0.06]];
+      // 中顶主冠枝 + 两侧翼枝
+      const bTop   = [pTop, [wR * 0.44, wH * 0.57, -wR * 0.02], [wR * 0.58, wH * 0.63, 0]];
+      const bSideF = [[wR * 0.32, wH * 0.39, wR * 0.03], [wR * 0.24, wH * 0.52,  wR * 0.28], [wR * 0.12, wH * 0.55,  wR * 0.54]];
+      const bSideB = [[wR * 0.30, wH * 0.38, wR * 0.02], [wR * 0.14, wH * 0.51, -wR * 0.26], [-wR * 0.08, wH * 0.55, -wR * 0.50]];
+
+      addCylChain(bWater, [rUp * 0.80, rUp * 0.52, rUp * 0.22], 7, 14);
+      addCylChain(bBack,  [rUp * 0.72, rUp * 0.46, rUp * 0.20], 7, 18);
+      addCylChain(bTop,   [rUp * 0.62, rUp * 0.38, rUp * 0.18], 6, 22);
+      addCylChain(bSideF, [rUp * 0.58, rUp * 0.36, rUp * 0.18], 6, 26);
+      addCylChain(bSideB, [rUp * 0.58, rUp * 0.36, rUp * 0.18], 6, 30);
+
+      crownCenter = [wR * 0.28, wH * 0.54, 0];
+      domeBillows = [
+        [ wR * 0.34, wH * 0.65,  wR * 0.02, wR * 0.48, wR * 0.17, wR * 0.44, 1.158],
+        [ wR * 0.66, wH * 0.58,  wR * 0.03, wR * 0.38, wR * 0.14, wR * 0.35, 1.152],
+        [-wR * 0.06, wH * 0.61, -wR * 0.04, wR * 0.38, wR * 0.14, wR * 0.36, 1.142],
       ];
-      addWillowCurvedLimb(b, trunkPts, [rLower, rLower * 0.84, rLower * 0.64], 6, 1);
-
-      const bA = [[R * 0.34, H * 0.41, R * 0.01], [R * 0.64, H * 0.58, R * 0.04], [R * 0.92, H * 0.67, R * 0.03]];
-      const bB = [[R * 0.34, H * 0.41, R * 0.01], [R * 0.30, H * 0.62, -R * 0.03], [R * 0.50, H * 0.77, R * 0.02]];
-      const bC = [[R * 0.30, H * 0.38, R * 0.02], [R * 0.16, H * 0.57, R * 0.36], [R * 0.02, H * 0.69, R * 0.62]];
-      const bD = [[R * 0.25, H * 0.35, R * 0.01], [R * 0.02, H * 0.55, -R * 0.30], [-R * 0.26, H * 0.68, -R * 0.50]];
-      const bE = [[R * 0.26, H * 0.52, -R * 0.02], [-R * 0.04, H * 0.70, R * 0.08], [-R * 0.30, H * 0.72, R * 0.16]];
-
-      addWillowCurvedLimb(b, bA, [rLower * 0.52, rLower * 0.34, rLower * 0.15], 6, 10);
-      addWillowCurvedLimb(b, bB, [rLower * 0.44, rLower * 0.29, rLower * 0.14], 6, 15);
-      addWillowCurvedLimb(b, bC, [rLower * 0.38, rLower * 0.25, rLower * 0.13], 6, 20);
-      addWillowCurvedLimb(b, bD, [rLower * 0.38, rLower * 0.25, rLower * 0.13], 6, 25);
-      addWillowCurvedLimb(b, bE, [rLower * 0.28, rLower * 0.19, rLower * 0.11], 6, 30);
-
-      crownCenter = [R * 0.30, H * 0.60, R * 0.02];
       limbList = [
-        { pts: bA, count: 11, archR: 0.28, dropMin: 0.30, dropMax: 0.46, isLead: true,  tStart: 0.36 },
-        { pts: bB, count: 11, archR: 0.30, dropMin: 0.25, dropMax: 0.42, isLead: true,  tStart: 0.46 },
-        { pts: bC, count: 9,  archR: 0.27, dropMin: 0.24, dropMax: 0.40, isLead: false, tStart: 0.40 },
-        { pts: bD, count: 9,  archR: 0.27, dropMin: 0.24, dropMax: 0.40, isLead: false, tStart: 0.40 },
-        { pts: bE, count: 8,  archR: 0.26, dropMin: 0.22, dropMax: 0.38, isLead: false, tStart: 0.44 },
+        { pts: bWater, drapes: 6, bars: 5, archR: 0.27, dropMin: 0.34, dropMax: 0.52, isLead: true,  tStart: 0.20 },
+        { pts: bTop,   drapes: 5, bars: 4, archR: 0.30, dropMin: 0.30, dropMax: 0.48, isLead: true,  tStart: 0.20 },
+        { pts: bBack,  drapes: 5, bars: 4, archR: 0.27, dropMin: 0.28, dropMax: 0.44, isLead: false, tStart: 0.26 },
+        { pts: bSideF, drapes: 5, bars: 3, archR: 0.27, dropMin: 0.28, dropMax: 0.44, isLead: false, tStart: 0.24 },
+        { pts: bSideB, drapes: 5, bars: 3, archR: 0.27, dropMin: 0.28, dropMax: 0.44, isLead: false, tStart: 0.24 },
       ];
     } else if (variantIdx === 1) {
-      // Variant 1 · 双干分杈（宋画经典低位双干：主干斜探水面，副干回昂立势！）
-      const basePts = [[0, -0.14, 0], [R * 0.15, H * 0.22, R * 0.02]];
-      addWillowCurvedLimb(b, basePts, [rLower * 1.04, rLower * 0.80], 6, 1);
+      // V1 · 高干微倾庭院柳（14° 优雅斜干 52% × 高悬宽展斜枝伞瀑 48%，行道与亭廊绝佳！）
+      const rLo = rBase * 1.08, rUp = rLo * 0.68;
+      const pMid = [wR * 0.10, wH * 0.30, 0];
+      const pTop = [wR * 0.24, wH * 0.54, wR * 0.02];
+      buildInclinedSteppedTrunk(pMid, pTop, rLo, rUp, 0.96);
 
-      const mainTr = [[R * 0.15, H * 0.22, R * 0.02], [R * 0.48, H * 0.47, R * 0.05], [R * 0.88, H * 0.65, R * 0.02]];
-      const mSide  = [[R * 0.46, H * 0.46, R * 0.05], [R * 0.62, H * 0.62, R * 0.38], [R * 0.74, H * 0.66, R * 0.56]];
-      const mTop   = [[R * 0.36, H * 0.38, R * 0.04], [R * 0.44, H * 0.64, -R * 0.04], [R * 0.62, H * 0.76, -R * 0.08]];
-      const twinTr = [[R * 0.15, H * 0.22, R * 0.02], [-R * 0.06, H * 0.48, -R * 0.18], [-R * 0.32, H * 0.70, -R * 0.38]];
-      const tSide  = [[-R * 0.04, H * 0.46, -R * 0.16], [-R * 0.08, H * 0.66, R * 0.26], [-R * 0.06, H * 0.71, R * 0.56]];
+      const bWater = [pTop, [wR * 0.46, wH * 0.66, wR * 0.02], [wR * 0.68, wH * 0.69, 0]];
+      const bBack  = [[wR * 0.19, wH * 0.47, 0], [wR * 0.00, wH * 0.63, -wR * 0.02], [-wR * 0.28, wH * 0.69, -wR * 0.04]];
+      const bTop   = [pTop, [wR * 0.28, wH * 0.69, -wR * 0.02], [wR * 0.40, wH * 0.76, 0]];
+      const bSideF = [pTop, [wR * 0.16, wH * 0.66,  wR * 0.24], [wR * 0.04, wH * 0.69,  wR * 0.46]];
+      const bSideB = [pTop, [wR * 0.10, wH * 0.66, -wR * 0.24], [-wR * 0.10, wH * 0.68, -wR * 0.44]];
 
-      addWillowCurvedLimb(b, mainTr, [rLower * 0.58, rLower * 0.38, rLower * 0.16], 6, 10);
-      addWillowCurvedLimb(b, mSide,  [rLower * 0.34, rLower * 0.22, rLower * 0.12], 6, 15);
-      addWillowCurvedLimb(b, mTop,   [rLower * 0.38, rLower * 0.25, rLower * 0.13], 6, 20);
-      addWillowCurvedLimb(b, twinTr, [rLower * 0.48, rLower * 0.32, rLower * 0.15], 6, 25);
-      addWillowCurvedLimb(b, tSide,  [rLower * 0.32, rLower * 0.21, rLower * 0.12], 6, 30);
+      addCylChain(bWater, [rUp * 0.76, rUp * 0.48, rUp * 0.20], 7, 14);
+      addCylChain(bBack,  [rUp * 0.68, rUp * 0.42, rUp * 0.18], 7, 18);
+      addCylChain(bTop,   [rUp * 0.56, rUp * 0.34, rUp * 0.16], 6, 22);
+      addCylChain(bSideF, [rUp * 0.54, rUp * 0.34, rUp * 0.16], 6, 26);
+      addCylChain(bSideB, [rUp * 0.54, rUp * 0.34, rUp * 0.16], 6, 30);
 
-      crownCenter = [R * 0.26, H * 0.59, R * 0.01];
+      crownCenter = [wR * 0.20, wH * 0.68, 0];
+      domeBillows = [
+        [ wR * 0.24, wH * 0.78,  wR * 0.01, wR * 0.44, wR * 0.16, wR * 0.40, 1.158],
+        [ wR * 0.46, wH * 0.73,  wR * 0.03, wR * 0.34, wR * 0.13, wR * 0.32, 1.150],
+        [-wR * 0.06, wH * 0.74, -wR * 0.02, wR * 0.36, wR * 0.13, wR * 0.34, 1.144],
+      ];
       limbList = [
-        { pts: mainTr, count: 11, archR: 0.28, dropMin: 0.28, dropMax: 0.44, isLead: true,  tStart: 0.40 },
-        { pts: mSide,  count: 9,  archR: 0.27, dropMin: 0.26, dropMax: 0.42, isLead: true,  tStart: 0.30 },
-        { pts: mTop,   count: 10, archR: 0.29, dropMin: 0.24, dropMax: 0.40, isLead: true,  tStart: 0.44 },
-        { pts: twinTr, count: 10, archR: 0.27, dropMin: 0.24, dropMax: 0.40, isLead: false, tStart: 0.44 },
-        { pts: tSide,  count: 9,  archR: 0.27, dropMin: 0.24, dropMax: 0.40, isLead: false, tStart: 0.32 },
+        { pts: bWater, drapes: 5, bars: 4, archR: 0.26, dropMin: 0.22, dropMax: 0.36, isLead: true,  tStart: 0.22 },
+        { pts: bTop,   drapes: 5, bars: 4, archR: 0.28, dropMin: 0.20, dropMax: 0.34, isLead: true,  tStart: 0.24 },
+        { pts: bBack,  drapes: 4, bars: 3, archR: 0.26, dropMin: 0.20, dropMax: 0.32, isLead: false, tStart: 0.26 },
+        { pts: bSideF, drapes: 4, bars: 3, archR: 0.26, dropMin: 0.20, dropMax: 0.32, isLead: false, tStart: 0.26 },
+        { pts: bSideB, drapes: 4, bars: 3, archR: 0.26, dropMin: 0.19, dropMax: 0.31, isLead: false, tStart: 0.28 },
+      ];
+    } else if (variantIdx === 2) {
+      // V2 · 双臂斜展拱门柳（直接致敬实拍：低位斜干分出左右两根舒展长斜圆柱主臂 + 中央高冠主干，枝下通透飘逸！）
+      const rLo = rBase * 1.14, rUp = rLo * 0.70;
+      const pBot = [0, -0.10, 0];
+      const pMid = [wR * 0.07, wH * 0.21, 0];
+      addTrunkCylinder(b, pBot[0], pBot[1], pBot[2], pMid[0], pMid[1], pMid[2], rLo, rLo * 0.95, 8, 1);
+      addTiltedCollar(pBot, pMid, rLo * 0.95, rUp * 0.94, 8, 1);
+      addHemisphereRootBase(b, rLo, rng, { preset: rootPreset, sizeScale: 1.04 });
+
+      // 右长探水斜臂（~36° 舒展探出至 +0.94wR，垂帘沿长臂如瀑垂落！）
+      const bRight = [pMid, [wR * 0.38, wH * 0.39, wR * 0.04], [wR * 0.70, wH * 0.52, wR * 0.04], [wR * 0.94, wH * 0.53, 0]];
+      // 左长反拱斜臂（~34° 舒展伸出至 -0.74wR，左右呼应形成园林画框！）
+      const bLeft  = [pMid, [-wR * 0.20, wH * 0.40, -wR * 0.06], [-wR * 0.50, wH * 0.55, -wR * 0.12], [-wR * 0.74, wH * 0.57, -wR * 0.16]];
+      // 中央主冠枝（撑起高耸饱满中峰！）
+      const bMid   = [[wR * 0.16, wH * 0.27, wR * 0.01], [wR * 0.18, wH * 0.50, -wR * 0.02], [wR * 0.30, wH * 0.65, -wR * 0.03]];
+      // 侧向深度支臂
+      const bSideR = [[wR * 0.42, wH * 0.42, wR * 0.04], [wR * 0.50, wH * 0.54,  wR * 0.28], [wR * 0.58, wH * 0.56,  wR * 0.46]];
+      const bSideL = [[-wR * 0.18, wH * 0.40, -wR * 0.05], [-wR * 0.24, wH * 0.56,  wR * 0.20], [-wR * 0.32, wH * 0.60,  wR * 0.42]];
+
+      addCylChain(bRight, [rUp * 0.96, rUp * 0.72, rUp * 0.46, rUp * 0.20], 8, 10);
+      addCylChain(bLeft,  [rUp * 0.86, rUp * 0.62, rUp * 0.40, rUp * 0.18], 8, 16);
+      addCylChain(bMid,   [rUp * 0.68, rUp * 0.46, rUp * 0.20], 7, 22);
+      addCylChain(bSideR, [rUp * 0.52, rUp * 0.34, rUp * 0.16], 6, 26);
+      addCylChain(bSideL, [rUp * 0.50, rUp * 0.32, rUp * 0.16], 6, 30);
+
+      crownCenter = [wR * 0.10, wH * 0.57, 0];
+      domeBillows = [
+        [ wR * 0.24, wH * 0.67,  wR * 0.01, wR * 0.40, wR * 0.15, wR * 0.36, 1.158],
+        [ wR * 0.64, wH * 0.58,  wR * 0.04, wR * 0.36, wR * 0.13, wR * 0.34, 1.152],
+        [-wR * 0.44, wH * 0.62, -wR * 0.08, wR * 0.38, wR * 0.14, wR * 0.34, 1.146],
+      ];
+      limbList = [
+        { pts: bRight, drapes: 6, bars: 5, archR: 0.26, dropMin: 0.28, dropMax: 0.46, isLead: true,  tStart: 0.30 },
+        { pts: bLeft,  drapes: 6, bars: 4, archR: 0.26, dropMin: 0.26, dropMax: 0.44, isLead: false, tStart: 0.32 },
+        { pts: bMid,   drapes: 5, bars: 4, archR: 0.28, dropMin: 0.25, dropMax: 0.41, isLead: true,  tStart: 0.26 },
+        { pts: bSideR, drapes: 4, bars: 3, archR: 0.25, dropMin: 0.24, dropMax: 0.39, isLead: true,  tStart: 0.24 },
+        { pts: bSideL, drapes: 4, bars: 3, archR: 0.25, dropMin: 0.24, dropMax: 0.39, isLead: false, tStart: 0.26 },
+      ];
+    } else if (variantIdx === 3) {
+      // V3 · 纤秀斜倾年轻小垂柳（18° 纤柔斜干 × 轻盈双斜枝，0.78× 灵动小体量）
+      const rLo = rBase * 1.06, rUp = rLo * 0.66;
+      const pMid = [wR * 0.12, wH * 0.26, wR * 0.01];
+      const pTop = [wR * 0.28, wH * 0.48, wR * 0.02];
+      buildInclinedSteppedTrunk(pMid, pTop, rLo, rUp, 0.86);
+
+      const bWater = [pTop, [wR * 0.48, wH * 0.61, wR * 0.01], [wR * 0.70, wH * 0.64, 0]];
+      const bBack  = [[wR * 0.22, wH * 0.42, 0], [wR * 0.02, wH * 0.58, -wR * 0.02], [-wR * 0.26, wH * 0.64, -wR * 0.04]];
+      const bSideF = [pTop, [wR * 0.14, wH * 0.61,  wR * 0.24], [-wR * 0.06, wH * 0.65,  wR * 0.44]];
+      const bSideB = [pTop, [wR * 0.08, wH * 0.60, -wR * 0.24], [-wR * 0.18, wH * 0.63, -wR * 0.42]];
+
+      addCylChain(bWater, [rUp * 0.76, rUp * 0.48, rUp * 0.20], 7, 14);
+      addCylChain(bBack,  [rUp * 0.68, rUp * 0.42, rUp * 0.18], 7, 18);
+      addCylChain(bSideF, [rUp * 0.56, rUp * 0.34, rUp * 0.16], 6, 22);
+      addCylChain(bSideB, [rUp * 0.56, rUp * 0.34, rUp * 0.16], 6, 26);
+
+      crownCenter = [wR * 0.22, wH * 0.62, 0];
+      domeBillows = [
+        [ wR * 0.24, wH * 0.73,  0,         wR * 0.42, wR * 0.16, wR * 0.38, 1.158],
+        [ wR * 0.48, wH * 0.67,  wR * 0.02, wR * 0.32, wR * 0.12, wR * 0.30, 1.148],
+      ];
+      limbList = [
+        { pts: bWater, drapes: 4, bars: 4, archR: 0.26, dropMin: 0.26, dropMax: 0.42, isLead: true,  tStart: 0.22 },
+        { pts: bBack,  drapes: 4, bars: 3, archR: 0.27, dropMin: 0.24, dropMax: 0.38, isLead: false, tStart: 0.24 },
+        { pts: bSideF, drapes: 4, bars: 3, archR: 0.26, dropMin: 0.23, dropMax: 0.37, isLead: false, tStart: 0.26 },
+        { pts: bSideB, drapes: 4, bars: 3, archR: 0.26, dropMin: 0.23, dropMax: 0.37, isLead: false, tStart: 0.26 },
       ];
     } else {
-      // Variant 2 · 高拱拂水（舒展 C 形高曲干 + 长探水主杈 + 宽顶拱冠 + 左右翼枝）
-      const trunkPts = [
-        [0, -0.14, 0],
-        [R * 0.10, H * 0.20, -R * 0.03],
-        [R * 0.30, H * 0.44, R * 0.01],
+      // V4 · 盛年斜展圆冠柳（16° 稳健斜干 + 舒展三叉斜枝 × 丰满圆瀑！）
+      const rLo = rBase * 1.10, rUp = rLo * 0.68;
+      const pMid = [wR * 0.11, wH * 0.24, -wR * 0.01];
+      const pTop = [wR * 0.26, wH * 0.44,  wR * 0.01];
+      buildInclinedSteppedTrunk(pMid, pTop, rLo, rUp, 1.02);
+
+      const bWater = [pTop, [wR * 0.52, wH * 0.56, wR * 0.01], [wR * 0.78, wH * 0.58, wR * 0.02]];
+      const bBack  = [[wR * 0.20, wH * 0.37, 0], [-wR * 0.04, wH * 0.54, wR * 0.02], [-wR * 0.36, wH * 0.61, wR * 0.06]];
+      const bTop   = [pTop, [wR * 0.30, wH * 0.60, 0], [wR * 0.44, wH * 0.68, -wR * 0.02]];
+      const bSideF = [pTop, [wR * 0.16, wH * 0.56,  wR * 0.26], [-wR * 0.06, wH * 0.59,  wR * 0.50]];
+      const bSideB = [pTop, [wR * 0.10, wH * 0.55, -wR * 0.26], [-wR * 0.16, wH * 0.58, -wR * 0.48]];
+
+      addCylChain(bWater, [rUp * 0.80, rUp * 0.50, rUp * 0.20], 7, 14);
+      addCylChain(bBack,  [rUp * 0.72, rUp * 0.44, rUp * 0.18], 7, 18);
+      addCylChain(bTop,   [rUp * 0.60, rUp * 0.36, rUp * 0.16], 6, 22);
+      addCylChain(bSideF, [rUp * 0.56, rUp * 0.34, rUp * 0.16], 6, 26);
+      addCylChain(bSideB, [rUp * 0.56, rUp * 0.34, rUp * 0.16], 6, 30);
+
+      crownCenter = [wR * 0.22, wH * 0.58, 0];
+      domeBillows = [
+        [ wR * 0.24, wH * 0.71,  wR * 0.02, wR * 0.48, wR * 0.19, wR * 0.45, 1.158],
+        [ wR * 0.50, wH * 0.64,  wR * 0.04, wR * 0.38, wR * 0.15, wR * 0.36, 1.150],
+        [-wR * 0.10, wH * 0.65, -wR * 0.04, wR * 0.40, wR * 0.15, wR * 0.38, 1.142],
       ];
-      addWillowCurvedLimb(b, trunkPts, [rLower, rLower * 0.84, rLower * 0.62], 6, 1);
-
-      const bA = [[R * 0.30, H * 0.44, R * 0.01], [R * 0.62, H * 0.60, -R * 0.03], [R * 0.90, H * 0.68, R * 0.01]];
-      const bB = [[R * 0.30, H * 0.44, R * 0.01], [R * 0.28, H * 0.65, R * 0.03], [R * 0.48, H * 0.77, -R * 0.02]];
-      const bC = [[R * 0.26, H * 0.42, R * 0.01], [R * 0.08, H * 0.62, R * 0.38], [-R * 0.12, H * 0.72, R * 0.62]];
-      const bD = [[R * 0.22, H * 0.40, -R * 0.01], [-R * 0.04, H * 0.60, -R * 0.34], [-R * 0.32, H * 0.70, -R * 0.50]];
-      const bE = [[R * 0.22, H * 0.50, 0], [-R * 0.08, H * 0.69, R * 0.06], [-R * 0.34, H * 0.73, R * 0.14]];
-
-      addWillowCurvedLimb(b, bA, [rLower * 0.50, rLower * 0.33, rLower * 0.15], 6, 10);
-      addWillowCurvedLimb(b, bB, [rLower * 0.42, rLower * 0.28, rLower * 0.14], 6, 15);
-      addWillowCurvedLimb(b, bC, [rLower * 0.36, rLower * 0.24, rLower * 0.13], 6, 20);
-      addWillowCurvedLimb(b, bD, [rLower * 0.36, rLower * 0.24, rLower * 0.13], 6, 25);
-      addWillowCurvedLimb(b, bE, [rLower * 0.28, rLower * 0.19, rLower * 0.11], 6, 30);
-
-      crownCenter = [R * 0.28, H * 0.61, 0];
       limbList = [
-        { pts: bA, count: 11, archR: 0.28, dropMin: 0.30, dropMax: 0.46, isLead: true,  tStart: 0.36 },
-        { pts: bB, count: 11, archR: 0.30, dropMin: 0.25, dropMax: 0.42, isLead: true,  tStart: 0.46 },
-        { pts: bC, count: 9,  archR: 0.27, dropMin: 0.24, dropMax: 0.40, isLead: false, tStart: 0.40 },
-        { pts: bD, count: 9,  archR: 0.27, dropMin: 0.24, dropMax: 0.40, isLead: false, tStart: 0.40 },
-        { pts: bE, count: 8,  archR: 0.26, dropMin: 0.22, dropMax: 0.38, isLead: false, tStart: 0.44 },
+        { pts: bWater, drapes: 5, bars: 4, archR: 0.27, dropMin: 0.30, dropMax: 0.47, isLead: true,  tStart: 0.20 },
+        { pts: bTop,   drapes: 5, bars: 4, archR: 0.30, dropMin: 0.27, dropMax: 0.44, isLead: true,  tStart: 0.22 },
+        { pts: bBack,  drapes: 5, bars: 4, archR: 0.27, dropMin: 0.25, dropMax: 0.41, isLead: false, tStart: 0.24 },
+        { pts: bSideF, drapes: 5, bars: 3, archR: 0.27, dropMin: 0.26, dropMax: 0.42, isLead: false, tStart: 0.24 },
+        { pts: bSideB, drapes: 4, bars: 3, archR: 0.27, dropMin: 0.26, dropMax: 0.42, isLead: false, tStart: 0.24 },
       ];
     }
 
-    const crownMin = H * 0.20;
-    const crownMax = H * 0.92;
+    const crownMin = wH * sc.minLeadY;
+    const crownMax = wH * 0.94;
     let lobe = 52;
 
     const sampleLimbPt = (pts, u) => {
@@ -1304,68 +1777,113 @@ export function generateCozyTreeVariant(speciesOrShape, seed = 1001) {
       };
     };
 
-    // 2) ~48 根「等宽方形长条体块」像素水墨垂柳帘（全宽 0.19m–0.27m，100% 恒定正方截面 + 平切方头）：
-    //    外展角强制背离主干核心（绝不穿干！），冠顶宽展舒朗告别尖刺，内荫深青 + 外阳嫩绿！
+    const clampOutAng = (sAng, pt) => {
+      const radX = pt[0] - crownCenter[0] * 0.72;
+      const radZ = pt[2] - crownCenter[2];
+      if (Math.hypot(radX, radZ) > wR * 0.14) {
+        const outAng = Math.atan2(radZ, radX);
+        let dAng = sAng - outAng;
+        while (dAng > Math.PI) dAng -= Math.PI * 2;
+        while (dAng < -Math.PI) dAng += Math.PI * 2;
+        if (Math.abs(dAng) > 1.28) return outAng + Math.sign(dAng || 1) * (0.72 + rng() * 0.34);
+      }
+      return sAng;
+    };
+
+    // 2) 低伏扁弧流云冠芯（按各体态特征定制单峰/双峰/圆冠起伏，彻底消灭 45° 鸟瞰裂隙！）
+    for (let bi = 0; bi < domeBillows.length; bi++) {
+      const [bx, by, bz, brx, bry, brz, bk] = domeBillows[bi];
+      addFacetedPolyBlock(
+        b, bx, by, bz, brx * sc.capScale, bry * sc.capScale, brz * sc.capScale,
+        crownCenter, crownMin, crownMax, lobe++, rng,
+        { kind: bk, flatMix: 0.14, useIco: bi === 1 }
+      );
+    }
+
+    // 3) 柔滑弯月「阔笔水彩垂幔」：随 5 套体态呈现从低拂水长帘到高挑轻盈短瀑的丰富生态节律！
     for (let li = 0; li < limbList.length; li++) {
       const lm = limbList[li];
-      const nS = lm.count;
-      for (let si = 0; si < nS; si++) {
-        const frac = nS > 1 ? si / (nS - 1) : 1.0;
+      const nD = lm.drapes;
+      for (let di = 0; di < nD; di++) {
+        const frac = nD > 1 ? di / (nD - 1) : 1.0;
         const u = lm.tStart + Math.pow(frac, 0.88) * (1.0 - lm.tStart);
         const samp = sampleLimbPt(lm.pts, u);
-        const sideSign = (si % 2 === 0 ? 1 : -1);
-        const isTip = frac > 0.74;
-        const isInnerShadow = (si % 3 === 1); // ~33% 内层冷青翠体块帘，拉开立体纵深！
+        const sideSign = (di % 2 === 0 ? 1 : -1);
+        const isTip = di === nD - 1;
+        const isCrownCap = (di === 0 || di === 1);
         const fanOff = isTip
-          ? ((si % 3 - 1) * 0.58 + (rng() - 0.5) * 0.26)
-          : (sideSign * (isInnerShadow ? (0.40 + rng() * 0.42) : (0.62 + rng() * 0.56)));
-        let sAng = samp.ang + fanOff;
+          ? ((rng() - 0.5) * 0.34)
+          : (sideSign * (0.56 + rng() * 0.44));
+        const sAng = clampOutAng(samp.ang + fanOff, samp.pt);
 
-        // 严格外展护栏：确保方条绝不向主干中心倒插穿模！
-        const radX = samp.pt[0] - R * 0.22;
-        const radZ = samp.pt[2];
-        if (Math.hypot(radX, radZ) > R * 0.14) {
-          const outAng = Math.atan2(radZ, radX);
-          let dAng = sAng - outAng;
-          while (dAng > Math.PI) dAng -= Math.PI * 2;
-          while (dAng < -Math.PI) dAng += Math.PI * 2;
-          if (Math.abs(dAng) > 1.25) sAng = outAng + Math.sign(dAng || 1) * (0.72 + rng() * 0.35);
-        }
-
-        // 扎根于木枝实体表面（贴紧枝干零悬浮）
         const rootPt = [
-          samp.pt[0] + Math.cos(sAng) * R * (0.02 + rng() * 0.03),
-          samp.pt[1] + (isInnerShadow ? -H * 0.016 : (rng() - 0.40) * H * 0.014),
-          samp.pt[2] + Math.sin(sAng) * R * (0.02 + rng() * 0.03),
+          samp.pt[0] + Math.cos(sAng) * wR * 0.02,
+          samp.pt[1] + (isCrownCap ? wH * 0.024 : wH * 0.010),
+          samp.pt[2] + Math.sin(sAng) * wR * 0.02,
         ];
 
-        // 像素阶梯错落垂长（短/中/长三档清晰节奏，下沿保持 0.20H 以上悬空！）
-        const tierMod = si % 3;
-        const rhythm = isInnerShadow
-          ? (0.58 + rng() * 0.26)
-          : (tierMod === 0 ? 1.00 : (tierMod === 1 ? 0.76 : 0.54));
-        const rawDrop = H * (lm.dropMin + (lm.dropMax - lm.dropMin) * rhythm * (0.90 + rng() * 0.18));
-        const minClearY = H * (lm.isLead ? 0.20 : 0.26);
-        const maxSafeDrop = Math.max(H * 0.16, rootPt[1] - minClearY);
-        const dropH = Math.min(rawDrop, maxSafeDrop);
+        const tierRhythm = isTip ? (0.94 + rng() * 0.12) : (di % 2 === 0 ? (0.76 + rng() * 0.14) : (0.54 + rng() * 0.16));
+        const rawDrop = wH * (lm.dropMin + (lm.dropMax - lm.dropMin) * tierRhythm);
+        const minClearY = wH * (lm.isLead ? sc.minLeadY : sc.minBackY);
+        const dropH = Math.min(rawDrop, Math.max(wH * 0.16, rootPt[1] - minClearY));
 
-        // 冠顶高位（y > 0.70H）压平拱高、加大外展，形成饱满宽舒的像素水墨树冠（告别尖顶兔耳！）
-        const highDamp = THREE.MathUtils.clamp((H * 0.76 - rootPt[1]) / (H * 0.18), 0.28, 1.0);
-        const archOut = R * (lm.archR * (isInnerShadow ? (0.58 + rng() * 0.26) : (0.88 + rng() * 0.46)));
-        const archUp = H * highDamp * (isInnerShadow ? (0.016 + rng() * 0.014) : (0.030 + rng() * 0.022));
+        const archOut = wR * (lm.archR * (0.86 + rng() * 0.30));
+        const archUp = wH * (isCrownCap ? (0.080 + rng() * 0.024) : (0.054 + rng() * 0.020));
+        const halfW = wR * sc.drapeW * (isCrownCap ? (0.122 + rng() * 0.016) : (0.100 + rng() * 0.016));
+        const halfT = halfW * (0.46 + rng() * 0.06);
+        const windMul = 0.70 + rng() * 0.30;
+        const sideDrift = wR * (0.024 + rng() * 0.024) * sideSign;
 
-        // 像素积木黄金尺度等宽方条：全宽 0.19m–0.27m（既保留干脆方形体块与像素韵味，近景又不显厚重笨拙！）
-        const isBoldBar = (si % 2 === 0);
-        const halfS = R * (isBoldBar ? (0.0295 + rng() * 0.0038) : (0.0228 + rng() * 0.0032));
-        const windMul = (isInnerShadow ? 0.56 : 0.80) + rng() * 0.34;
-        const sideDrift = R * (0.028 + rng() * 0.030) * (rng() > 0.5 ? 1 : -1);
+        const isShadowTier = (di % 3 === 1 && !isTip);
+        const radDist = Math.hypot(rootPt[0] - crownCenter[0], rootPt[2] - crownCenter[2]) / Math.max(0.2, wR);
+        const outerBias = THREE.MathUtils.clamp(radDist * 0.70 + (lm.isLead ? 0.20 : 0.0), 0.0, 1.0);
+        const kindTone = isShadowTier
+          ? (1.080 + outerBias * 0.024 + rng() * 0.010)
+          : (1.134 + outerBias * 0.028 + rng() * 0.010);
 
-        // 水墨像素浓淡分层编码进 kind ∈ [1.07, 1.17]：内层冷翠荫块（1.07..1.10）vs 外层迎阳嫩绿块（1.13..1.17）
-        const radDist = Math.hypot(rootPt[0] - crownCenter[0], rootPt[2] - crownCenter[2]) / Math.max(0.2, R);
-        const outerBias = THREE.MathUtils.clamp(radDist * 0.72 + (lm.isLead ? 0.22 : 0.0), 0.0, 1.0);
-        const kindTone = isInnerShadow
-          ? (1.070 + outerBias * 0.025 + rng() * 0.010)
-          : (1.124 + outerBias * 0.036 + rng() * 0.012);
+        addWillowWatercolorDrape(b, rootPt, sAng, {
+          archOut,
+          archUp,
+          dropH,
+          windX: breezeX * windMul,
+          windZ: breezeZ * windMul,
+          sideDrift,
+          halfW,
+          halfT,
+          kind: kindTone,
+          flatMix: 0.08,
+        }, crownCenter, crownMin, crownMax, lobe++);
+      }
+
+      // 4) 紧贴外幕的轻盈拂风细柳丝
+      const nB = lm.bars;
+      for (let bi = 0; bi < nB; bi++) {
+        const frac = nB > 1 ? bi / (nB - 1) : 1.0;
+        const u = Math.min(0.94, lm.tStart + 0.16 + frac * (0.78 - lm.tStart));
+        const samp = sampleLimbPt(lm.pts, u);
+        const sideSign = (bi % 2 === 0 ? -1 : 1);
+        const fanOff = frac > 0.75
+          ? ((bi % 3 - 1) * 0.44 + (rng() - 0.5) * 0.20)
+          : (sideSign * (0.64 + rng() * 0.42));
+        const sAng = clampOutAng(samp.ang + fanOff, samp.pt);
+
+        const rootPt = [
+          samp.pt[0] + Math.cos(sAng) * wR * (0.02 + rng() * 0.03),
+          samp.pt[1] + (rng() - 0.35) * wH * 0.016,
+          samp.pt[2] + Math.sin(sAng) * wR * (0.02 + rng() * 0.03),
+        ];
+
+        const rhythm = (bi % 2 === 0) ? (0.96 + rng() * 0.10) : (0.68 + rng() * 0.14);
+        const rawDrop = wH * (lm.dropMin + (lm.dropMax - lm.dropMin) * rhythm * 1.02);
+        const minClearY = wH * (lm.isLead ? Math.max(0.12, sc.minLeadY - 0.02) : Math.max(0.18, sc.minBackY - 0.02));
+        const dropH = Math.min(rawDrop, Math.max(wH * 0.16, rootPt[1] - minClearY));
+
+        const archOut = wR * (lm.archR * (0.94 + rng() * 0.24));
+        const archUp = wH * (0.026 + rng() * 0.018);
+        const halfS = wR * (0.021 + rng() * 0.004);
+        const windMul = 0.80 + rng() * 0.28;
+        const sideDrift = wR * (0.028 + rng() * 0.024) * sideSign;
+        const kindTone = (bi % 3 === 1) ? (1.086 + rng() * 0.014) : (1.138 + rng() * 0.024);
 
         addWillowPixelBar(b, rootPt, sAng, {
           archOut,
@@ -1376,7 +1894,7 @@ export function generateCozyTreeVariant(speciesOrShape, seed = 1001) {
           sideDrift,
           halfS,
           kind: kindTone,
-          flatMix: 0.96,
+          flatMix: 0.16,
         }, crownCenter, crownMin, crownMax, lobe++);
       }
     }
@@ -1597,12 +2115,12 @@ void wcGetPalette( float id, out vec3 cSun, out vec3 cHi, out vec3 cLit, out vec
     cShd  = vec3( 0.395, 0.325, 0.385 );
     cDeep = vec3( 0.205, 0.215, 0.240 );
   } else {
-    // 6: willow_tender 滨水垂柳专属鲜润水彩嫩柳绿（与全校油松/阔叶 100% 同源高饱和度水彩基因：向阳暖芽黄绿 → 鲜润翠柳绿 → 清澈松翠暗影，彻底拒绝发白粉感与蓝绿章鱼！）
-    cSun  = mix( vec3( 0.645, 0.855, 0.145 ), vec3( 1.010, 0.880, 0.245 ), uSeasonAutumn );
-    cHi   = mix( vec3( 0.405, 0.715, 0.125 ), vec3( 0.855, 0.695, 0.135 ), uSeasonAutumn );
-    cLit  = mix( vec3( 0.168, 0.478, 0.138 ), vec3( 0.585, 0.410, 0.095 ), uSeasonAutumn );
-    cShd  = mix( vec3( 0.056, 0.248, 0.152 ), vec3( 0.265, 0.182, 0.115 ), uSeasonAutumn );
-    cDeep = mix( vec3( 0.026, 0.148, 0.118 ), vec3( 0.165, 0.120, 0.092 ), uSeasonAutumn );
+    // 6: willow_tender 滨水垂柳专属鲜润水彩嫩柳绿（向阳暖芽金绿 → 鲜活嫩柳翠 → 春溪碧玉绿 → 水彩清澈青翠暗影 → 靛蓝深腹！）
+    cSun  = mix( vec3( 0.810, 0.912, 0.232 ), vec3( 1.035, 0.905, 0.272 ), uSeasonAutumn );
+    cHi   = mix( vec3( 0.525, 0.802, 0.182 ), vec3( 0.885, 0.720, 0.155 ), uSeasonAutumn );
+    cLit  = mix( vec3( 0.238, 0.595, 0.182 ), vec3( 0.615, 0.435, 0.108 ), uSeasonAutumn );
+    cShd  = mix( vec3( 0.078, 0.332, 0.215 ), vec3( 0.278, 0.194, 0.132 ), uSeasonAutumn );
+    cDeep = mix( vec3( 0.036, 0.178, 0.178 ), vec3( 0.170, 0.124, 0.108 ), uSeasonAutumn );
   }
 }
 
@@ -1856,10 +2374,29 @@ vec3 wcShade( vec3 instTint, float sm, vec3 viewN, vec3 viewPos ) {
   vec3 outCol = cDeep;
   float litWeight = 0.0;
 
-  // 1) 树干与圆润半球树根统一清雅暖木着色（微弱水彩冷暖呼吸不枯燥 + 极细不规则竖向手绘木纹，彻底去除突兀绿苔染与异色旧根块！）
+  // 1) 树干、半球树根与青翠分节竹竿着色（kind 0.56..0.72 专属青翠竹竿与淡黄绿竹节环，绝不发棕！）
   if ( kind < 0.75 ) {
     vec3 n = normalize( vCzLobeN );
+    float isBambooCulm = step( 0.56, kind ) * ( 1.0 - step( 0.72, kind ) );
+    if ( isBambooCulm > 0.5 ) {
+      float isBambooNode = step( 0.64, kind );
+      float bH = clamp( vCzMeta.y, 0.0, 1.0 );
+      float ndlB = dot( n, uCzSun );
+      float bLit = smoothstep( -0.32, 0.56, ndlB );
+      litWeight = bLit;
+      vec3 cBotShd = vec3( 0.042, 0.165, 0.108 );
+      vec3 cTopShd = vec3( 0.075, 0.255, 0.125 );
+      vec3 cBotLit = vec3( 0.125, 0.365, 0.128 );
+      vec3 cTopLit = vec3( 0.265, 0.565, 0.162 );
+      vec3 culmCol = mix( mix( cBotShd, cTopShd, bH ), mix( cBotLit, cTopLit, bH ), bLit );
+      vec3 nodeCol = mix( vec3( 0.245, 0.435, 0.185 ), vec3( 0.615, 0.785, 0.335 ), bLit );
+      vec3 bRes = mix( culmCol, nodeCol, isBambooNode );
+      float gFade = smoothstep( -0.02, 0.35, max( 0.0, vCzWPos.y - vCzRoot.y ) );
+      bRes *= mix( 0.78, 1.0, gFade );
+      outCol = bRes * instTint;
+    } else {
     float isPale = step( 0.5, vCzPal.y );
+    float isWillowBark = step( 0.08, kind ) * ( 1.0 - step( 0.22, kind ) );
     float isRoot = step( 0.25, kind );
     float tSeed = czHash21( floor( vCzRoot.xz * 0.45 ) + vec2( 13.7, 29.3 ) );
     vec3 trRel = vCzWPos - vCzRoot;
@@ -1871,11 +2408,11 @@ vec3 wcShade( vec3 instTint, float sm, vec3 viewN, vec3 viewPos ) {
     float pool2 = czNoise2( vec2( trDiag * 1.45 + pool1 * 0.55, trunkY * 1.35 - pool1 * 0.35 ) + vec2( 4.1, 8.7 ) );
     float wash = clamp( pool1 * 0.65 + pool2 * 0.35, 0.0, 1.0 );
 
-    // 统一清润暖木色盘（线性空间：柔和暖蜜栗 ↔ 微冷胡桃褐，保留恰到好处的水彩冷暖呼吸感、绝不花斑也不单调！）
-    vec3 dLitWarm = vec3( 0.478, 0.298, 0.168 );
-    vec3 dLitCool = vec3( 0.348, 0.218, 0.142 );
-    vec3 dShdWarm = vec3( 0.194, 0.120, 0.086 );
-    vec3 dShdCool = vec3( 0.136, 0.092, 0.082 );
+    // 统一清润暖木色盘（线性空间）— 老柳树干与全校乔木同源对齐（仅微调古木灰褐温润倾向与冠内微影，不再额外叠加粗重条纹！）
+    vec3 dLitWarm = mix( vec3( 0.478, 0.298, 0.168 ), vec3( 0.452, 0.292, 0.184 ), isWillowBark );
+    vec3 dLitCool = mix( vec3( 0.348, 0.218, 0.142 ), vec3( 0.322, 0.216, 0.156 ), isWillowBark );
+    vec3 dShdWarm = mix( vec3( 0.194, 0.120, 0.086 ), vec3( 0.178, 0.124, 0.104 ), isWillowBark );
+    vec3 dShdCool = mix( vec3( 0.136, 0.092, 0.082 ), vec3( 0.120, 0.092, 0.098 ), isWillowBark );
 
     vec3 pLitWarm = vec3( 0.548, 0.468, 0.362 );
     vec3 pLitCool = vec3( 0.436, 0.388, 0.320 );
@@ -1883,26 +2420,36 @@ vec3 wcShade( vec3 instTint, float sm, vec3 viewN, vec3 viewPos ) {
     vec3 pShdCool = vec3( 0.194, 0.178, 0.174 );
 
     vec3 bLit = mix( mix( dLitCool, dLitWarm, smoothstep( 0.18, 0.82, wash ) ),
-                     mix( pLitCool, pLitWarm, smoothstep( 0.18, 0.82, wash ) ), isPale );
+                     mix( pLitCool, pLitWarm, smoothstep( 0.18, 0.82, wash ) ), isPale * ( 1.0 - isWillowBark ) );
     vec3 bShd = mix( mix( dShdCool, dShdWarm, smoothstep( 0.18, 0.82, pool2 ) ),
-                     mix( pShdCool, pShdWarm, smoothstep( 0.18, 0.82, pool2 ) ), isPale );
+                     mix( pShdCool, pShdWarm, smoothstep( 0.18, 0.82, pool2 ) ), isPale * ( 1.0 - isWillowBark ) );
 
     float ndl = dot( n, uCzSun );
-    float isStepCap = step( 0.65, n.y ) * ( 1.0 - isRoot );
+    float isStepCap = step( 0.65, n.y ) * ( 1.0 - isRoot ) * ( 1.0 - isWillowBark );
     float lit = max( smoothstep( -0.34, 0.54, ndl + ( pool1 - 0.5 ) * 0.18 ), isStepCap * 0.70 );
     litWeight = lit;
     vec3 bc = mix( bShd, bLit, lit );
+
+    // 老柳仅保留克制温润的明暗交界水彩晕边与高枝入冠柔影（树皮装饰细线 100% 统一走下方全校同源 26+20 极细木纹！）
+    if ( isWillowBark > 0.5 ) {
+      float wbTerm = 4.0 * lit * ( 1.0 - lit );
+      bc = mix( bc, bc * vec3( 0.92, 0.90, 1.03 ), wbTerm * 0.16 );
+      float boughShd = smoothstep( 0.50, 0.94, vCzMeta.y );
+      bc *= mix( vec3( 1.0 ), vec3( 0.62, 0.68, 0.74 ), boughShd * 0.52 );
+    }
 
     // 轻柔暖阳纸面微提亮（让柱面有一点点温润水彩起伏，不枯燥也不抢眼）
     vec3 softGlow = mix( vec3( 0.525, 0.340, 0.192 ), vec3( 0.600, 0.515, 0.392 ), isPale );
     bc = mix( bc, softGlow, smoothstep( 0.54, 0.86, wash ) * lit * 0.18 );
 
-    // 极细不规则竖向手绘装饰木纹（无缝 26 列极细主丝 + 20 列稀疏受光细丝，无 dFdx 导数块，随距平滑淡出零闪烁！）
+    // 极细不规则竖向手绘装饰木纹（全校所有乔木与垂柳 100% 统一：无缝 26 列极细主丝 + 20 列稀疏受光细丝，无 dFdx 导数块，随距平滑淡出零闪烁！）
     float trCamD = length( viewPos );
-    float radXZ = length( trRel.xz );
+    float radXZ = max( length( trRel.xz ), isWillowBark * 0.16 );
     float lineVis = ( 1.0 - smoothstep( 16.0, 44.0, trCamD ) ) * ( 1.0 - isStepCap ) * ( 1.0 - isRoot * 0.90 ) * smoothstep( 0.04, 0.10, radXZ );
     if ( lineVis > 0.01 ) {
-      float ang01 = atan( trRel.z, trRel.x ) * 0.15915494309 + 0.5;
+      float ang01 = isWillowBark > 0.5
+        ? ( atan( vCzCrownN.z, vCzCrownN.x ) * 0.15915494309 + 0.5 )
+        : ( atan( trRel.z, trRel.x ) * 0.15915494309 + 0.5 );
       // 层 A：26 列极细深栗断续竖线（纤细如插画细描，不规则列内偏移 + 随机长度 + 轻微波浪）
       float uA = ang01 * 26.0;
       float cA = mod( floor( uA ), 26.0 );
@@ -1960,6 +2507,7 @@ vec3 wcShade( vec3 instTint, float sm, vec3 viewN, vec3 viewPos ) {
     // 邻树极克制自然木色微差（±5%，协调不杂乱）
     bc *= mix( vec3( 0.96, 0.97, 1.01 ), vec3( 1.05, 1.01, 0.96 ), tSeed );
     outCol = bc;
+    }
   } else {
     // 100% 原版 v0.1.2 圆柱方位角垂挂帘幕 + 全暗腹/全松柏竖向手绘笔触（纯 GPU 硬件 8× 各向异性 Mipmap 预过滤，严格竖直零斜切、零接缝、0 闪烁！）：
     // - uCzCurtainTex（1024×256，32 列 × reps=3 = 96 列，精准对齐 v0.1.2 阈值 T_HI=0.58 / T_LO=0.48 / 松柏 0.52 & 0.76 & 0.87）；
@@ -2050,6 +2598,7 @@ vec3 wcShade( vec3 instTint, float sm, vec3 viewN, vec3 viewPos ) {
         0.0, 1.0
       );
       float isWillowProto = step( 1.06, kind ) * ( 1.0 - step( 1.18, kind ) );
+      float isBambooLeaf  = step( 0.80, kind ) * ( 1.0 - step( 0.96, kind ) );
       float tuck = 1.0 - smoothstep( 0.14, 0.72, dot( nL, nC ) );
       float litCore = ndl * 0.76 + n.y * 0.24 + ( h - 0.48 ) * 0.10 - tuck * 0.135;
       float litEff = litCore;
@@ -2136,29 +2685,71 @@ vec3 wcShade( vec3 instTint, float sm, vec3 viewN, vec3 viewPos ) {
         col *= ( 1.0 + wash * 0.05 );
         litWeight = clamp( domeLit * 0.62 + max( topStreakA, sideStrHi ) * 0.38, 0.0, 1.0 );
       } else if ( isWillowProto > 0.5 ) {
-        // ② 水彩像素风「等宽方形长条体块垂柳」专属着色（v4.0 干脆块面阶跃，100% 对齐阔叶/油松体块画风）：
-        //    每根方条按真实方棱四面受光 + 内外双层浓淡（depthTone）呈现利落三阶水彩块面，0 模糊 0 闪烁！
-        vec3 wSun = normalize( vec3( uCzSun.x * 0.72, max( 0.66, uCzSun.y * 0.88 ), uCzSun.z * 0.72 ) );
-        vec3 nW = normalize( nL * 0.88 + nC * 0.12 );
+        // ② 水彩像素风「阔笔水彩垂柳幕」v4.4 专属着色（100% 接入全校水彩核心语言：uCzCurtainTex 竖向水彩晕染垂挂锯齿边界 + uCzStrokeTex 竖向手绘垂柳叶笔触 + 清澈青蓝暗腹 + 梢尖暖阳水彩透光，0 闪烁！）：
+        vec3 wSun = normalize( vec3( uCzSun.x * 0.46, max( 0.84, uCzSun.y * 0.96 ), uCzSun.z * 0.46 ) );
+        vec3 nW = normalize( nL * 0.58 + nC * 0.42 );
         float wNdl = dot( nW, wSun );
         float depthTone = clamp( ( kind - 1.07 ) / 0.10, 0.0, 1.0 );
-        float wStrandVar = ( fract( vCzMeta.z * 0.381966 ) - 0.5 ) * 0.14;
-        // 像素阶梯式明暗分块：方条顶肩沐暖阳、受光侧面鲜翠、背光侧面与内层帘落入清澈冷青荫（与阔叶青蓝暗腹呼应！）
-        float wLit = clamp( wNdl * 0.54 + 0.11 + ( depthTone - 0.48 ) * 0.36 + ( h - 0.48 ) * 0.24 + nL.y * 0.16 + wStrandVar + wash * 0.03, 0.0, 1.0 );
+        float wStrandVar = ( fract( vCzMeta.z * 0.381966 ) - 0.5 ) * 0.09;
+        float wWashPool = dapplePool * 0.55 + ( wash + 0.5 ) * 0.45;
 
-        // 干脆利落的像素水彩四色阶（窄过渡带 0.08，保住硬朗几何体块感！）
-        float wBand1 = smoothstep( 0.24, 0.32, wLit );
-        float wBand2 = smoothstep( 0.52, 0.60, wLit );
-        float wBand3 = smoothstep( 0.76, 0.84, wLit + smoothstep( 0.60, 0.92, h ) * 0.16 );
+        // 柔和湿画法立体受光场（拱顶流云受暖阳、中段鲜翠垂落、内层与暗腹沉入水彩清澈青蓝！）
+        float wLit = clamp( wNdl * 0.50 + 0.18 + ( depthTone - 0.46 ) * 0.28 + ( h - 0.46 ) * 0.28 + nW.y * 0.18 + wStrandVar + ( wWashPool - 0.5 ) * 0.14, 0.0, 1.0 );
 
-        vec3 wDeep = mix( cDeep * vec3( 0.82, 0.92, 1.12 ), cShd * vec3( 0.88, 0.96, 1.08 ), 0.42 + 0.34 * clamp( h, 0.0, 1.0 ) );
-        vec3 wMid  = mix( cLit, cHi, 0.14 );
-        vec3 wHi   = mix( cHi, cSun, wBand3 * 0.82 );
+        // 与全校阔叶树完全同源的竖向水彩滴流锯齿边界（uCzCurtainTex，全硬件 8× 各向异性 Mipmap，0 闪烁！）
+        float wVCur = clamp( ( wLit + wash * 0.05 - 0.20 ) / 0.56, 0.004, 0.996 );
+        vec3 wCur = czSampleCyl( uCzCurtainTex, relPos, 3.0, lobeOff, wVCur );
+        float wHiM  = clamp( mix( smoothstep( 0.52, 0.72, wLit ), wCur.r, 0.78 ), 0.0, 1.0 );
+        float wMidM = clamp( mix( smoothstep( 0.24, 0.46, wLit ), wCur.b, 0.72 ), 0.0, 1.0 );
+        float wTermEdge = 4.0 * wHiM * ( 1.0 - wHiM );
 
-        col = mix( wDeep, wMid, wBand1 );
-        col = mix( col, wHi, wBand2 );
-        col *= mix( vec3( 0.95, 1.00, 1.04 ), vec3( 1.04, 1.02, 0.96 ), clamp( wash + 0.50 + h * 0.14, 0.0, 1.0 ) );
-        litWeight = clamp( wBand2 * 0.70 + wBand1 * 0.30, 0.0, 1.0 );
+        // 垂柳专属温润竖向手绘水彩叶笔触（与阔叶树同频 reps=2.0，克制自然不显机械排线，0 闪烁！）
+        vec3 wSt = czSampleCyl( uCzStrokeTex, relPos, 2.0, lobeOff + 0.21, relPos.y * 0.20 );
+        float wSide = ( 1.0 - smoothstep( 0.76, 0.94, abs( nL.y ) ) ) * poleFade;
+        float wShdStr = clamp( wSt.g * 0.68 + wSt.b * 0.42, 0.0, 1.0 ) * wSide;
+        float wLitStr = wSt.b * wSide;
+
+        // 清澈水彩青蓝暗腹 + 天水反光 + 柔和竖向手绘垂叶笔触
+        vec3 wCore = cDeep * mix( vec3( 0.62, 0.74, 1.08 ), vec3( 0.48, 0.56, 1.12 ), uSunsetFactor );
+        vec3 wDeep = mix( wCore, cShd * vec3( 0.88, 0.98, 1.06 ), 0.46 + 0.34 * clamp( h + wash * 0.18, 0.0, 1.0 ) );
+        wDeep = mix( wDeep, cBounceSky, skyBncM * 0.42 );
+        wDeep = mix( wDeep, cLit * vec3( 0.96, 1.04, 0.96 ), wShdStr * 0.56 );
+
+        // 鲜嫩春溪柳绿中调 + 明暗交界水彩沉淀
+        vec3 wMid = mix( cLit, cHi, 0.18 + wWashPool * 0.16 );
+        wMid = mix( wMid, cHi * 1.04, wLitStr * 0.38 );
+        wMid = mix( wMid, cShd * vec3( 0.84, 0.98, 1.06 ), wTermEdge * 0.22 );
+
+        // 暖阳芽黄绿顶冠光斑 + 极轻盈清爽垂丝笔意
+        float wSpot = smoothstep( 0.74, 0.91, wLit + dapplePool * 0.26 + smoothstep( 0.56, 0.94, h ) * 0.16 );
+        vec3 wHi = mix( cHi, cSun, clamp( wSpot * 0.86 + sunSpotMask * 0.26, 0.0, 1.0 ) );
+        wHi = mix( wHi, cLit, wSt.b * wSide * 0.32 );
+
+        col = mix( wDeep, wMid, wMidM );
+        col = mix( col, wHi, wHiM );
+
+        // 临水垂柳下梢水彩透光感（外幕下梢泛出清透春芽嫩黄绿，映水更显轻盈！）
+        float tipAiry = ( 1.0 - smoothstep( 0.14, 0.44, h ) ) * smoothstep( 0.40, 0.86, depthTone );
+        col = mix( col, mix( cHi, cSun, 0.44 ), tipAiry * 0.28 * ( 0.45 + 0.55 * wMidM ) );
+
+        // 水彩纸面温润冷暖呼吸晕染
+        col *= mix( vec3( 0.96, 1.00, 1.04 ), vec3( 1.05, 1.02, 0.95 ), clamp( wash + 0.54 + h * 0.16, 0.0, 1.0 ) );
+        litWeight = clamp( wHiM * 0.76 + wMidM * 0.24 + tipAiry * 0.10, 0.0, 1.0 );
+      } else if ( isBambooLeaf > 0.5 ) {
+        // ③ 江南剑叶水墨翠竹专属三阶水彩着色（100% 复用全校清润翠绿色盘 cSun/cHi/cLit/cShd/cDeep，迎阳嫩黄翠、中段竹青绿、背阴清黛影，零锯齿裁剪！）
+        vec3 bSun = normalize( vec3( uCzSun.x * 0.48, max( 0.84, uCzSun.y ), uCzSun.z * 0.48 ) );
+        float bNdl = dot( nL, bSun );
+        float bVar = ( fract( vCzMeta.z * 0.4173 ) - 0.5 ) * 0.12;
+        float bLit = clamp( bNdl * 0.46 + nL.y * 0.24 + ( h - 0.42 ) * 0.36 + wash * 0.10 + bVar, 0.0, 1.0 );
+        float bMidM = smoothstep( 0.24, 0.52, bLit );
+        float bHiM  = smoothstep( 0.60, 0.86, bLit );
+        vec3 bDeep = mix( cDeep * vec3( 0.86, 0.96, 1.04 ), cShd * vec3( 0.92, 1.02, 1.00 ), 0.35 + 0.45 * h );
+        vec3 bMid  = mix( cLit * vec3( 0.92, 1.05, 0.94 ), cHi * vec3( 0.94, 1.00, 0.92 ), 0.20 + h * 0.20 );
+        vec3 bHi   = mix( cHi, cSun, smoothstep( 0.72, 0.96, bLit + h * 0.18 ) * 0.72 );
+        col = mix( bDeep, bMid, bMidM );
+        col = mix( col, bHi, bHiM );
+        col *= ( 1.0 + wash * 0.05 );
+        litWeight = clamp( bHiM * 0.78 + bMidM * 0.22, 0.0, 1.0 );
       } else {
         float curtReps   = 3.0;
         float strokeReps = 2.0;
@@ -3016,7 +3607,7 @@ export function createCozyTreeGroup(trees = [], { season = DEFAULT_CAMPUS_SEASON
     const key = `${shape}:${v}`;
     if (baseGeoCache.has(key)) return baseGeoCache.get(key);
     const seed = 3100 * (shapeOrder.indexOf(shape) + 1) + v * 7919 + 41;
-    const data = generateCozyTreeVariant(shape, seed);
+    const data = generateCozyTreeVariant(shape, seed, v);
     const rec = {
       pos: new THREE.BufferAttribute(data.positions, 3),
       norm: new THREE.BufferAttribute(data.normals, 3),
@@ -3035,7 +3626,9 @@ export function createCozyTreeGroup(trees = [], { season = DEFAULT_CAMPUS_SEASON
     const sp = t.species || 'huai';
     const cfg = COZY_SHAPE_MAP[sp] || COZY_SHAPE_MAP.huai;
     const vCount = cfg.variants || 1;
-    const v = vCount > 1 ? (Math.floor(_hash2(t.x * 0.37, t.z * 0.37) * vCount) % vCount) : 0;
+    const v = Number.isInteger(t.variant)
+      ? (((t.variant % vCount) + vCount) % vCount)
+      : (vCount > 1 ? (Math.floor(_hash2(t.x * 0.37, t.z * 0.37) * vCount) % vCount) : 0);
     const key = `${cfg.shape}|${v}`;
     if (!buckets.has(key)) buckets.set(key, { shape: cfg.shape, v, list: [] });
     buckets.get(key).list.push(t);

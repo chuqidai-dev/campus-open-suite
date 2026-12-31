@@ -46,10 +46,12 @@
    - 分区砖石材质 + 世界米制等幅 UV（禁长墙拉伸），校准背光面明度防发紫灰；非模板元素（如爬山虎）直接省略；
    - 物理玻璃标 `_isWindowGlass=true` / `_isSkylightGlass=true`（哑光 0 埋墙）；
    - **简洁屋顶 & 净空外景零设备**；**合规脱敏零 Logo/校徽/书法/路牌字/摄像头/消防/配电室/真实电话/真实房号与行政部门名/源码实拍文件名注释**；可进入空间仅用 `campus-auto-door.js` 自动平滑开门（禁脚下传送垫/虚构房间牌）；
+   - **建筑主入口优先精雕**：动笔前先量门前道路净距（`<3.5m` 强制 1F 内退门廊 + 高净空悬挑雨棚，零压路）；台阶起坡高于 `Y_PLAZA`/`Y_SIDEWALK`（`0.300m`）且无横杠压条/居中扶手/挡门柱/路灯/陷地单车（礼仪前坪入 `plan.noParkingZones`）；必配雕塑柱廊/石材门套 + 分格铝框双开玻璃门与竖拉手 + 连续 1F 廊地 + 路缘花岗岩连廊直通主路/广场（禁两根黑棍平板与孤岛落草门）；
+   - **中式园林驳岸定型**：古典园林湖采用 `buildContinuousChineseGardenBank`（`maxTopYAt` 360° 下穿路/桥/栈道不断档）+ `options.chineseGardenWaterIds`（直壁深坑 `deepPit`，零入水草坡）；
    - 周边建筑/门廊必过 `roadClearance.retreatBoxOutsideRoad()` 净空校验；树/灌木/绿篱/路缘/载具/水生 100% 复用全站共享单例。
 4. **工程卫生 + 治闪 + 局部 X 光**：
    - 跑 `fidelity-gate --require-ortho --emit-closeup-spec=<json>` + `road-xray --zone-box=...` + `fast-gate`（`esbuild TOTAL FAIL: 0, FLICKER_ERR: 0`）；
    - 若涉及共享水体/材质/光照/`main.js`，必跑 `golden-gate` 锁死 6 镜视觉与 60Hz 水面倒影零退化。
-5. **同机位对照板 + 甲方 5 问独立 `flash` 盲审**：
-   - `verify_shot --plate --with-struct-audit --zone-box=...` 输出多角度实拍×3D 并排对照板 + 90° 俯拍 + 隐蔽角；
+5. **同机位对照板 + `y=2.0m` 人视入口特写 + 甲方 5 问独立 `flash` 盲审**：
+   - `verify_shot --plate --with-struct-audit --zone-box=...` 输出多角度实拍×3D 并排对照板 + **`y=2.0m` 距门 `8–12m` 人视主入口特写** + 90° 俯拍 + 隐蔽角；
    - 独立 `Model="flash"` 逐条硬审 5 问（小图剪影认得清 / 穹顶开间不胖碎 / 入口牌匾气势足 / 落地 1m 材质吻合 / 无发紫发灰碎网格）+**顺街 45° 视角四线平行核验**（建筑立面 ↔ 合院边 ↔ 车行道 ↔ 围墙/外路 0 楔形挤偏），第 3 轮未收敛立即熔断回查上游。
