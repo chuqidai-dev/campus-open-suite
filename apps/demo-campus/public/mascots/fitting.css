@@ -1,0 +1,276 @@
+body.mascot-fitting :is(#campus-pc-controls-bar, #hud-dock, #chat-dock, #hudl, #mobile-controls) {
+  display: none !important;
+}
+#mascot-desk {
+  --deep: #183347;
+  --green: #067668;
+  --mint: #d9f6e9;
+  position: fixed;
+  z-index: 100;
+  top: 50%;
+  left: clamp(12px, 2.6vw, 48px);
+  transform: translateY(-50%);
+  font:
+    14px/1.4 'Microsoft YaHei UI',
+    sans-serif;
+  color: var(--deep);
+  user-select: none;
+  pointer-events: auto;
+}
+#mascot-desk[hidden],
+body.photo-mode #mascot-desk {
+  display: none;
+}
+#mascot-desk * {
+  box-sizing: border-box;
+}
+#mascot-desk :is(button, a) {
+  border: 0;
+  appearance: none;
+  cursor: pointer;
+  padding: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 650;
+  border-radius: 10px;
+  touch-action: manipulation;
+  text-decoration: none;
+}
+#mascot-desk :is(button, a):focus-visible {
+  outline: 3px solid #e59734;
+  outline-offset: -3px;
+}
+#mascot-desk button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+#mascot-desk :is(a, button):active:not(:disabled) {
+  transform: scale(0.97);
+}
+#mascot-desk .m-closet {
+  width: 268px;
+  max-height: calc(100dvh - 38px);
+  background: #fffdf7fc;
+  border: 2px solid var(--deep);
+  box-shadow:
+    0 4px 0 var(--deep),
+    0 16px 40px #18263729;
+  border-radius: 19px;
+  padding: 13px;
+  display: none;
+  flex-direction: column;
+  gap: 10px;
+}
+body.mascot-fitting #mascot-desk .m-closet {
+  display: flex;
+}
+#mascot-desk :is(.m-title, .m-footer, .m-tools, .m-summary) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+#mascot-desk .m-title {
+  justify-content: space-between;
+  margin-left: 4px;
+  font-size: 18px;
+  letter-spacing: 0.05em;
+}
+#mascot-desk :is(.m-close, .m-next, .m-prev) {
+  width: 27px;
+  height: 27px;
+  background: #ecf0ec;
+  font-size: 20px;
+  line-height: 22px;
+}
+#mascot-desk .m-summary {
+  justify-content: space-between;
+  text-align: center;
+}
+#mascot-desk .m-summary strong {
+  display: block;
+  font-size: 16px;
+  color: #095f58;
+}
+#mascot-desk .m-summary small {
+  font-size: 11px;
+  color: #536470;
+}
+#mascot-desk .m-choices {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #8eaaa6 transparent;
+  min-height: 0;
+  touch-action: pan-y;
+}
+#mascot-desk .m-choices button {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  background: #eef2ec;
+  border: 2px solid transparent;
+  min-height: clamp(63px, 9.8vh, 85px);
+  touch-action: pan-y;
+}
+#mascot-desk .m-choices button:hover,
+#mascot-desk .m-summary button:hover {
+  background: #e3ede7;
+}
+#mascot-desk .m-choices button[aria-pressed='true'] {
+  border-color: var(--green);
+  background: var(--mint);
+  color: #065950;
+}
+#mascot-desk .m-choices canvas {
+  width: clamp(40px, 6.4vh, 58px);
+  height: auto;
+  aspect-ratio: 1;
+}
+#mascot-desk .m-choices span {
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 16px;
+}
+#mascot-desk :is(.m-tools button, .m-reset, .m-footer a) {
+  flex: 1;
+  border: 1px solid #ccd9d7;
+  background: white;
+  height: 34px;
+  text-align: center;
+  line-height: 32px;
+}
+#mascot-desk .m-tools button:hover,
+#mascot-desk .m-tools button[aria-pressed='true'],
+#mascot-desk .m-reset:not(:disabled):hover,
+#mascot-desk a:hover {
+  background: var(--mint);
+  color: var(--green);
+}
+#mascot-desk .m-roam,
+#mascot-desk .m-reopen {
+  height: 36px;
+  background: var(--deep);
+  color: white;
+  flex: 1.6;
+}
+#mascot-desk .m-reopen {
+  padding: 0 16px;
+  box-shadow: 0 2px 0 #5ed0cb;
+  display: block;
+}
+#mascot-desk .m-roam:hover,
+#mascot-desk .m-reopen:hover {
+  background: var(--green);
+}
+body.mascot-fitting #mascot-desk .m-reopen {
+  display: none;
+}
+#mascot-desk .m-tips {
+  display: none;
+  position: fixed;
+  color: white;
+  white-space: nowrap;
+  padding: 9px 16px;
+  background: #102636cf;
+  border-radius: 15px;
+  font-size: 13px;
+}
+@media (min-width: 1080px) and (min-height: 630px) {
+  body.mascot-fitting #mascot-desk .m-tips {
+    display: flex;
+    gap: 18px;
+    top: calc(50% + 50vh - 55px);
+    left: calc(50vw - clamp(12px, 2.6vw, 48px));
+    transform: translateX(-50%);
+  }
+}
+@media (max-width: 960px), (max-height: 620px) {
+  #mascot-desk {
+    left: 9px;
+  }
+  #mascot-desk .m-closet {
+    width: 215px;
+    padding: 9px;
+    gap: 7px;
+    max-height: calc(100dvh - 25px);
+    border-radius: 14px;
+  }
+  #mascot-desk .m-choices {
+    gap: 4px;
+  }
+  #mascot-desk .m-title {
+    display: none;
+  }
+  #mascot-desk :is(.m-summary small, .m-choices span) {
+    font-size: 10px;
+  }
+  #mascot-desk .m-summary strong {
+    font-size: 14px;
+  }
+  #mascot-desk .m-choices button {
+    min-height: 58px;
+  }
+  #mascot-desk .m-choices canvas {
+    width: 36px;
+  }
+  #mascot-desk :is(.m-tools button, .m-footer button, .m-footer a) {
+    height: 30px;
+    font-size: 12px;
+    line-height: 28px;
+  }
+}
+@media (max-width: 680px) and (orientation: portrait) {
+  body.mascot-fitting #mascot-desk {
+    left: 9px;
+    right: 9px;
+    top: auto;
+    bottom: max(10px, env(safe-area-inset-bottom));
+    transform: none;
+  }
+  #mascot-desk .m-closet {
+    display: none;
+    width: auto;
+    gap: 6px;
+    padding: 8px;
+  }
+  body.mascot-fitting #mascot-desk .m-closet {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  #mascot-desk .m-summary,
+  #mascot-desk .m-choices {
+    grid-column: 1/-1;
+  }
+  #mascot-desk .m-summary > div {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  #mascot-desk .m-choices {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    max-height: 118px;
+    scroll-snap-type: y proximity;
+  }
+  #mascot-desk .m-choices button {
+    scroll-snap-align: start;
+    min-height: 56px;
+  }
+  #mascot-desk .m-choices canvas {
+    width: 32px;
+  }
+  #mascot-desk .m-choices span {
+    font-size: clamp(8px, 2.4vw, 12px);
+  }
+  #mascot-desk .m-tools,
+  #mascot-desk .m-footer {
+    gap: 3px;
+  }
+  #mascot-desk :is(.m-tools button, .m-footer button, .m-footer a) {
+    font-size: 11px;
+  }
+}

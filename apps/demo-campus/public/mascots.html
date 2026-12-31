@@ -1,0 +1,361 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>北航人偶服图鉴 · Campus Open Suite</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #f5f5ef;
+        color: #172f43;
+        font:
+          15px/1.42 'Microsoft YaHei UI',
+          'PingFang SC',
+          sans-serif;
+      }
+      main {
+        margin: auto;
+        padding: clamp(14px, 2.3vw, 40px);
+        max-width: 1640px;
+      }
+      header,
+      footer,
+      nav,
+      .view,
+      .intro {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      header,
+      footer {
+        justify-content: space-between;
+      }
+      header {
+        flex-wrap: wrap;
+        padding-bottom: 20px;
+      }
+      h1 {
+        font-size: clamp(23px, 2vw, 34px);
+        margin: 0;
+        letter-spacing: 0.02em;
+        line-height: 1.35;
+      }
+      p {
+        margin: 3px 0 0;
+        color: #4c6571;
+        font-size: 13px;
+      }
+      .mark {
+        border-radius: 15px;
+        background: #12374e;
+        width: 57px;
+        height: 57px;
+        display: grid;
+        place-items: center;
+      }
+      nav {
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      .view {
+        padding: 4px;
+        background: #e4e9e6;
+        border-radius: 12px;
+        gap: 1px;
+      }
+      button {
+        font: inherit;
+        font-weight: 650;
+        cursor: pointer;
+        color: #405e6d;
+        border: 0;
+        padding: 7px 14px;
+        background: transparent;
+        border-radius: 9px;
+        font-size: 14px;
+      }
+      button[aria-pressed='true'] {
+        background: #fff;
+        color: #12374e;
+        box-shadow: 0 1px 4px #0d3d4e21;
+      }
+      #new {
+        border: 1px solid #c9d3cd;
+        padding: 9px 14px;
+        border-radius: 12px;
+      }
+      #new[aria-pressed='true'] {
+        background: #0d6d61;
+        color: white;
+      }
+      #grid {
+        display: grid;
+        grid-template-columns: repeat(6, minmax(0, 1fr));
+        gap: clamp(8px, 1vw, 15px);
+      }
+      a {
+        display: block;
+        position: relative;
+        min-width: 0;
+        color: inherit;
+        text-decoration: none;
+        background: #fff;
+        border: 1px solid #d9e0db;
+        border-radius: 17px;
+        overflow: hidden;
+        transition:
+          border-color 0.15s,
+          box-shadow 0.15s;
+      }
+      a:hover,
+      a:focus-visible {
+        border-color: #198579;
+        box-shadow: 0 5px 17px #1a47381e;
+        outline: 2px solid #198579;
+      }
+      a:hover canvas {
+        transform: translateY(-3px) scale(1.03);
+      }
+      figure {
+        display: grid;
+        place-items: center;
+        margin: 0;
+        background: radial-gradient(ellipse at 50% 42%, #ffffffa8, transparent 72%), var(--tint);
+        position: relative;
+        height: clamp(155px, 13.8vw, 221px);
+      }
+      figure:before {
+        content: '';
+        position: absolute;
+        width: 47%;
+        height: 8%;
+        bottom: 5%;
+        border-radius: 50%;
+        background: radial-gradient(ellipse, #1f425149, transparent 69%);
+      }
+      canvas {
+        display: block;
+        position: relative;
+        height: 100%;
+        max-height: 100%;
+        width: 100%;
+        object-fit: contain;
+        transition: transform 0.15s;
+        position: absolute;
+        inset: 0;
+      }
+      .index {
+        position: absolute;
+        top: 10px;
+        left: 12px;
+        font:
+          bold 12px/1.2 Consolas,
+          monospace;
+        color: #315465;
+        opacity: 0.72;
+      }
+      .base {
+        position: absolute;
+        right: 9px;
+        top: 9px;
+        font-size: 11px;
+        color: #385968;
+        background: #ffffffc9;
+        padding: 2px 7px;
+        border-radius: 7px;
+      }
+      section {
+        padding: 9px 13px 11px;
+        position: relative;
+      }
+      b {
+        font-size: clamp(15px, 1.12vw, 19px);
+      }
+      small {
+        display: block;
+        color: #5b6b75;
+        line-height: 1.35;
+        font-size: clamp(11px, 0.81vw, 13px);
+        margin-top: 3px;
+      }
+      section svg {
+        position: absolute;
+        right: 12px;
+        top: 13px;
+        color: #43867d;
+      }
+      footer {
+        margin-top: 17px;
+        color: #5b7077;
+        font-size: 12px;
+        flex-wrap: wrap;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      @media (max-width: 1190px) {
+        #grid {
+          grid-template-columns: repeat(4, minmax(0, 1fr));
+        }
+        figure {
+          height: 18vw;
+        }
+      }
+      @media (max-width: 800px) {
+        #grid {
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+        }
+        figure {
+          height: 26vw;
+        }
+        .mark {
+          display: none;
+        }
+      }
+      @media (max-width: 600px) {
+        #grid {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        figure {
+          height: 42vw;
+        }
+        button,
+        #new {
+          padding: 6px 10px;
+          font-size: 13px;
+        }
+        section {
+          padding: 8px 10px;
+          min-height: 67px;
+        }
+        section svg {
+          top: 10px;
+          right: 9px;
+        }
+        header {
+          padding-bottom: 12px;
+        }
+        .index {
+          left: 7px;
+          top: 7px;
+        }
+        .base {
+          top: 6px;
+          right: 5px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <div class="intro">
+          <div class="mark">
+            <svg viewBox="0 0 40 40" width="43" aria-hidden="true">
+              <path fill="#7addc7" d="M3 21 36 6 24 35 17 24 31 11 13 23Z" />
+              <path fill="#ffd476" d="m4 29 10-4 2 3-12 5Z" />
+            </svg>
+          </div>
+          <div>
+            <h1>北航人偶服图鉴</h1>
+            <p id="status" role="status">正在绘制人偶服…</p>
+          </div>
+        </div>
+        <nav aria-label="图鉴选项">
+          <button id="new" aria-pressed="false">仅看新增</button>
+          <div class="view" aria-label="查看角度">
+            <button data-angle="0" aria-pressed="true">正面</button
+            ><button data-angle="0.84" aria-pressed="false">斜侧</button>
+            <button data-angle="3.141593" aria-pressed="false">背面</button>
+          </div>
+        </nav>
+      </header>
+      <div id="grid"></div>
+      <footer><span>Campus Open Suite · 北航校园形象</span><span>“沈元蓝龙”为外形简称，正式名称待核。</span></footer>
+    </main>
+    <script type="module">
+      import { suits, patterns } from './mascots/collection.js';
+      import { renderCards } from './mascots/studio.js';
+      const cards = [];
+      const palette = [
+        '#faecd9',
+        '#dcf0ee',
+        '#e5eafa',
+        '#e4edf5',
+        '#f9e6d6',
+        '#f3e6dc',
+        '#e1eef8',
+        '#e1f2e7',
+        '#e4eef7',
+        '#f8ead4',
+        '#e6ebf7',
+        '#e2f2f4',
+        '#e0ebf2',
+        '#fae8d8',
+        '#e2f0f9',
+        '#e2ecfd',
+        '#e4eeed',
+        '#f3e5f2',
+      ];
+      const grid = document.querySelector('#grid');
+      for (const { id, name, school, index } of suits) {
+        const card = document.createElement('a');
+        card.href = '/?mascot=' + id;
+        card.dataset.suit = id;
+        card.title = '试穿' + name;
+        card.style.setProperty('--tint', palette[index]);
+        card.innerHTML =
+          '<figure><canvas aria-hidden="true"></canvas><span class="index"></span></figure><section><b></b><small></small><svg aria-hidden="true" viewBox="0 0 20 20" width=17><path d="M4 16 16 4 M6 4H16V14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></section>';
+        if (!patterns[id]) {
+          const badge = document.createElement('span');
+          badge.textContent = '首批';
+          badge.className = 'base';
+          card.querySelector('figure').append(badge);
+        }
+        card.querySelector('.index').textContent = String(index + 1).padStart(2, '0');
+        card.querySelector('b').textContent = name;
+        card.querySelector('small').textContent = school;
+        const canvas = card.querySelector('canvas');
+        canvas.dataset.index = index;
+        grid.append(card);
+        cards.push({ id, canvas, card });
+      }
+      const label = document.querySelector('#status');
+      const filter = document.querySelector('#new');
+      function status() {
+        const count = cards.filter(({ card }) => !card.hidden).length;
+        label.textContent = count + ' 套 · 点击人偶进入校园试穿';
+      }
+      function render(angle) {
+        try {
+          renderCards(cards, { angle });
+          status();
+          document.body.dataset.angle = String(angle);
+        } catch (error) {
+          label.textContent = '无法渲染预览，请检查浏览器的 WebGL 2 支持。';
+          throw error;
+        }
+      }
+      filter.onclick = () => {
+        const only = filter.getAttribute('aria-pressed') !== 'true';
+        filter.setAttribute('aria-pressed', String(only));
+        for (const { id, card } of cards) card.hidden = only && !patterns[id];
+        status();
+      };
+      for (const b of document.querySelectorAll('[data-angle]')) {
+        b.onclick = () => {
+          for (const item of document.querySelectorAll('button[data-angle]'))
+            item.setAttribute('aria-pressed', String(item === b));
+          label.textContent = '正在切换角度…';
+          requestAnimationFrame(() => render(Number(b.dataset.angle)));
+        };
+      }
+      render(0);
+    </script>
+  </body>
+</html>

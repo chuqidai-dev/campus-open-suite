@@ -107,6 +107,7 @@ async function boot() {
   let activeCampusId = initialMap;
   let fpCtrl = null;
   let gameUI = null;
+  let fittingRoom = null;
 
   const controls = new OrbitControls(perspCamera, renderer.domElement);
   controls.enableDamping = true;
@@ -259,7 +260,8 @@ async function boot() {
 
   function setProjection(mode, zoom = orthoZoom) {
     currentProjection = mode === 'ortho' ? 'ortho' : 'persp';
-    orthoZoom = zoom;
+    // The settings menu passes a silent flag here, not a numerical zoom.
+    if (Number.isFinite(zoom) && zoom > 0) orthoZoom = zoom;
     const prevPos = activeCamera.position.clone();
     activeCamera = currentProjection === 'ortho' ? orthoCamera : perspCamera;
     activeCamera.position.copy(prevPos);
@@ -269,6 +271,7 @@ async function boot() {
     }
     controls.object = activeCamera;
     pixelPass.camera = activeCamera;
+    fittingRoom?.syncProjection();
     controls.update();
   }
 
@@ -290,6 +293,7 @@ async function boot() {
 
   function setViewMode(mode, silent = false) {
     const wantFp = mode === 'fp' || mode === 'first_person';
+    if (fittingRoom && silent && !wantFp && currentViewMode === 'free') return;
     if (wantFp) {
       if (!fpCtrl) return;
       currentViewMode = 'fp';
@@ -484,6 +488,13 @@ async function boot() {
 
   setTime('day');
   bridge.teleportTo({ x: 0, y: 0.2, z: 24, camOff: [-58, 42, 68] });
+  // Opt-in, local-only fitting room. Keep the normal demo and saved clothes untouched.
+  if (params.has('mascot')) {
+    const { mountFittingRoom } = await import('./mascots/fitting.js');
+    fittingRoom = mountFittingRoom({
+      player, controls, fpCtrl, leaveFirstPerson: exitFirstPersonTo3D, initial: params.get('mascot'),
+    });
+  }
 
   // Expose standard hooks for Workflow v5.0 gates & visual verification
   window.__campusMap = campusMap;
@@ -556,7 +567,8 @@ async function boot() {
     const fpActive = !!fpCtrl?.isActive?.();
     const fwd = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
     const side = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
-    if ((fwd || side) && !campusMap?.isMapOpen?.() && !gameUI?.isUIOpen?.()) {
+    const moving = !!(fwd || side) && !campusMap?.isMapOpen?.() && !gameUI?.isUIOpen?.();
+    if (moving) {
       if (fpActive) {
         const fy = fpCtrl.getYaw();
         camFwd.set(Math.sin(fy), 0, Math.cos(fy));
@@ -587,6 +599,8 @@ async function boot() {
       }
     }
 
+    fittingRoom?.update(dt, moving, !!(keys.ShiftLeft || keys.ShiftRight),
+      campusMap?.isMapOpen?.() || gameUI?.isUIOpen?.());
     if (fpActive) {
       fpCtrl.update(dt);
       activeCamera = fpCtrl.camera;
